@@ -1,0 +1,92 @@
+name: Build Android Dev Client APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: 'APK Build Variant'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+  push:
+    branches:
+      - main
+    paths:
+      - 'modules/**'
+      - 'plugins/**'
+      - 'app.json'
+      - 'package.json'
+      - '.github/workflows/android-dev-apk.yml'
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Java 17 (Zulu)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Expo Prebuild (Android)
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build Android APK
+        working-directory: android
+        env:
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+        run: |
+          chmod +x gradlew
+          VARIANT="${{ github.event.inputs.build_variant || 'debug' }}"
+          if [ "$VARIANT" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p artifacts
+          VARIANT="${{ github.event.inputs.build_variant || 'debug' }}"
+          if [ "$VARIANT" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk artifacts/MyMail-release.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/MyMail-DevClient-debug.apk
+          fi
+          ls -lh artifacts/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyMail-${{ github.event.inputs.build_variant || 'debug' }}-APK
+          path: artifacts/*.apk
+          retention-days: 14

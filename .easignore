@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+.patch_backups/
+/android
+/ios
+*.apk
+*.aab
+*.log
+.DS_Store

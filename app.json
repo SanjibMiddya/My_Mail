@@ -1,0 +1,85 @@
+{
+  "expo": {
+    "name": "My Mail",
+    "slug": "my-mail",
+    "scheme": "mymail",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#000000",
+    "android": {
+      "package": "com.mail.my",
+      "versionCode": 1,
+      "backgroundColor": "#000000",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#000000",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": true,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.VIBRATE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.READ_CONTACTS",
+        "android.permission.CAMERA",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.WAKE_LOCK"
+      ]
+    },
+    "plugins": [
+      "expo-dev-client",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-web-browser",
+      "expo-font",
+      "expo-document-picker",
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "color": "#0A84FF"
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow My Mail to unlock your inbox securely."
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Allow My Mail to autocomplete email recipients from your contacts."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow My Mail to attach photos and videos from your gallery.",
+          "cameraPermission": "Allow My Mail to capture photos for email attachments."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
+        }
+      ],
+      "./plugins/withAngusMailConfig.js"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9661cbb6-edd6-475f-8f6a-d316e35163b8"
+      }
+    },
+    "owner": "mr.sanjib_middya"
+  }
+}

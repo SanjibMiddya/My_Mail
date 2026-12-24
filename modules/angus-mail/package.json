@@ -1,0 +1,6 @@
+{
+  "name": "angus-mail-native",
+  "version": "1.0.0",
+  "description": "Native Android IMAP4rev1 / SMTP / IDLE mail engine powered by Eclipse Angus Mail",
+  "main": "index.ts"
+}

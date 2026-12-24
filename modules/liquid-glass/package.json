@@ -1,0 +1,8 @@
+{
+  "name": "liquid-glass",
+  "version": "1.0.0",
+  "description": "True Apple WWDC25 Optical Liquid Glass via Android 13+ AGSL RuntimeShader & RenderNode",
+  "main": "index.ts",
+  "types": "index.ts",
+  "private": true
+}
