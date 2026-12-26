@@ -3,7 +3,7 @@
     "name": "My Mail",
     "slug": "my-mail",
     "scheme": "mymail",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -29,7 +29,8 @@
         "android.permission.READ_CONTACTS",
         "android.permission.CAMERA",
         "android.permission.RECEIVE_BOOT_COMPLETED",
-        "android.permission.WAKE_LOCK"
+        "android.permission.WAKE_LOCK",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
       ]
     },
     "plugins": [
@@ -37,7 +38,19 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-web-browser",
-      "expo-font",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/SF-Pro-Text-Regular.otf",
+            "./assets/fonts/SF-Pro-Text-Medium.otf",
+            "./assets/fonts/SF-Pro-Text-Semibold.otf",
+            "./assets/fonts/SF-Pro-Text-Bold.otf",
+            "./assets/fonts/SF-Pro-Display-Semibold.otf",
+            "./assets/fonts/SF-Pro-Display-Bold.otf"
+          ]
+        }
+      ],
       "expo-document-picker",
       "expo-background-task",
       [

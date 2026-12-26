@@ -1,5 +1,6 @@
 package expo.modules.angusmail
 
+import android.net.Uri
 import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -386,7 +387,7 @@ class AngusMailModule : Module() {
             val targetPart = findLeafPartByIndex(msg, partIndex)
               ?: throw IllegalStateException("Attachment part #$partIndex not found")
 
-            val outFile = File(destPath.removePrefix("file://"))
+            val outFile = File(try { Uri.decode(destPath).removePrefix("file://") } catch (_: Exception) { destPath.removePrefix("file://") })
             outFile.parentFile?.mkdirs()
 
             var bytesWritten = 0L
@@ -908,12 +909,35 @@ class AngusMailModule : Module() {
       mixed.addBodyPart(bodyContainer)
 
       for (att in attachments) {
-        val rawPath = (att["path"] as? String)?.removePrefix("file://") ?: continue
-        val file = File(rawPath)
-        if (!file.exists()) continue
-        val fileName = (att["fileName"] as? String)?.takeIf { it.isNotBlank() } ?: file.name
+        val rawUri = (att["path"] as? String)?.trim() ?: continue
+        var file: File? = null
+        if (rawUri.startsWith("content://")) {
+          val ctx = appContext.reactContext
+          if (ctx != null) {
+            try {
+              val tmpDir = File(ctx.cacheDir, "smtp_att_tmp").apply { mkdirs() }
+              val safeN = ((att["fileName"] as? String)?.takeIf { it.isNotBlank() } ?: "attachment_${System.currentTimeMillis()}").replace(Regex("[^a-zA-Z0-9._-]"), "_")
+              val tmpFile = File(tmpDir, safeN)
+              ctx.contentResolver.openInputStream(Uri.parse(rawUri))?.use { inp ->
+                FileOutputStream(tmpFile).use { out -> inp.copyTo(out) }
+              }
+              if (tmpFile.exists() && tmpFile.length() > 0L) file = tmpFile
+            } catch (_: Exception) {}
+          }
+        } else {
+          val decodedPath = try { Uri.decode(rawUri).removePrefix("file://") } catch (_: Exception) { rawUri.removePrefix("file://") }
+          val cand1 = File(decodedPath)
+          val cand2 = File(rawUri.removePrefix("file://"))
+          file = when {
+            cand1.exists() -> cand1
+            cand2.exists() -> cand2
+            else -> null
+          }
+        }
+        val resolvedFile = file ?: continue
+        val fileName = (att["fileName"] as? String)?.takeIf { it.isNotBlank() } ?: resolvedFile.name
         val attachPart = MimeBodyPart().apply {
-          dataHandler = DataHandler(FileDataSource(file))
+          dataHandler = DataHandler(FileDataSource(resolvedFile))
           this.fileName = MimeUtility.encodeText(fileName, "UTF-8", null)
           disposition = Part.ATTACHMENT
         }
@@ -1110,7 +1134,8 @@ class AngusMailModule : Module() {
 
       val isExplicitAttachment =
         disposition.equals(Part.ATTACHMENT, ignoreCase = true) ||
-          (decodedFileName.isNotBlank() && !part.isMimeType("text/plain") && !part.isMimeType("text/html") && cid.isBlank())
+          part.isMimeType("message/rfc822") ||
+          (decodedFileName.isNotBlank() && cid.isBlank())
 
       if (!isExplicitAttachment && cid.isBlank() && part.isMimeType("text/plain")) {
         val content = readPartAsString(part)
@@ -1140,7 +1165,7 @@ class AngusMailModule : Module() {
         } catch (_: Exception) {}
       }
 
-      if (isExplicitAttachment || (decodedFileName.isNotBlank() && !mimeType.startsWith("text/"))) {
+      if (isExplicitAttachment || decodedFileName.isNotBlank()) {
         attachments.add(
           mapOf(
             "partIndex" to currentIndex,
@@ -1200,3 +1225,4 @@ class AngusMailModule : Module() {
   private fun Map<String, Any?>.boolVal(key: String, default: Boolean): Boolean =
     (this[key] as? Boolean) ?: default
 }
+

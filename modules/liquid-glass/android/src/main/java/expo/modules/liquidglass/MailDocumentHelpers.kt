@@ -7,12 +7,50 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+private fun resolveLocalFile(uriStr: String): File {
+  val trimmed = uriStr.trim()
+  val decoded = try {
+    Uri.decode(trimmed)
+  } catch (_: Throwable) {
+    trimmed
+  }
+  val clean = decoded.removePrefix("file://")
+  val f = File(clean)
+  if (f.exists()) return f
+  return File(trimmed.removePrefix("file://"))
+}
+
+private fun resolveShareableUri(ctx: Context, uriStr: String): Uri? {
+  val trimmed = uriStr.trim()
+  if (trimmed.startsWith("content://")) {
+    return Uri.parse(trimmed)
+  }
+  val file = resolveLocalFile(trimmed)
+  if (!file.exists()) return null
+
+  val authorities = listOf(
+    "${ctx.packageName}.mymail.fileprovider",
+    "${ctx.packageName}.FileSystemFileProvider",
+    "${ctx.packageName}.fileprovider"
+  )
+  for (auth in authorities) {
+    try {
+      return FileProvider.getUriForFile(ctx, auth, file)
+    } catch (_: Throwable) {
+      // Try next registered FileProvider
+    }
+  }
+  return null
+}
 
 object PdfRenderHelper {
   private val pdfLock = Any()
@@ -23,7 +61,7 @@ object PdfRenderHelper {
       if (trimmed.startsWith("content://")) {
         ctx.contentResolver.openFileDescriptor(Uri.parse(trimmed), "r")
       } else {
-        val file = File(trimmed.removePrefix("file://"))
+        val file = resolveLocalFile(trimmed)
         if (!file.exists()) return null
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
       }
@@ -95,19 +133,7 @@ object PdfRenderHelper {
 object MediaViewerHelper {
   fun openInDefaultViewer(ctx: Context, uriStr: String, mimeType: String): Boolean {
     return try {
-      val trimmed = uriStr.trim()
-      val contentUri: Uri = if (trimmed.startsWith("content://")) {
-        Uri.parse(trimmed)
-      } else {
-        val file = File(trimmed.removePrefix("file://"))
-        if (!file.exists()) return false
-        try {
-          FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        } catch (_: Throwable) {
-          Uri.fromFile(file)
-        }
-      }
-
+      val contentUri = resolveShareableUri(ctx, uriStr) ?: return false
       val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(contentUri, mimeType.ifBlank { "*/*" })
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -117,6 +143,63 @@ object MediaViewerHelper {
       true
     } catch (_: Throwable) {
       false
+    }
+  }
+}
+
+object AppUpdaterHelper {
+  fun canInstallPackages(ctx: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      try {
+        ctx.packageManager.canRequestPackageInstalls()
+      } catch (_: Throwable) {
+        false
+      }
+    } else {
+      true
+    }
+  }
+
+  fun openInstallPermissionSettings(ctx: Context): Boolean {
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val intent = Intent(
+          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          Uri.parse("package:${ctx.packageName}")
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(intent)
+        true
+      } else {
+        true
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun installApk(ctx: Context, uriStr: String): Map<String, Any> {
+    return try {
+      val file = resolveLocalFile(uriStr)
+      if (!file.exists() || file.length() < 100_000L) {
+        return mapOf("ok" to false, "status" to "missing_file", "error" to "Downloaded APK file not found or incomplete.")
+      }
+      if (!canInstallPackages(ctx)) {
+        return mapOf("ok" to false, "status" to "needs_permission", "error" to "Allow 'Install unknown apps' for My Mail to install updates.")
+      }
+      val apkUri = resolveShareableUri(ctx, "file://${file.absolutePath}")
+        ?: return mapOf("ok" to false, "status" to "file_provider_error", "error" to "Could not expose APK via FileProvider.")
+
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(apkUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      ctx.startActivity(intent)
+      mapOf("ok" to true, "status" to "launched")
+    } catch (e: Throwable) {
+      mapOf("ok" to false, "status" to "error", "error" to (e.message ?: "Installer failed"))
     }
   }
 }

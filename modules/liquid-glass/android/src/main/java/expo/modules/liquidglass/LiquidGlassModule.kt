@@ -387,12 +387,12 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
       lastBackdropDrawMs = now
       // True 120Hz VSync cadence (8ms instead of 16ms 60Hz cap!) so glass refracts in 1:1 lockstep
       val elapsed = now - lastNotifyMs
-      if (elapsed >= 8L) {
+      if (elapsed >= 12L) {
         lastNotifyMs = now
         LiquidGlassRegistry.notifySurfaces(groupId)
       } else if (!notifyScheduled) {
         notifyScheduled = true
-        postDelayed(notifyRunnable, 8L - elapsed)
+        postDelayed(notifyRunnable, 12L - elapsed)
       }
     } else {
       super.dispatchDraw(canvas)
@@ -974,6 +974,22 @@ class LiquidGlassBackdropModule : Module() {
       MediaViewerHelper.openInDefaultViewer(ctx, uriStr, mimeType)
     }
 
+    Function("canInstallPackages") {
+      val ctx = appContext.reactContext ?: return@Function false
+      AppUpdaterHelper.canInstallPackages(ctx)
+    }
+
+    Function("openInstallPermissionSettings") {
+      val ctx = appContext.reactContext ?: return@Function false
+      AppUpdaterHelper.openInstallPermissionSettings(ctx)
+    }
+
+    AsyncFunction("installApk") { uriStr: String ->
+      val ctx = appContext.reactContext
+        ?: return@AsyncFunction mapOf("ok" to false, "status" to "no_context", "error" to "Context unavailable")
+      AppUpdaterHelper.installApk(ctx, uriStr)
+    }
+
     View(LiquidGlassBackdropView::class) {
       Prop("groupId") { view: LiquidGlassBackdropView, groupId: String ->
         view.groupId = groupId
@@ -1016,3 +1032,4 @@ class LiquidGlassSurfaceModule : Module() {
     }
   }
 }
+
