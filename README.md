@@ -9,7 +9,6 @@
 [![Version](https://img.shields.io/badge/version-1.0.0-0A84FF?style=flat-square)](app.json)
 [![Platform](https://img.shields.io/badge/platform-Android-34C759?style=flat-square)](#)
 [![Framework](https://img.shields.io/badge/framework-Expo%20%2B%20React%20Native-8E8E93?style=flat-square)](package.json)
-[![License](https://img.shields.io/badge/license-MIT-8E8E93?style=flat-square)](LICENSE)
 
 </div>
 
@@ -129,9 +128,9 @@ The interface is inspired by Apple’s design language. **My Mail is an independ
 
 The repository currently contains a v1.0.0 release commit and Android build workflows. This README describes the source tree and configuration present in the repository; individual integrations may require additional setup and device testing.
 
-## License
+## Licensing
 
-This project is distributed under the license in [LICENSE](LICENSE).
+The repository includes a root `LICENSE` file carrying the Expo / 650 Industries MIT notice. That notice should not be assumed to license every application file or bundled third-party asset. The project owner should confirm the provenance and applicable terms for original code, templates, fonts, icons, and other bundled resources before publishing or redistributing builds. See [LICENSE](LICENSE) and the asset notices supplied by their respective owners.
 
 ---
 
