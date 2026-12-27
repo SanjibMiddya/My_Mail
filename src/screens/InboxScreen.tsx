@@ -1,5 +1,6 @@
 import React, { type ComponentRef, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   useWindowDimensions,
   Keyboard,
   Platform,
@@ -11,10 +12,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
   Extrapolation,
+  FadeIn,
+  FadeOut,
+  LinearTransition,
   interpolate,
   interpolateColor,
   useAnimatedKeyboard,
@@ -37,8 +40,23 @@ import {
 import { IosGlassPopover } from '../components/IosGlassPopover';
 import { LiquidMorphMenu } from '../components/LiquidMorphMenu';
 import { MessagePeekModal } from '../components/MessagePeekModal';
+import { PrioritySummaryCard, type PrioritySummaryRow } from '../components/PrioritySummaryCard';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
-import { SfMailIcon } from '../components/SfMailIcons';
+import { SmoothSegmentedControl } from '../components/SmoothSegmentedControl';
+import {
+  getAiApiKey,
+  loadAiSummaryCache,
+  loadAiSummaryConfig,
+  subscribeAiSettingsChanged,
+  summarizeUnreadMessagesBatch,
+  type CachedMailSummary,
+} from '../services/aiSummaryService';
+import {
+  detectOtpsForMessagesBatch,
+  getCachedOtpSnapshot,
+  type OtpRecord,
+} from '../services/otpDetectionService';
+import { SfMailIcon, type SfMailIconName } from '../components/SfMailIcons';
 import { ContactCardSheetModal, type ContactCardTarget } from '../components/ContactCardSheetModal';
 import { SwipeableMailRow } from '../components/SwipeableMailRow';
 import { queryMessages } from '../db/database';
@@ -62,7 +80,7 @@ import { formatSenderDisplayName } from '../utils/mailTextFormat';
 const APPLE_CATEGORIES: Array<{
   id: MailCategory;
   label: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: SfMailIconName;
   expandedWidth: number;
 }> = [
   { id: 'primary', label: 'Primary', icon: 'person', expandedWidth: 108 },
@@ -75,7 +93,7 @@ const CAT_SPRING = { damping: 22, stiffness: 380, mass: 0.68 } as const;
 
 const AnimatedCategoryPill: React.FC<{
   label: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: SfMailIconName;
   active: boolean;
   activeBg: string;
   inactiveBg: string;
@@ -115,7 +133,7 @@ const AnimatedCategoryPill: React.FC<{
     return (
       <Pressable onPress={onPress}>
         <Animated.View style={[styles.catPillAnimated, pillAnimStyle]}>
-          <Ionicons name={icon} size={18} color={active ? activeFg : inactiveFg} />
+          <SfMailIcon name={icon} size={18} color={active ? activeFg : inactiveFg} />
           <Animated.View style={[styles.catLabelClip, labelAnimStyle]}>
             <Text
               numberOfLines={1}
@@ -173,7 +191,7 @@ interface Props {
   onOpenMessage: (messageId: string, orderedIds: string[]) => void;
   onReplyMessage?: (msg: MailMessage, mode: ComposeMode) => void;
   onComposePress: (toEmail?: string) => void;
-  onOpenSettings: (accountId?: string | null) => void;
+  onOpenSettings: (accountId?: string | null, route?: 'root' | 'account_detail' | 'ai_summaries') => void;
   onToggleTheme: () => void;
   appVersion?: string;
   updateAvailableVersion?: string | null;
@@ -223,7 +241,7 @@ export const InboxScreen: React.FC<Props> = ({
   const searchMorph = useSharedValue(0);
   const listSlideX = useSharedValue(0);
   const listOpacity = useSharedValue(1);
-  const hydratedKeysRef = useRef<Set<string>>(new Set());
+  const hydratedMsgIdsRef = useRef<Set<string>>(new Set());
 
   const [editMode, setEditMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -246,6 +264,15 @@ export const InboxScreen: React.FC<Props> = ({
   const [folderBuckets, setFolderBuckets] = useState<CategoryBuckets | null>(null);
   const [instantCat, setInstantCat] = useState<MailCategory | 'all'>('all');
   const [renderedCat, setRenderedCat] = useState<MailCategory | 'all'>('all');
+  const [aiSummaries, setAiSummaries] = useState<Record<string, CachedMailSummary>>({});
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiMaxItems, setAiMaxItems] = useState(4);
+  const [aiHasKey, setAiHasKey] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [otpByMsgId, setOtpByMsgId] = useState<Record<string, OtpRecord>>(() =>
+    getCachedOtpSnapshot()
+  );
 
   const {
     accounts,
@@ -401,32 +428,39 @@ export const InboxScreen: React.FC<Props> = ({
     const sourceList = folderBuckets?.all ?? messages;
     if (sourceList.length === 0) return;
 
-    // Collect EVERY (accountId, folderName) that actually has messages missing snippets (fixes Gmail in All Inboxes!)
+    // Track individual unloaded message IDs (NEVER permanently skip a folder when new mails arrive!)
     const targets: Array<{ accId: string; folderName: string; key: string }> = [];
     const seen = new Set<string>();
-    for (const m of sourceList.slice(0, 35)) {
+    const newMsgIds: string[] = [];
+    for (const m of sourceList.slice(0, 25)) {
       if (m.bodyLoaded && m.snippet) continue;
+      if (hydratedMsgIdsRef.current.has(m.id)) continue;
+      newMsgIds.push(m.id);
       const key = `${m.accountId}::${m.folderName}`;
-      if (hydratedKeysRef.current.has(key) || seen.has(key)) continue;
-      seen.add(key);
-      targets.push({ accId: m.accountId, folderName: m.folderName, key });
+      if (!seen.has(key)) {
+        seen.add(key);
+        targets.push({ accId: m.accountId, folderName: m.folderName, key });
+      }
     }
     if (targets.length === 0) return;
 
-    for (const t of targets) {
-      hydratedKeysRef.current.add(t.key);
+    for (const mid of newMsgIds) {
+      hydratedMsgIdsRef.current.add(mid);
+    }
+    if (hydratedMsgIdsRef.current.size > 300) {
+      hydratedMsgIdsRef.current.clear();
     }
 
     const timer = setTimeout(() => {
       void Promise.allSettled(
-        targets.map((t) => hydrateMissingSnippetsInBackground(t.accId, t.folderName))
+        targets.map((t) => hydrateMissingSnippetsInBackground(t.accId, t.folderName, undefined, 16))
       ).then(() => {
         void refreshLocalState();
         void queryMessages(activeFilter, { category: 'all', limit: 250, organizeByThread })
           .then((fresh) => setFolderBuckets(setCachedFolderMessages(filterCacheKey, fresh)))
           .catch(() => {});
       });
-    }, 700);
+    }, 250);
     return () => clearTimeout(timer);
   }, [activeFilter, filterCacheKey, folderBuckets, messages, organizeByThread, refreshLocalState]);
 
@@ -717,9 +751,112 @@ export const InboxScreen: React.FC<Props> = ({
     return `${shortName} Settings`;
   }, [activeAccountObj, accounts]);
   const unreadInCurrentView = useMemo(
-    () => displayedMessages.filter((m) => !m.isSeen),
+    () =>
+      displayedMessages
+        .filter((m) => !m.isSeen)
+        .sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0)),
     [displayedMessages]
   );
+
+  const unreadSignatureKey = useMemo(
+    () =>
+      unreadInCurrentView
+        .slice(0, 5)
+        .map((m) => m.id)
+        .join('|'),
+    [unreadInCurrentView]
+  );
+
+  const unreadRef = useRef<MailMessage[]>(unreadInCurrentView);
+  unreadRef.current = unreadInCurrentView;
+  const displayedRef = useRef<MailMessage[]>(displayedMessages);
+  displayedRef.current = displayedMessages;
+  const vipSetRef = useRef<Set<string>>(vipSet);
+  vipSetRef.current = vipSet;
+
+  const runPrioritySummaries = useCallback(async (forceRefresh = false) => {
+    const [cfg, key, cached] = await Promise.all([
+      loadAiSummaryConfig(),
+      getAiApiKey(),
+      loadAiSummaryCache(),
+    ]);
+    setAiEnabled(cfg.enabled);
+    setAiMaxItems(5);
+    setAiHasKey(Boolean(key));
+    if (Object.keys(cached).length > 0) {
+      setAiSummaries(cached);
+    }
+    const list = unreadRef.current;
+    if (!cfg.enabled || list.length === 0) return;
+    setAiLoading(true);
+    try {
+      const res = await summarizeUnreadMessagesBatch(list, vipSetRef.current, { forceRefresh });
+      setAiSummaries(res.summaries);
+      setAiError(res.error ?? null);
+    } finally {
+      setAiLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isInboxLike || searchOpen || (instantCat !== 'all' && instantCat !== 'primary')) return;
+    const t = setTimeout(() => {
+      void runPrioritySummaries(false);
+    }, 320);
+    return () => clearTimeout(t);
+  }, [isInboxLike, searchOpen, instantCat, unreadSignatureKey, runPrioritySummaries]);
+
+  const visibleOtpKey = useMemo(
+    () =>
+      displayedMessages
+        .slice(0, 25)
+        .map((m) => `${m.id}:${m.bodyLoaded ? 1 : 0}`)
+        .join('|'),
+    [displayedMessages]
+  );
+
+  useEffect(() => {
+    if (!isInboxLike || !visibleOtpKey) return;
+    let active = true;
+    const t = setTimeout(() => {
+      void detectOtpsForMessagesBatch(displayedRef.current.slice(0, 25))
+        .then((map) => {
+          if (active) setOtpByMsgId(map);
+        })
+        .catch(() => {});
+    }, 240);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [isInboxLike, visibleOtpKey]);
+
+  // Live-refresh AI Summaries & OTPs the instant user saves API key or toggles settings!
+  useEffect(() => {
+    return subscribeAiSettingsChanged(() => {
+      void runPrioritySummaries(true);
+      if (displayedRef.current.length > 0) {
+        void detectOtpsForMessagesBatch(displayedRef.current.slice(0, 25), { forceRecheck: true })
+          .then((map) => setOtpByMsgId(map))
+          .catch(() => {});
+      }
+    });
+  }, [runPrioritySummaries]);
+
+  const prioritySummaryRows = useMemo<PrioritySummaryRow[]>(() => {
+    if (!aiEnabled || !isInboxLike || searchOpen || filterOn) return [];
+    if (instantCat !== 'all' && instantCat !== 'primary') return [];
+    // Strict LIFO: most recent 5 unread emails, newest first!
+    const lifoLimit = Math.min(Math.max(aiMaxItems || 5, 1), 5);
+    const out: PrioritySummaryRow[] = [];
+    for (const msg of unreadInCurrentView) {
+      const sum = aiSummaries[msg.id];
+      if (!sum) continue;
+      out.push({ message: msg, summary: sum });
+      if (out.length >= lifoLimit) break;
+    }
+    return out;
+  }, [aiEnabled, isInboxLike, searchOpen, filterOn, instantCat, unreadInCurrentView, aiSummaries, aiMaxItems]);
   const bottomDockOffset = metrics.dockBottomOffset;
 
   const listHeader = (
@@ -748,8 +885,9 @@ export const InboxScreen: React.FC<Props> = ({
           </View>
 
           {undoRemainingSec > 0 && (
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)}>
             <Pressable onPress={onCancelUndoSend} style={styles.undoInlineBtn}>
-              <Ionicons name="arrow-undo" size={14} color={theme.accentBlue} />
+              <SfMailIcon name="arrow-undo" size={14} color={theme.accentBlue} />
               <Text
                 style={[
                   styles.undoInlineText,
@@ -759,6 +897,7 @@ export const InboxScreen: React.FC<Props> = ({
                 Undo Send ({undoRemainingSec}s)
               </Text>
             </Pressable>
+            </Animated.View>
           )}
         </Animated.View>
       )}
@@ -800,56 +939,36 @@ export const InboxScreen: React.FC<Props> = ({
         </ScrollView>
       )}
 
+      {!searchOpen && !editMode && isInboxLike && (instantCat === 'all' || instantCat === 'primary') && (
+        <PrioritySummaryCard
+          theme={theme}
+          items={prioritySummaryRows}
+          loading={aiLoading}
+          hasApiKey={aiHasKey}
+          aiError={aiError}
+          onOpenMessage={(id) => onOpenMessage(id, orderedVisibleIdsRef.current)}
+          onRefresh={() => void runPrioritySummaries(true)}
+          onConfigureAi={() => onOpenSettings(null, 'ai_summaries')}
+        />
+      )}
+
       {/* Search Mode Top Scope Switcher ONLY (`All Mailboxes | Current Mailbox`, while input pill floats at BOTTOM above keyboard!) */}
       {searchOpen && (
-        <View style={styles.searchTopScope}>
-          <View
-            style={[
-              styles.scopeSegment,
-              {
-                backgroundColor: isDark
-                  ? 'rgba(255,255,255,0.10)'
-                  : 'rgba(118,118,128,0.12)',
-              },
+        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={styles.searchTopScope}>
+          <SmoothSegmentedControl
+            options={[
+              { id: 'all', label: 'All Mailboxes' },
+              { id: 'current', label: 'Current Mailbox' },
             ]}
-          >
-            <Pressable
-              onPress={() => void runSearch(searchQuery, { scope: 'all' })}
-              style={[
-                styles.scopeBtn,
-                searchTokens.scope === 'all' && {
-                  backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.scopeLabel,
-                  { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
-                ]}
-              >
-                All Mailboxes
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void runSearch(searchQuery, { scope: 'current' })}
-              style={[
-                styles.scopeBtn,
-                searchTokens.scope === 'current' && {
-                  backgroundColor: isDark ? '#2C2C2E' : '#FFFFFF',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.scopeLabel,
-                  { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
-                ]}
-              >
-                Current Mailbox
-              </Text>
-            </Pressable>
-          </View>
+            selectedId={searchTokens.scope}
+            onSelect={(scope) => void runSearch(searchQuery, { scope })}
+            trackBg={isDark ? 'rgba(255,255,255,0.10)' : 'rgba(118,118,128,0.12)'}
+            activeBg={isDark ? '#2C2C2E' : '#FFFFFF'}
+            activeTextColor={theme.textPrimary}
+            inactiveTextColor={theme.textSecondary}
+            borderRadius={999}
+            height={36}
+          />
 
           {hasSearchQuery && (
             <Text
@@ -861,16 +980,16 @@ export const InboxScreen: React.FC<Props> = ({
               Top Results ({displayedMessages.length})
             </Text>
           )}
-        </View>
+        </Animated.View>
       )}
 
       {syncError && (
-        <View style={[styles.errorBanner, { backgroundColor: 'rgba(255,69,58,0.14)' }]}>
-          <Ionicons name="alert-circle" size={15} color={theme.destructiveRed} />
+        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={[styles.errorBanner, { backgroundColor: 'rgba(255,69,58,0.14)' }]}>
+          <SfMailIcon name="alert-circle" size={15} color={theme.destructiveRed} />
           <Text numberOfLines={2} style={[styles.errorText, { color: theme.destructiveRed }]}>
             {syncError}
           </Text>
-        </View>
+        </Animated.View>
       )}
     </View>
   );
@@ -895,6 +1014,7 @@ export const InboxScreen: React.FC<Props> = ({
           showContactPhotos={showContactPhotosSetting}
           previewLines={previewLines}
           toCcBadge={toCcBadge}
+          otpCode={otpByMsgId[item.id]?.otpCode ?? null}
           swipeRightAction={swipeRightAction}
           swipeLeftAction={swipeLeftAction}
           editMode={editMode}
@@ -920,6 +1040,7 @@ export const InboxScreen: React.FC<Props> = ({
       vipSet,
       showContactPhotosSetting,
       previewLines,
+      otpByMsgId,
       swipeRightAction,
       swipeLeftAction,
       editMode,
@@ -961,72 +1082,11 @@ export const InboxScreen: React.FC<Props> = ({
           maxToRenderPerBatch={8}
           windowSize={7}
           updateCellsBatchingPeriod={32}
+          removeClippedSubviews={Platform.OS === 'android'}
           keyboardShouldPersistTaps="handled"
           overScrollMode="never"
           bounces
           ListHeaderComponent={listHeader}
-          ListFooterComponent={
-            !searchOpen && instantCat === 'all' && onCheckUpdates ? (
-              <View style={styles.updateFooterWrap}>
-                <Pressable
-                  disabled={checkingUpdate}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onCheckUpdates();
-                  }}
-                  style={({ pressed }) => [
-                    styles.updateFooterPill,
-                    {
-                      backgroundColor: isDark
-                        ? pressed
-                          ? 'rgba(255,255,255,0.14)'
-                          : 'rgba(255,255,255,0.08)'
-                        : pressed
-                          ? 'rgba(118,118,128,0.18)'
-                          : 'rgba(118,118,128,0.10)',
-                      borderColor: updateAvailableVersion
-                        ? theme.accentBlue
-                        : isDark
-                          ? 'rgba(255,255,255,0.12)'
-                          : 'rgba(0,0,0,0.07)',
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={
-                      checkingUpdate
-                        ? 'sync-outline'
-                        : updateAvailableVersion
-                          ? 'arrow-down-circle'
-                          : 'sparkles-outline'
-                    }
-                    size={16}
-                    color={theme.accentBlue}
-                  />
-                  <Text
-                    style={[
-                      styles.updateFooterText,
-                      { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
-                    ]}
-                  >
-                    {checkingUpdate
-                      ? 'Checking for Updates...'
-                      : updateAvailableVersion
-                        ? `Update to v${updateAvailableVersion}`
-                        : 'Check for Updates'}
-                  </Text>
-                </Pressable>
-                <Text
-                  style={[
-                    styles.updateFooterSub,
-                    { color: theme.textTertiary, fontFamily: SF_FONT.regular },
-                  ]}
-                >
-                  My Mail v{appVersion} · In-App Updater
-                </Text>
-              </View>
-            ) : undefined
-          }
           contentContainerStyle={{
             paddingTop: metrics.listPaddingTop,
             paddingBottom: searchOpen
@@ -1034,9 +1094,9 @@ export const InboxScreen: React.FC<Props> = ({
               : metrics.listPaddingBottom,
           }}
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
+            <View style={[styles.emptyWrap, searchOpen && !hasSearchQuery && { paddingTop: 28 }]}>
               {searchOpen && !hasSearchQuery ? (
-                <View style={styles.searchHintsWrap}>
+                <Animated.View entering={FadeIn.duration(180)} style={styles.searchHintsWrap}>
                   <Text
                     style={[
                       styles.hintHeader,
@@ -1087,6 +1147,18 @@ export const InboxScreen: React.FC<Props> = ({
                       Flagged Messages
                     </Text>
                   </Pressable>
+                </Animated.View>
+              ) : !searchOpen && !filterOn && isSyncing ? (
+                <View style={{ alignItems: 'center', gap: 10 }}>
+                  <ActivityIndicator size="small" color={theme.accentBlue} />
+                  <Text
+                    style={[
+                      styles.emptyTitle,
+                      { color: theme.textSecondary, fontFamily: SF_FONT.medium, fontSize: 15 },
+                    ]}
+                  >
+                    Checking for Mail...
+                  </Text>
                 </View>
               ) : (
                 <View style={{ alignItems: 'center', gap: 10 }}>
@@ -1156,7 +1228,7 @@ export const InboxScreen: React.FC<Props> = ({
       {/* Exact iOS 26 Floating Top Bar */}
       <View
         pointerEvents="box-none"
-        style={[styles.floatingTopBar, { paddingTop: insets.top + 6 }]}
+        style={[styles.floatingTopBar, { paddingTop: metrics.topBarPaddingTop }]}
       >
         {editMode ? (
           <AppleGlassCapsule
@@ -1188,7 +1260,7 @@ export const InboxScreen: React.FC<Props> = ({
         {!searchOpen && (
           <Animated.View
             pointerEvents="none"
-            style={[styles.compactCenterAbs, { top: insets.top + 6 }, compactHeaderStyle]}
+            style={[styles.compactCenterAbs, editMode ? styles.compactCenterAbsEdit : null, { top: metrics.topBarPaddingTop }, compactHeaderStyle]}
           >
             <Text
               numberOfLines={1}
@@ -1274,13 +1346,15 @@ export const InboxScreen: React.FC<Props> = ({
             />
             {searchQuery.length > 0 && (
               <Pressable onPress={() => void runSearch('')} hitSlop={8}>
-                <Ionicons name="close-circle" size={18} color={theme.textTertiary} />
+                <SfMailIcon name="close-circle" size={18} color={theme.textTertiary} />
               </Pressable>
             )}
           </AppleGlassCapsule>
         </Animated.View>
       ) : editMode ? (
-        <View
+        <Animated.View
+          entering={FadeIn.duration(170)}
+          exiting={FadeOut.duration(140)}
           pointerEvents="box-none"
           style={[styles.floatingBottomDock, { paddingBottom: bottomDockOffset }]}
         >
@@ -1346,9 +1420,10 @@ export const InboxScreen: React.FC<Props> = ({
               </Text>
             </Pressable>
           </AppleGlassCapsule>
-        </View>
+        </Animated.View>
       ) : (
-        <View
+        <Animated.View
+          layout={LinearTransition.springify().damping(24).stiffness(320)}
           pointerEvents="box-none"
           style={[styles.floatingBottomDock, { paddingBottom: bottomDockOffset }]}
         >
@@ -1444,7 +1519,7 @@ export const InboxScreen: React.FC<Props> = ({
           >
             <SfMailIcon name="compose" size={22.5} color={glassInk} />
           </AppleGlassCircleButton>
-        </View>
+        </Animated.View>
       )}
 
       {/* Ultra-Compact iOS 26/27 Liquid Morph Menu for Top-Right `•••` */}
@@ -1468,6 +1543,7 @@ export const InboxScreen: React.FC<Props> = ({
                   },
                 ]
               : []),
+
             {
               id: 'sync_window',
               label: 'Sync',
@@ -1734,16 +1810,20 @@ const styles = StyleSheet.create({
   },
   compactCenterAbs: {
     position: 'absolute',
-    left: 62,
-    right: 148,
+    left: 132,
+    right: 132,
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  compactTitle: { fontSize: 15.5, fontWeight: '600', letterSpacing: -0.2 },
-  compactSub: { fontSize: 10.5, fontWeight: '500' },
+  compactCenterAbsEdit: {
+    left: 112,
+    right: 112,
+  },
+  compactTitle: { fontSize: 15.5, fontWeight: '600', letterSpacing: -0.2, includeFontPadding: false },
+  compactSub: { fontSize: 10.5, fontWeight: '500', includeFontPadding: false },
   topRightCluster: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  navPillText: { fontSize: 15, fontWeight: '600' },
+  navPillText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
   listHeaderWrap: {
     paddingHorizontal: 16,
     paddingTop: 4,
@@ -1756,7 +1836,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   largeTitle: { fontSize: 34, fontWeight: '700', letterSpacing: -0.6 },
-  largeSubtitle: { fontSize: 12.5, fontWeight: '500', marginTop: -1 },
+  largeSubtitle: { fontSize: 12.5, fontWeight: '500', marginTop: 1 },
   undoInlineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1804,13 +1884,12 @@ const styles = StyleSheet.create({
   },
   catPillActive: { paddingHorizontal: 16, minWidth: 108 },
   catPillIconOnly: { width: 54 },
-  catActiveLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  catActiveLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '600', includeFontPadding: false },
   searchTopScope: { gap: 10, paddingBottom: 6 },
-  scopeSegment: { flexDirection: 'row', borderRadius: 999, padding: 3 },
   scopeBtn: { flex: 1, paddingVertical: 7, borderRadius: 999, alignItems: 'center' },
-  scopeLabel: { fontSize: 13.5, fontWeight: '600' },
+  scopeLabel: { fontSize: 13.5, fontWeight: '600', includeFontPadding: false },
   searchSectionTitle: { fontSize: 13, fontWeight: '600', marginTop: 2 },
-  searchHintsWrap: { width: '100%', paddingHorizontal: 20, marginTop: -70 },
+  searchHintsWrap: { width: '100%', paddingHorizontal: 20 },
   hintHeader: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
   hintRow: {
     flexDirection: 'row',
@@ -1858,7 +1937,7 @@ const styles = StyleSheet.create({
   filteredByVal: { fontSize: 13.5, fontWeight: '600' },
   searchDockPill: { height: 46, paddingHorizontal: 16 },
   searchDockContent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dockPrimary: { flex: 1, fontSize: 15.5, fontWeight: '400' },
+  dockPrimary: { flex: 1, fontSize: 15.5, fontWeight: '400', includeFontPadding: false },
   bulkBar: { height: 50, paddingHorizontal: 12 },
   bulkBarContent: {
     flexDirection: 'row',
@@ -1902,7 +1981,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  viewModeLabel: { fontSize: 12, fontWeight: '600' },
+  viewModeLabel: { fontSize: 12, fontWeight: '600', includeFontPadding: false },
   popoverActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1940,30 +2019,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-  },
-  updateFooterWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 22,
-    paddingBottom: 14,
-    gap: 7,
-  },
-  updateFooterPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 40,
-    paddingHorizontal: 18,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  updateFooterText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  updateFooterSub: {
-    fontSize: 11.5,
   },
   aboutIcon: {
     width: 34,

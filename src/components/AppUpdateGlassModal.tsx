@@ -8,9 +8,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
+  FadeIn,
+  FadeOut,
+  LinearTransition,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -48,7 +51,7 @@ interface Props {
 
 type UpdatePhase = 'idle' | 'downloading' | 'installing' | 'needs_permission' | 'error';
 
-export const AppUpdateGlassModal: React.FC<Props> = ({
+const AppUpdateGlassModalInner: React.FC<Props> = ({
   visible,
   release,
   autoStartDownload = false,
@@ -234,7 +237,7 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
 
         <Pressable onPress={(e) => e.stopPropagation()} style={styles.innerPad}>
           <View style={[styles.badgeIcon, { backgroundColor: 'rgba(10, 132, 255, 0.18)' }]}>
-            <Ionicons name="sparkles" size={24} color={theme.accentBlue} />
+            <SfMailIcon name="sparkles" size={24} color={theme.accentBlue} />
           </View>
 
           <Text style={[styles.title, { color: theme.textPrimary, fontFamily: SF_FONT.displayBold }]}>
@@ -272,7 +275,7 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
           </ScrollView>
 
           {phase === 'downloading' && (
-            <View style={styles.progressWrap}>
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} layout={LinearTransition.springify().damping(24).stiffness(300)} style={styles.progressWrap}>
               <View style={styles.progressTop}>
                 <Text style={[styles.progressLabel, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
                   Downloading Update...
@@ -296,20 +299,22 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
                 {formatBytes(progress.receivedBytes)}
                 {progress.totalBytes > 0 ? ` / ${formatBytes(progress.totalBytes)}` : ''}
               </Text>
-            </View>
+            </Animated.View>
           )}
 
           {phase === 'installing' && (
-            <View style={styles.statusRow}>
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={styles.statusRow}>
               <ActivityIndicator size="small" color={theme.accentBlue} />
               <Text style={[styles.statusText, { color: theme.textPrimary, fontFamily: SF_FONT.medium }]}>
                 Opening Android Installer...
               </Text>
-            </View>
+            </Animated.View>
           )}
 
           {errorMsg && (
-            <View
+            <Animated.View
+              entering={FadeIn.duration(180)}
+              exiting={FadeOut.duration(140)}
               style={[
                 styles.errBox,
                 {
@@ -332,7 +337,7 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
               >
                 {errorMsg}
               </Text>
-            </View>
+            </Animated.View>
           )}
 
           <View style={styles.btnRow}>
@@ -354,6 +359,7 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
             </Pressable>
 
             {phase === 'needs_permission' ? (
+              <Animated.View entering={FadeIn.duration(150)} style={{ flex: 1 }}>
               <Pressable
                 onPress={() => {
                   void Haptics.selectionAsync();
@@ -370,6 +376,7 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
                   Allow Install
                 </Text>
               </Pressable>
+              </Animated.View>
             ) : (
               <Pressable
                 disabled={busy}
@@ -390,6 +397,8 @@ export const AppUpdateGlassModal: React.FC<Props> = ({
     </Pressable>
   );
 };
+
+export const AppUpdateGlassModal = React.memo(AppUpdateGlassModalInner);
 
 const styles = StyleSheet.create({
   portalRoot: {
@@ -450,7 +459,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
-  verText: { fontSize: 12.5, fontWeight: '600' },
+  verText: { fontSize: 12.5, fontWeight: '600', includeFontPadding: false },
   sizeText: { fontSize: 12.5 },
   notesBox: {
     width: '100%',
@@ -465,6 +474,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.6,
     marginBottom: 5,
+    includeFontPadding: false,
   },
   notesBody: {
     fontSize: 13.5,
@@ -480,7 +490,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  progressLabel: { fontSize: 13, fontWeight: '600' },
+  progressLabel: { fontSize: 13, fontWeight: '600', includeFontPadding: false },
   progressPct: { fontSize: 13, fontWeight: '700' },
   progressTrack: {
     width: '100%',
@@ -521,5 +531,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 10,
   },
-  btnText: { fontSize: 15, fontWeight: '600' },
+  btnText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
 });

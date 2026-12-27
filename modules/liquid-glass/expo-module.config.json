@@ -5,7 +5,8 @@
   "android": {
     "modules": [
       "expo.modules.liquidglass.LiquidGlassBackdropModule",
-      "expo.modules.liquidglass.LiquidGlassSurfaceModule"
+      "expo.modules.liquidglass.LiquidGlassSurfaceModule",
+      "expo.modules.liquidglass.LiquidGlassMorphBridgeModule"
     ]
   }
 }

@@ -38,6 +38,7 @@ import {
 import { loadAppSettings, saveAppSettings } from '../db/phase4Db';
 import { syncBackgroundTaskRegistration } from '../services/backgroundSync';
 import { hydrateAvatarCachesFromDb, syncDeviceContactsCache } from '../services/contactAvatarService';
+import { hydrateOtpCacheFromDb, purgeExpiredOtpMessages } from '../services/otpDetectionService';
 import {
   dispatchDraftNow,
   downloadAttachmentFile,
@@ -397,15 +398,11 @@ export const AppleMailApp: React.FC = () => {
   useEffect(() => {
     void (async () => {
       try {
-        // Hydrate SQLite avatar disk cache + winners + fast Contacts sync BEFORE first render -> ZERO cold-boot flicker!
-        const contactsRace = Promise.race([
-          syncDeviceContactsCache().catch(() => {}),
-          new Promise<void>((resolve) => setTimeout(resolve, 450)),
-        ]);
+        // Hydrate SQLite avatar disk cache + winners immediately (0ms blocking delay!) and sync device contacts in background
+        void syncDeviceContactsCache().catch(() => {});
         await Promise.all([
           hydrateAvatarCachesFromDb()
             .catch(() => {})
-            .then(() => contactsRace)
             .finally(() => setAvatarCacheReady(true)),
           bootstrap(),
         ]);
@@ -429,8 +426,12 @@ export const AppleMailApp: React.FC = () => {
           ).catch(() => {});
         }
 
-        const sent = await flushDueOutboxQueue().catch(() => 0);
-        if (sent > 0) {
+        await hydrateOtpCacheFromDb().catch(() => {});
+        const [sent, purgedOtps] = await Promise.all([
+          flushDueOutboxQueue().catch(() => 0),
+          purgeExpiredOtpMessages().catch(() => 0),
+        ]);
+        if (sent > 0 || purgedOtps > 0) {
           await refreshLocalState().catch(() => {});
         }
       } catch {
@@ -455,6 +456,11 @@ export const AppleMailApp: React.FC = () => {
           setIsLocked(true);
         }
         void syncDeviceContactsCache().catch(() => {});
+        void purgeExpiredOtpMessages()
+          .then((purged) => {
+            if (purged > 0) void refreshLocalState().catch(() => {});
+          })
+          .catch(() => {});
         if (elapsedSec >= 20) {
           void resumeForegroundSync().catch(() => {});
         }
@@ -599,9 +605,12 @@ export const AppleMailApp: React.FC = () => {
 
   useEffect(() => {
     const id = setInterval(() => {
-      void flushDueOutboxQueue()
-        .then((sent) => {
-          if (sent > 0) void refreshLocalState().catch(() => {});
+      void Promise.all([
+        flushDueOutboxQueue().catch(() => 0),
+        purgeExpiredOtpMessages().catch(() => 0),
+      ])
+        .then(([sent, purged]) => {
+          if (sent > 0 || purged > 0) void refreshLocalState().catch(() => {});
         })
         .catch(() => {});
     }, 30_000);
@@ -909,7 +918,7 @@ export const AppleMailApp: React.FC = () => {
           onSelectMailbox={pushToInbox}
           onAddAccount={() => setShowAddAccount(true)}
           onToggleTheme={() => setOverrideMode(isDark ? 'light' : 'dark')}
-          onOpenSettings={(route) => openSettingsAt(route ?? 'root', null)}
+          onOpenSettings={(route, accId) => openSettingsAt(route ?? 'root', accId ?? null)}
           onComposePress={() => openNewCompose()}
           appVersion={appVersion}
           updateAvailableVersion={availableRelease?.version ?? null}
@@ -947,8 +956,8 @@ export const AppleMailApp: React.FC = () => {
             }}
             onReplyMessage={(msg, mode) => void handleReplyAction(msg, mode, [])}
             onComposePress={openNewCompose}
-            onOpenSettings={(accId) =>
-              openSettingsAt(accId ? 'account_detail' : 'root', accId ?? null)
+            onOpenSettings={(accId, route) =>
+              openSettingsAt(route ?? (accId ? 'account_detail' : 'root'), accId ?? null)
             }
             onToggleTheme={() => setOverrideMode(isDark ? 'light' : 'dark')}
             appVersion={appVersion}
@@ -1191,6 +1200,10 @@ export const AppleMailApp: React.FC = () => {
         onUpdateSettings={handleUpdateSettings}
         onChangeSyncWindow={handleChangeSyncWindow}
         onAddAccount={() => setShowAddAccount(true)}
+        appVersion={appVersion}
+        updateAvailableVersion={availableRelease?.version ?? null}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdates={() => void handleManualCheckUpdates()}
         onClose={() => setShowSettings(false)}
       />
 
@@ -1260,9 +1273,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  undoLabel: { fontSize: 14, fontWeight: '600' },
+  undoLabel: { fontSize: 14, fontWeight: '600', includeFontPadding: false },
   undoBtn: { paddingVertical: 6, paddingHorizontal: 10 },
-  undoBtnText: { fontSize: 15, fontWeight: '700' },
+  undoBtnText: { fontSize: 15, fontWeight: '700', includeFontPadding: false },
   draftStackRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1321,6 +1334,7 @@ const styles = StyleSheet.create({
     fontSize: 16.5,
     fontWeight: '600',
     letterSpacing: -0.2,
+    includeFontPadding: false,
   },
 });
 

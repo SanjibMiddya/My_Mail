@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon } from './SfMailIcons';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { Image as ExpoImage } from 'expo-image';
@@ -21,8 +21,10 @@ import {
   type PdfRenderedPage,
 } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
+import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { IosCardSheet } from './IosCardSheet';
 import { IosGlassPopover } from './IosGlassPopover';
+import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import type { MailAttachment } from '../types/mail';
 import { formatBytes, readFileAsUtf8 } from '../utils/fsBridge';
@@ -37,7 +39,7 @@ interface Props {
 
 const ATT_VIEWER_GROUP = 'mail_att_viewer';
 
-export const AttachmentViewerModal: React.FC<Props> = ({
+const AttachmentViewerModalInner: React.FC<Props> = ({
   visible,
   attachment,
   localUri,
@@ -169,7 +171,7 @@ export const AttachmentViewerModal: React.FC<Props> = ({
                 </Text>
               </AppleGlassCapsule>
 
-              <View style={styles.titleWrap}>
+              <View pointerEvents="none" style={styles.titleWrap}>
                 <Text numberOfLines={1} style={[styles.title, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
                   {fileName}
                 </Text>
@@ -186,7 +188,7 @@ export const AttachmentViewerModal: React.FC<Props> = ({
                   size={36}
                   onPress={handleOpenExternal}
                 >
-                  <Ionicons name="open-outline" size={17} color={theme.accentBlue} />
+                  <SfMailIcon name="open-outline" size={17} color={theme.accentBlue} />
                 </AppleGlassCircleButton>
                 <AppleGlassCircleButton
                   theme={theme}
@@ -194,22 +196,22 @@ export const AttachmentViewerModal: React.FC<Props> = ({
                   size={36}
                   onPress={() => void handleShare()}
                 >
-                  <Ionicons name="share-outline" size={17} color={theme.accentBlue} />
+                  <SfMailIcon name="share-outline" size={17} color={theme.accentBlue} />
                 </AppleGlassCircleButton>
               </View>
             </View>
 
             <View style={styles.body}>
               {loading ? (
-                <View style={styles.center}>
+                <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(140)} style={styles.center}>
                   <ActivityIndicator size="large" color={theme.accentBlue} />
                   <Text style={[styles.hint, { color: theme.textSecondary }]}>
                     Rendering preview...
                   </Text>
-                </View>
+                </Animated.View>
               ) : fileMissing ? (
                 <View style={styles.center}>
-                  <Ionicons name="alert-circle-outline" size={44} color={theme.destructiveRed} />
+                  <SfMailIcon name="alert-circle-outline" size={44} color={theme.destructiveRed} />
                   <Text style={[styles.title, { color: theme.textPrimary, marginTop: 6 }]}>
                     File unavailable offline
                   </Text>
@@ -256,13 +258,13 @@ export const AttachmentViewerModal: React.FC<Props> = ({
                     />
                   </ScrollView>
                   {pdfPageCount > 1 && (
-                    <View style={[styles.pdfPager, { backgroundColor: theme.sheetCard, borderTopColor: theme.separator }]}>
+                    <Animated.View entering={FadeInDown.springify().damping(24).stiffness(320)} style={[styles.pdfPager, { backgroundColor: theme.sheetCard, borderTopColor: theme.separator }]}>
                       <Pressable
                         onPress={() => void goPdfPage(pdfPageIdx - 1)}
                         disabled={pdfPageIdx <= 0}
                         style={styles.pagerBtn}
                       >
-                        <Ionicons
+                        <SfMailIcon
                           name="chevron-back"
                           size={20}
                           color={pdfPageIdx > 0 ? theme.accentBlue : theme.textTertiary}
@@ -292,13 +294,13 @@ export const AttachmentViewerModal: React.FC<Props> = ({
                         >
                           Next
                         </Text>
-                        <Ionicons
+                        <SfMailIcon
                           name="chevron-forward"
                           size={20}
                           color={pdfPageIdx < pdfPageCount - 1 ? theme.accentBlue : theme.textTertiary}
                         />
                       </Pressable>
-                    </View>
+                    </Animated.View>
                   )}
                 </View>
               ) : isText && textContent !== null ? (
@@ -309,7 +311,7 @@ export const AttachmentViewerModal: React.FC<Props> = ({
                 </ScrollView>
               ) : (
                 <View style={styles.center}>
-                  <Ionicons name="document-text-outline" size={48} color={theme.accentBlue} />
+                  <SfMailIcon name="document-text-outline" size={48} color={theme.accentBlue} />
                   <Text style={[styles.title, { color: theme.textPrimary, marginTop: 8 }]}>
                     {fileName}
                   </Text>
@@ -327,6 +329,7 @@ export const AttachmentViewerModal: React.FC<Props> = ({
             </View>
           </View>
         </LiquidGlassBackdrop>
+        <ProgressiveEdgeScrim theme={theme} edge="bottom" height={40} surfaceColor={theme.sheetSurface} groupId={ATT_VIEWER_GROUP} />
 
         <IosGlassPopover
           visible={notice !== null}
@@ -344,6 +347,8 @@ export const AttachmentViewerModal: React.FC<Props> = ({
   );
 };
 
+export const AttachmentViewerModal = React.memo(AttachmentViewerModalInner);
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
   topBar: {
@@ -353,11 +358,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: StyleSheet.hairlineWidth,
+    position: 'relative',
   },
-  navText: { fontSize: 15, fontWeight: '600' },
-  titleWrap: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
-  title: { fontSize: 15, fontWeight: '700' },
-  subtitle: { fontSize: 11.5, marginTop: 1 },
+  navText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
+  titleWrap: {
+    position: 'absolute',
+    left: 92,
+    right: 92,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { fontSize: 15, fontWeight: '700', includeFontPadding: false },
+  subtitle: { fontSize: 11.5, marginTop: 1, includeFontPadding: false },
   topRight: { flexDirection: 'row', gap: 6, justifyContent: 'flex-end' },
   body: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 8 },
@@ -380,5 +394,5 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 999,
   },
-  openCtaText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  openCtaText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', includeFontPadding: false },
 });

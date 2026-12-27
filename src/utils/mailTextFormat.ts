@@ -116,6 +116,7 @@ function stripCssAndHtmlNoise(input: string): string {
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<\/?(?:td|th|tr|div|p|br|li|h[1-6])\b[^>]*>/gi, ' ')
     .replace(/<[^>]+>/g, ' ');
 
   // Remove MSO DPI prefix ("96 *{box-sizing:...}") + @media/@font-face/@import blocks
@@ -149,6 +150,11 @@ function stripCssAndHtmlNoise(input: string): string {
     )
     .replace(/On\s+[A-Z][a-z]{2},\s+[^:\n]{8,90}\s+wrote:\s*/gi, ' ')
     .replace(/^[>\s]+/gm, '')
+    .replace(/(?:CONFIDENTIALITY\s+NOTICE|DISCLAIMER|PRIVILEGED\s*&\s*CONFIDENTIAL)\s*:?[\s\S]*$/i, ' ')
+    .replace(/(?:This\s+e-?mail(?:\s+message)?(?:\s+and\s+any\s+(?:files|attachments)[\s\S]{0,120})?|(?:inten)?ded\s+solely\s+for\s+the\s+addressee)[\s\S]*$/i, ' ')
+    .replace(/If\s+you\s+are\s+not\s+the\s+intended\s+recipient[\s\S]*$/i, ' ')
+    .replace(/^\s*(?:72|96)\s+(?=[A-Za-z])/, '')
+    .replace(/\bframe\s+\d{4,}(?:\s+\d+)?\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -169,3 +175,4 @@ export function cleanEmailSnippet(
   if (hasAttachments) return 'Attachment';
   return fallbackEmail || '';
 }
+

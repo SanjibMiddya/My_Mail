@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -17,7 +16,7 @@ import {
 } from '../../modules/liquid-glass';
 import { getMenuGlassOptics, getPillGlassOptics } from '../theme/glassPreset';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
-import { SfMailIcon } from './SfMailIcons';
+import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 
 const MORPH_SPRING = { damping: 21, stiffness: 360, mass: 0.72 } as const;
 const PILL_SLIDE_SPRING = { damping: 24, stiffness: 460, mass: 0.5 } as const;
@@ -29,7 +28,7 @@ const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Reco
 export interface LiquidMorphMenuItem {
   id: string;
   label: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: SfMailIconName;
   destructive?: boolean;
   onPress: () => void;
 }
@@ -50,7 +49,7 @@ interface Props {
 const ROW_HEIGHT = 40;
 const LIST_PAD_V = 5;
 
-export const LiquidMorphMenu: React.FC<Props> = ({
+const LiquidMorphMenuInner: React.FC<Props> = ({
   open,
   onToggle,
   theme,
@@ -232,7 +231,7 @@ export const LiquidMorphMenu: React.FC<Props> = ({
             void Haptics.selectionAsync();
             onToggle(false);
           }}
-          style={[styles.dismissBackdrop, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : 'rgba(0, 0, 0, 0.08)' }]}
+          style={[styles.dismissBackdrop, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : 'transparent' }]}
         />
       )}
 
@@ -265,10 +264,10 @@ export const LiquidMorphMenu: React.FC<Props> = ({
                 borderColor: open
                   ? isDark
                     ? 'rgba(255, 255, 255, 0.18)'
-                    : 'rgba(0, 0, 0, 0.09)'
+                    : 'rgba(15, 23, 42, 0.10)'
                   : isDark
                     ? 'rgba(255, 255, 255, 0.11)'
-                    : 'rgba(0, 0, 0, 0.10)',
+                    : 'rgba(15, 23, 42, 0.10)',
                 backgroundColor: HAS_NATIVE_GLASS
                   ? 'transparent'
                   : isDark
@@ -297,6 +296,16 @@ export const LiquidMorphMenu: React.FC<Props> = ({
               />
             )}
 
+            {open && !isDark && (
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: 'rgba(255, 255, 255, 0.72)' },
+                ]}
+              />
+            )}
+
             {/* Exact `IosGlassPopover` 0.75px specular rim (ZERO milky gradient wash!) */}
             {renderedOpen && <View
               pointerEvents="none"
@@ -306,13 +315,13 @@ export const LiquidMorphMenu: React.FC<Props> = ({
                   borderRadius: open ? 23.5 : 19.5,
                   borderTopColor: isDark
                     ? 'rgba(255, 255, 255, 0.28)'
-                    : 'rgba(255, 255, 255, 0.96)',
+                    : 'rgba(255, 255, 255, 0.55)',
                   borderLeftColor: isDark
                     ? 'rgba(255, 255, 255, 0.10)'
-                    : 'rgba(255, 255, 255, 0.70)',
+                    : 'rgba(255, 255, 255, 0.34)',
                   borderRightColor: isDark
                     ? 'rgba(255, 255, 255, 0.06)'
-                    : 'rgba(255, 255, 255, 0.60)',
+                    : 'rgba(255, 255, 255, 0.26)',
                   borderBottomColor: 'transparent',
                 },
               ]}
@@ -386,7 +395,7 @@ export const LiquidMorphMenu: React.FC<Props> = ({
                       return (
                         <View key={item.id}>
                           <View style={styles.menuRow}>
-                            <Ionicons
+                            <SfMailIcon
                               name={item.icon}
                               size={19}
                               color={item.destructive ? theme.destructiveRed : theme.textSecondary}
@@ -422,6 +431,8 @@ export const LiquidMorphMenu: React.FC<Props> = ({
     </>
   );
 };
+
+export const LiquidMorphMenu = React.memo(LiquidMorphMenuInner);
 
 const styles = StyleSheet.create({
   dismissBackdrop: {
@@ -495,6 +506,7 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '500',
     flex: 1,
+    includeFontPadding: false,
   },
   sep: {
     height: StyleSheet.hairlineWidth,
@@ -502,5 +514,6 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
 });
+
 
 

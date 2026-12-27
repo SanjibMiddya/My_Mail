@@ -10,7 +10,8 @@ import {
   shouldNotifyReleaseInBackground,
 } from './appUpdateService';
 import { notifyAppUpdateAvailable, notifyIncomingMessages } from './notificationService';
-import { syncAllAccounts } from './syncEngine';
+import { purgeExpiredOtpMessages } from './otpDetectionService';
+import { prefetchAllInboxesBodies, syncAllAccounts } from './syncEngine';
 
 export const MY_MAIL_BG_SYNC_TASK = 'MY_MAIL_WORKMANAGER_SYNC_V1';
 
@@ -53,7 +54,9 @@ if (!TaskManager.isTaskDefined(MY_MAIL_BG_SYNC_TASK)) {
       const beforeIds = new Set(beforeUnread.map((m) => m.id));
 
       await flushDueOutboxQueue();
+      await purgeExpiredOtpMessages().catch(() => 0);
       await syncAllAccounts();
+      await prefetchAllInboxesBodies(10).catch(() => {});
 
       const afterUnread = await queryMessages(
         { kind: 'smart', smartId: 'unread', title: 'Unread' },

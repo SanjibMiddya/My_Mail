@@ -139,3 +139,81 @@ export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
     </View>
   );
 };
+
+let NativeMorphBridgeView: React.ComponentType<any> | null = null;
+if (Platform.OS === 'android') {
+  try {
+    const bm = requireNativeModule<{ isSupported?: boolean }>('LiquidGlassMorphBridge');
+    if (bm?.isSupported) {
+      NativeMorphBridgeView = requireNativeViewManager('LiquidGlassMorphBridge');
+    }
+  } catch {
+    NativeMorphBridgeView = null;
+  }
+}
+
+export function isLiquidGlassBridgeAvailable(): boolean {
+  return Boolean(Platform.OS === 'android' && NativeMorphBridgeView);
+}
+
+export interface LiquidGlassMorphBridgeProps extends ViewProps {
+  groupId?: string;
+  isDark?: boolean;
+  expanded?: boolean;
+  progress?: number;
+  pillWidth: number;
+  pillHeight?: number;
+  bubbleSize?: number;
+  splitGap?: number;
+  tintColorA?: string;
+  tintAlphaA?: number;
+  tintColorB?: string;
+  tintAlphaB?: number;
+  children?: React.ReactNode;
+}
+
+export const LiquidGlassMorphBridge: React.FC<LiquidGlassMorphBridgeProps> = ({
+  groupId = 'mail_reader',
+  isDark = true,
+  expanded = false,
+  progress,
+  pillWidth,
+  pillHeight = 46,
+  bubbleSize = 46,
+  splitGap = 14,
+  tintColorA = '',
+  tintAlphaA = 0.16,
+  tintColorB = '#FF3B30',
+  tintAlphaB = 0.68,
+  style,
+  children,
+  ...rest
+}) => {
+  if (NativeMorphBridgeView) {
+    return (
+      <NativeMorphBridgeView
+        groupId={groupId}
+        isDark={isDark}
+        expanded={expanded}
+        {...(progress !== undefined ? { progress } : {})}
+        pillWidth={pillWidth}
+        pillHeight={pillHeight}
+        bubbleSize={bubbleSize}
+        splitGap={splitGap}
+        tintColorA={tintColorA}
+        tintAlphaA={tintAlphaA}
+        tintColorB={tintColorB}
+        tintAlphaB={tintAlphaB}
+        style={style}
+        {...rest}
+      >
+        {children}
+      </NativeMorphBridgeView>
+    );
+  }
+  return (
+    <View style={style} {...rest}>
+      {children}
+    </View>
+  );
+};

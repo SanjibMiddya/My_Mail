@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BackHandler, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
   useAnimatedStyle,
@@ -22,7 +22,8 @@ const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Reco
 export interface GlassPopoverItem {
   id: string;
   label: string;
-  icon?: keyof typeof Ionicons.glyphMap;
+  subtitle?: string;
+  icon?: SfMailIconName;
   destructive?: boolean;
   primary?: boolean;
   onPress: () => void;
@@ -47,7 +48,7 @@ interface PopoverProps {
   onClose: () => void;
 }
 
-export const IosGlassPopover: React.FC<PopoverProps> = ({
+const IosGlassPopoverInner: React.FC<PopoverProps> = ({
   visible,
   theme,
   groupId,
@@ -64,33 +65,44 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
   items,
   onClose,
 }) => {
-  const scale = useSharedValue(0.88);
+  const scale = useSharedValue(0.90);
   const opacity = useSharedValue(0);
+  const backdropOpacity = useSharedValue(0);
   const translateY = useSharedValue(-6);
+  const [mounted, setMounted] = useState(visible);
   const [animatingEntry, setAnimatingEntry] = useState(false);
-  const wasVisibleRef = React.useRef(false);
 
   const useInlineNativeGlass = Boolean(HAS_NATIVE_GLASS && groupId);
 
   useEffect(() => {
-    if (visible && !wasVisibleRef.current) {
-      wasVisibleRef.current = true;
+    if (visible) {
+      setMounted(true);
       setAnimatingEntry(true);
-      scale.value = 0.88;
+      scale.value = 0.90;
       opacity.value = 0;
-      translateY.value = anchorBottom !== undefined ? 14 : centered ? 10 : -6;
+      backdropOpacity.value = 0;
+      translateY.value = anchorBottom !== undefined ? 12 : centered ? 8 : -6;
       scale.value = withSpring(1, POPOVER_SPRING);
       opacity.value = withTiming(1, { duration: 150 });
+      backdropOpacity.value = withTiming(1, { duration: 150 });
       translateY.value = withSpring(0, POPOVER_SPRING);
       const t = setTimeout(() => setAnimatingEntry(false), 260);
       return () => clearTimeout(t);
     }
-    if (!visible) {
-      wasVisibleRef.current = false;
-      setAnimatingEntry(false);
+    if (mounted) {
+      setAnimatingEntry(true);
+      scale.value = withTiming(0.92, { duration: 135 });
+      opacity.value = withTiming(0, { duration: 135 });
+      backdropOpacity.value = withTiming(0, { duration: 140 });
+      translateY.value = withTiming(anchorBottom !== undefined ? 8 : -4, { duration: 135 });
+      const t = setTimeout(() => {
+        setAnimatingEntry(false);
+        setMounted(false);
+      }, 150);
+      return () => clearTimeout(t);
     }
     return undefined;
-  }, [visible, centered, anchorBottom, scale, opacity, translateY]);
+  }, [visible, mounted, centered, anchorBottom, scale, opacity, backdropOpacity, translateY]);
 
   useEffect(() => {
     if (!visible || !useInlineNativeGlass) return undefined;
@@ -106,7 +118,11 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
     transform: [{ scale: scale.value }, { translateY: translateY.value }],
   }));
 
-  if (!visible) return null;
+  const animBackdropStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.value,
+  }));
+
+  if (!mounted) return null;
   const isDark = theme.mode === 'dark';
   const menuOptics = getMenuGlassOptics(isDark);
 
@@ -126,6 +142,13 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
   const rowSepColor = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.10)';
 
   const overlayContent = (
+    <Animated.View
+      style={[
+        { flex: 1 },
+        useInlineNativeGlass && styles.inlinePortalRoot,
+        animBackdropStyle,
+      ]}
+    >
     <Pressable
       style={[
         styles.backdrop,
@@ -136,7 +159,7 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
               : 'rgba(0, 0, 0, 0.18)'
             : isDark
               ? 'rgba(0, 0, 0, 0.28)'
-              : 'rgba(0, 0, 0, 0.08)',
+              : 'transparent',
         },
         centered && styles.centeredBackdrop,
         useInlineNativeGlass && styles.inlinePortalRoot,
@@ -145,8 +168,19 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
     >
       <Animated.View
         style={[
-          styles.glassCard,
+          styles.glassShadowOuter,
           cardPositionStyle,
+          {
+            boxShadow: isDark
+              ? '0px 18px 40px -4px rgba(0, 0, 0, 0.72), 0px 4px 14px -2px rgba(0, 0, 0, 0.45)'
+              : '0px 16px 36px -4px rgba(15, 23, 42, 0.24), 0px 4px 12px -1px rgba(15, 23, 42, 0.12)',
+          } as any,
+          animCardStyle,
+        ]}
+      >
+      <View
+        style={[
+          styles.glassCard,
           {
             backgroundColor: useInlineNativeGlass
               ? 'transparent'
@@ -155,9 +189,8 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
                 : 'rgba(255, 255, 255, 0.96)',
             borderColor: isDark
               ? 'rgba(255, 255, 255, 0.18)'
-              : 'rgba(0, 0, 0, 0.09)',
+              : 'rgba(15, 23, 42, 0.14)',
           },
-          animCardStyle,
         ]}
       >
         {useInlineNativeGlass && (
@@ -180,15 +213,25 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
           />
         )}
 
+        {useInlineNativeGlass && !isDark && (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: 'rgba(255, 255, 255, 0.72)' },
+            ]}
+          />
+        )}
+
         {/* Specular top rim glint */}
         <View
           pointerEvents="none"
           style={[
             styles.specularRim,
             {
-              borderTopColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.96)',
-              borderLeftColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.7)',
-              borderRightColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.6)',
+              borderTopColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.55)',
+              borderLeftColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.34)',
+              borderRightColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.26)',
               borderBottomColor: 'transparent',
             },
           ]}
@@ -279,56 +322,84 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
               })}
             </View>
           ) : (
-            items.map((item, idx) => {
-              const isLast = idx === items.length - 1;
-              const ink = item.destructive
-                ? theme.destructiveRed
-                : item.primary
-                  ? theme.accentBlue
-                  : theme.textPrimary;
+            (() => {
+              const hasAnyIcon = items.some((it) => Boolean(it.icon));
+              return items.map((item, idx) => {
+                const isLast = idx === items.length - 1;
+                const ink = item.destructive
+                  ? theme.destructiveRed
+                  : item.primary
+                    ? theme.accentBlue
+                    : theme.textPrimary;
+                const isLeftAligned = alignLeft || hasAnyIcon || Boolean(item.subtitle);
 
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onClose();
-                    item.onPress();
-                  }}
-                  style={({ pressed }) => [
-                    styles.row,
-                    pressed && {
-                      backgroundColor: isDark
-                        ? 'rgba(255,255,255,0.10)'
-                        : 'rgba(0,0,0,0.06)',
-                    },
-                    !isLast && {
-                      borderBottomWidth: StyleSheet.hairlineWidth,
-                      borderBottomColor: rowSepColor,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.rowLabel,
-                      {
-                        color: ink,
-                        fontFamily: item.primary ? SF_FONT.semibold : SF_FONT.medium,
-                        textAlign: alignLeft || item.icon ? 'left' : 'center',
-                        flex: 1,
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onClose();
+                      item.onPress();
+                    }}
+                    style={({ pressed }) => [
+                      styles.row,
+                      !hasAnyIcon && { justifyContent: 'center' },
+                      pressed && {
+                        backgroundColor: isDark
+                          ? 'rgba(255,255,255,0.10)'
+                          : 'rgba(0,0,0,0.06)',
+                      },
+                      !isLast && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: rowSepColor,
                       },
                     ]}
                   >
-                    {item.label}
-                  </Text>
-                  {item.icon && <Ionicons name={item.icon} size={20} color={ink} />}
-                </Pressable>
-              );
-            })
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.rowLabel,
+                          {
+                            color: ink,
+                            fontFamily: item.primary ? SF_FONT.semibold : SF_FONT.medium,
+                            textAlign: isLeftAligned ? 'left' : 'center',
+                          },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                      {item.subtitle ? (
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.rowSubtitle,
+                            {
+                              color: item.primary ? ink : theme.textSecondary,
+                              opacity: item.primary ? 0.82 : 1,
+                              fontFamily: SF_FONT.regular,
+                            },
+                          ]}
+                        >
+                          {item.subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {hasAnyIcon && (
+                      <View style={{ width: 22, alignItems: 'flex-end', justifyContent: 'center' }}>
+                        {item.icon ? <SfMailIcon name={item.icon} size={20} color={ink} /> : null}
+                      </View>
+                    )}
+                  </Pressable>
+                );
+              });
+            })()
           )}
         </Pressable>
+      </View>
       </Animated.View>
     </Pressable>
+    </Animated.View>
   );
 
   if (useInlineNativeGlass) {
@@ -337,16 +408,18 @@ export const IosGlassPopover: React.FC<PopoverProps> = ({
 
   return (
     <Modal
-      visible={visible}
+      visible={mounted}
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={onClose}
     >
       {overlayContent}
     </Modal>
   );
 };
+
+export const IosGlassPopover = React.memo(IosGlassPopoverInner);
 
 const styles = StyleSheet.create({
   inlinePortalRoot: {
@@ -370,11 +443,14 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 312,
   },
+  glassShadowOuter: {
+    borderRadius: 24,
+    backgroundColor: 'transparent',
+  },
   glassCard: {
     borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    boxShadow: '0px 14px 34px -4px rgba(0, 0, 0, 0.38), 0px 4px 12px -2px rgba(0, 0, 0, 0.20)',
   },
   specularRim: {
     position: 'absolute',
@@ -392,7 +468,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  title: { fontSize: 17, fontWeight: '600', textAlign: 'center', letterSpacing: -0.2 },
+  title: { fontSize: 17, fontWeight: '600', textAlign: 'center', letterSpacing: -0.2, includeFontPadding: false },
   subtitle: { fontSize: 13.5, textAlign: 'center', lineHeight: 19 },
   row: {
     minHeight: 48,
@@ -402,7 +478,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  rowLabel: { fontSize: 16, fontWeight: '500' },
+  rowSubtitle: {
+    fontSize: 13,
+    marginTop: 1.5,
+  },
+  rowLabel: { fontSize: 16, fontWeight: '500', includeFontPadding: false },
   pillFooter: {
     paddingHorizontal: 16,
     paddingBottom: 16,
@@ -423,5 +503,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 10,
   },
-  pillBtnText: { fontSize: 15.5, fontWeight: '600' },
+  pillBtnText: { fontSize: 15.5, fontWeight: '600', includeFontPadding: false },
 });
+

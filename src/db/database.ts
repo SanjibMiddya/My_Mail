@@ -180,6 +180,8 @@ async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       ON messages(account_id, folder_name, received_at DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_thread
       ON messages(account_id, thread_key, received_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_thread_mid
+      ON messages(account_id, thread_key, message_id, from_email, received_at);
     CREATE INDEX IF NOT EXISTS idx_messages_flags
       ON messages(is_seen, is_flagged, has_attachments, category);
 
@@ -244,6 +246,26 @@ async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       text_plain,
       tokenize = 'unicode61'
     );
+  `);
+
+  try {
+    await db.execAsync('ALTER TABLE attachments ADD COLUMN user_opened INTEGER NOT NULL DEFAULT 0;');
+  } catch {
+    // Column already exists
+  }
+
+  await db.execAsync(`
+    CREATE TABLE IF NOT EXISTS otp_records (
+      message_id TEXT PRIMARY KEY NOT NULL,
+      otp_code TEXT NOT NULL,
+      validity_minutes INTEGER NOT NULL DEFAULT 60,
+      expires_at INTEGER NOT NULL,
+      source TEXT NOT NULL DEFAULT 'local',
+      detected_at INTEGER NOT NULL,
+      FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_otp_expires
+      ON otp_records(expires_at);
   `);
 
   return db;
@@ -1031,7 +1053,7 @@ export async function queryMessages(
 
   const rows = await db.getAllAsync<MessageRow>(
     `SELECT m.*,
-       (SELECT COUNT(*) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
+       (SELECT COUNT(DISTINCT CASE WHEN TRIM(m2.message_id) != '' THEN LOWER(TRIM(m2.message_id)) ELSE (LOWER(m2.from_email) || '|' || CAST(m2.received_at / 5000 AS INTEGER) || '|' || LOWER(TRIM(m2.subject))) END) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
      FROM messages m
      ${whereClause}
      ORDER BY m.received_at DESC
@@ -1105,11 +1127,24 @@ export async function getMessageById(id: string): Promise<MailMessage | null> {
   const db = await getDatabase();
   const row = await db.getFirstAsync<MessageRow>(
     `SELECT m.*,
-       (SELECT COUNT(*) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
+       (SELECT COUNT(DISTINCT CASE WHEN TRIM(m2.message_id) != '' THEN LOWER(TRIM(m2.message_id)) ELSE (LOWER(m2.from_email) || '|' || CAST(m2.received_at / 5000 AS INTEGER) || '|' || LOWER(TRIM(m2.subject))) END) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
      FROM messages m WHERE m.id = ?;`,
     [id]
   );
   return row ? mapMessageRow(row) : null;
+}
+
+export async function getMessagesByIds(ids: string[]): Promise<MailMessage[]> {
+  if (ids.length === 0) return [];
+  const db = await getDatabase();
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = await db.getAllAsync<MessageRow>(
+    `SELECT m.*,
+       (SELECT COUNT(DISTINCT CASE WHEN TRIM(m2.message_id) != '' THEN LOWER(TRIM(m2.message_id)) ELSE (LOWER(m2.from_email) || '|' || CAST(m2.received_at / 5000 AS INTEGER) || '|' || LOWER(TRIM(m2.subject))) END) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
+     FROM messages m WHERE m.id IN (${placeholders});`,
+    ids
+  );
+  return rows.map(mapMessageRow);
 }
 
 export async function listAttachmentsForMessage(messageId: string): Promise<MailAttachment[]> {
@@ -1226,7 +1261,7 @@ export async function searchMessagesAdvanced(
     const extraWhere = whereParts.length > 0 ? `AND ${whereParts.join(' AND ')}` : '';
     const rows = await db.getAllAsync<MessageRow>(
       `SELECT m.*,
-         (SELECT COUNT(*) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
+         (SELECT COUNT(DISTINCT CASE WHEN TRIM(m2.message_id) != '' THEN LOWER(TRIM(m2.message_id)) ELSE (LOWER(m2.from_email) || '|' || CAST(m2.received_at / 5000 AS INTEGER) || '|' || LOWER(TRIM(m2.subject))) END) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
        FROM messages_fts f
        INNER JOIN messages m ON m.id = f.message_row_id
        WHERE messages_fts MATCH ? ${extraWhere}
@@ -1240,7 +1275,7 @@ export async function searchMessagesAdvanced(
   if (whereParts.length === 0) return [];
   const rows = await db.getAllAsync<MessageRow>(
     `SELECT m.*,
-       (SELECT COUNT(*) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
+       (SELECT COUNT(DISTINCT CASE WHEN TRIM(m2.message_id) != '' THEN LOWER(TRIM(m2.message_id)) ELSE (LOWER(m2.from_email) || '|' || CAST(m2.received_at / 5000 AS INTEGER) || '|' || LOWER(TRIM(m2.subject))) END) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
      FROM messages m
      WHERE ${whereParts.join(' AND ')}
      ORDER BY m.received_at DESC
@@ -1710,7 +1745,7 @@ export async function saveCustomSenderAvatar(email: string, uri: string | null):
 export async function loadBrandIconCacheDb(): Promise<Record<string, string>> {
   const db = await getDatabase();
   const row = await db.getFirstAsync<{ value: string }>(
-    "SELECT value FROM app_settings WHERE key = 'brand_icon_cache_v7';"
+    "SELECT value FROM app_settings WHERE key = 'brand_icon_cache_v9';"
   );
   if (!row) return {};
   return safeParseJson<Record<string, string>>(row.value, {});
@@ -1719,7 +1754,7 @@ export async function loadBrandIconCacheDb(): Promise<Record<string, string>> {
 export async function saveBrandIconCacheDb(map: Record<string, string>): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    `INSERT INTO app_settings (key, value) VALUES ('brand_icon_cache_v7', ?)
+    `INSERT INTO app_settings (key, value) VALUES ('brand_icon_cache_v9', ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
     [JSON.stringify(map)]
   );
@@ -1751,7 +1786,7 @@ export async function saveAvatarDiskCacheDb(map: Record<string, string>): Promis
 export async function loadSenderAvatarWinnersDb(): Promise<Record<string, SavedAvatarWinner>> {
   const db = await getDatabase();
   const row = await db.getFirstAsync<{ value: string }>(
-    "SELECT value FROM app_settings WHERE key = 'sender_avatar_winners_v5';"
+    "SELECT value FROM app_settings WHERE key = 'sender_avatar_winners_v7';"
   );
   if (!row) return {};
   return safeParseJson<Record<string, SavedAvatarWinner>>(row.value, {});
@@ -1762,7 +1797,7 @@ export async function saveSenderAvatarWinnersDb(
 ): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    `INSERT INTO app_settings (key, value) VALUES ('sender_avatar_winners_v5', ?)
+    `INSERT INTO app_settings (key, value) VALUES ('sender_avatar_winners_v7', ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
     [JSON.stringify(map)]
   );
@@ -1807,4 +1842,37 @@ export async function saveFailedAvatarUrisDb(uris: string[]): Promise<void> {
   );
 }
 
+export interface SavedAiBrandIdentity {
+  isBrand: boolean;
+  brandName: string;
+  officialDomain: string;
+  logoMode: 'app_store' | 'web_logo';
+  appSearchQuery: string;
+  updatedAt: number;
+}
+
+export async function loadAiBrandIdentityCacheDb(): Promise<Record<string, SavedAiBrandIdentity>> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>(
+    "SELECT value FROM app_settings WHERE key = 'ai_brand_identity_v1';"
+  );
+  if (!row) return {};
+  return safeParseJson<Record<string, SavedAiBrandIdentity>>(row.value, {});
+}
+
+export async function saveAiBrandIdentityCacheDb(
+  map: Record<string, SavedAiBrandIdentity>
+): Promise<void> {
+  const db = await getDatabase();
+  const entries = Object.entries(map)
+    .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+    .slice(0, 400);
+  const trimmed: Record<string, SavedAiBrandIdentity> = {};
+  for (const [k, v] of entries) trimmed[k] = v;
+  await db.runAsync(
+    `INSERT INTO app_settings (key, value) VALUES ('ai_brand_identity_v1', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+    [JSON.stringify(trimmed)]
+  );
+}
 

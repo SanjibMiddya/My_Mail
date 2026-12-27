@@ -6,9 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.content.ContentUris
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
@@ -201,5 +204,186 @@ object AppUpdaterHelper {
     } catch (e: Throwable) {
       mapOf("ok" to false, "status" to "error", "error" to (e.message ?: "Installer failed"))
     }
+  }
+}
+
+
+object DeviceMediaHelper {
+  private val DOC_EXTENSIONS = setOf(
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+    "txt", "csv", "zip", "rar", "7z", "json", "rtf", "odt"
+  )
+
+  private fun mimeFromExtension(ext: String): String {
+    return when (ext.lowercase()) {
+      "pdf" -> "application/pdf"
+      "doc" -> "application/msword"
+      "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      "xls" -> "application/vnd.ms-excel"
+      "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      "ppt" -> "application/vnd.ms-powerpoint"
+      "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      "txt" -> "text/plain"
+      "csv" -> "text/csv"
+      "zip" -> "application/zip"
+      "json" -> "application/json"
+      else -> "application/octet-stream"
+    }
+  }
+
+  fun listDevicePhotos(ctx: Context, limit: Int): List<Map<String, Any>> {
+    val safeLimit = limit.coerceIn(1, 120)
+    val results = mutableListOf<Map<String, Any>>()
+    try {
+      val projection = arrayOf(
+        MediaStore.Images.Media._ID,
+        MediaStore.Images.Media.DISPLAY_NAME,
+        MediaStore.Images.Media.MIME_TYPE,
+        MediaStore.Images.Media.SIZE,
+        MediaStore.Images.Media.DATE_MODIFIED,
+        MediaStore.Images.Media.WIDTH,
+        MediaStore.Images.Media.HEIGHT
+      )
+      val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+      ctx.contentResolver.query(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        projection,
+        null,
+        null,
+        sortOrder
+      )?.use { cursor ->
+        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+        val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+        val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+        val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+        val wCol = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
+        val hCol = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+
+        while (cursor.moveToNext() && results.size < safeLimit) {
+          val id = cursor.getLong(idCol)
+          val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+          val name = if (nameCol >= 0) (cursor.getString(nameCol) ?: "photo_$id.jpg") else "photo_$id.jpg"
+          val mime = if (mimeCol >= 0) (cursor.getString(mimeCol) ?: "image/jpeg") else "image/jpeg"
+          val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+          val modified = if (dateCol >= 0) cursor.getLong(dateCol) * 1000L else 0L
+          val w = if (wCol >= 0) cursor.getInt(wCol) else 0
+          val h = if (hCol >= 0) cursor.getInt(hCol) else 0
+          results.add(
+            mapOf(
+              "id" to id.toString(),
+              "uri" to uri.toString(),
+              "fileName" to name,
+              "mimeType" to mime,
+              "sizeBytes" to size.toDouble(),
+              "modifiedAt" to modified.toDouble(),
+              "width" to w,
+              "height" to h
+            )
+          )
+        }
+      }
+    } catch (_: Throwable) {
+      // Permission denied or MediaStore unavailable
+    }
+    return results
+  }
+
+  fun listDeviceDocuments(ctx: Context, limit: Int): List<Map<String, Any>> {
+    val safeLimit = limit.coerceIn(1, 80)
+    val items = mutableListOf<Map<String, Any>>()
+    val seenKeys = HashSet<String>()
+
+    try {
+      val filesUri = MediaStore.Files.getContentUri("external")
+      val projection = arrayOf(
+        MediaStore.Files.FileColumns._ID,
+        MediaStore.Files.FileColumns.DISPLAY_NAME,
+        MediaStore.Files.FileColumns.MIME_TYPE,
+        MediaStore.Files.FileColumns.SIZE,
+        MediaStore.Files.FileColumns.DATE_MODIFIED
+      )
+      val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+      ctx.contentResolver.query(filesUri, projection, null, null, sortOrder)?.use { cursor ->
+        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+        val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+        val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+        val dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+
+        var scanned = 0
+        while (cursor.moveToNext() && items.size < safeLimit && scanned < 1200) {
+          scanned += 1
+          val name = if (nameCol >= 0) (cursor.getString(nameCol) ?: "") else ""
+          if (name.isBlank() || name.startsWith(".")) continue
+          val ext = name.substringAfterLast('.', "").lowercase()
+          if (ext !in DOC_EXTENSIONS) continue
+          val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+          if (size <= 0L) continue
+          val dedup = "${name.lowercase()}::$size"
+          if (!seenKeys.add(dedup)) continue
+
+          val id = cursor.getLong(idCol)
+          val uri = ContentUris.withAppendedId(filesUri, id)
+          val rawMime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+          val mime = if (!rawMime.isNullOrBlank()) rawMime else mimeFromExtension(ext)
+          val modified = if (dateCol >= 0) cursor.getLong(dateCol) * 1000L else 0L
+          items.add(
+            mapOf(
+              "id" to "ms_$id",
+              "uri" to uri.toString(),
+              "fileName" to name,
+              "mimeType" to mime,
+              "sizeBytes" to size.toDouble(),
+              "modifiedAt" to modified.toDouble()
+            )
+          )
+        }
+      }
+    } catch (_: Throwable) {
+      // Fallback to direct folder scan below
+    }
+
+    try {
+      val dirs = listOfNotNull(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+      )
+      val fileList = mutableListOf<File>()
+      for (d in dirs) {
+        if (d.exists() && d.isDirectory) {
+          d.listFiles()?.forEach { f ->
+            if (f.isFile && !f.name.startsWith(".") && f.length() > 0L) {
+              val ext = f.name.substringAfterLast('.', "").lowercase()
+              if (ext in DOC_EXTENSIONS) {
+                fileList.add(f)
+              }
+            }
+          }
+        }
+      }
+      fileList.sortByDescending { it.lastModified() }
+      for (f in fileList) {
+        if (items.size >= safeLimit) break
+        val dedup = "${f.name.lowercase()}::${f.length()}"
+        if (!seenKeys.add(dedup)) continue
+        val ext = f.name.substringAfterLast('.', "").lowercase()
+        items.add(
+          mapOf(
+            "id" to "fs_${f.absolutePath.hashCode()}",
+            "uri" to "file://${f.absolutePath}",
+            "fileName" to f.name,
+            "mimeType" to mimeFromExtension(ext),
+            "sizeBytes" to f.length().toDouble(),
+            "modifiedAt" to f.lastModified().toDouble()
+          )
+        )
+      }
+    } catch (_: Throwable) {
+      // Scoped storage restriction — MediaStore results remain intact
+    }
+
+    items.sortByDescending { (it["modifiedAt"] as? Number)?.toDouble() ?: 0.0 }
+    return items.take(safeLimit)
   }
 }

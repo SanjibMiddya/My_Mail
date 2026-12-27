@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -76,32 +76,35 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
     const isTinted = active || Boolean(tintColor);
     const resolvedTintHex = tintColor ?? (active ? theme.accentBlue : '');
 
-    // Extract ALL padding from `style` so padding stays strictly INSIDE the glass lens (`contentLayer`)
-    // and NEVER squeezes `lensClip` inward inside `elevationOuter`!
-    const flatStyle = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
-    const {
-      padding,
-      paddingHorizontal,
-      paddingVertical,
-      paddingTop,
-      paddingBottom,
-      paddingLeft,
-      paddingRight,
-      paddingStart,
-      paddingEnd,
-      ...outerStyle
-    } = flatStyle;
-    const extractedPadding: ViewStyle = {
-      ...(padding !== undefined ? { padding } : {}),
-      ...(paddingHorizontal !== undefined ? { paddingHorizontal } : {}),
-      ...(paddingVertical !== undefined ? { paddingVertical } : {}),
-      ...(paddingTop !== undefined ? { paddingTop } : {}),
-      ...(paddingBottom !== undefined ? { paddingBottom } : {}),
-      ...(paddingLeft !== undefined ? { paddingLeft } : {}),
-      ...(paddingRight !== undefined ? { paddingRight } : {}),
-      ...(paddingStart !== undefined ? { paddingStart } : {}),
-      ...(paddingEnd !== undefined ? { paddingEnd } : {}),
-    };
+    // Memoized padding extraction so padding stays strictly INSIDE the glass lens (`contentLayer`)
+    // without allocating flattened objects on every parent re-render!
+    const { outerStyle, extractedPadding } = useMemo(() => {
+      const flat = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
+      const {
+        padding,
+        paddingHorizontal,
+        paddingVertical,
+        paddingTop,
+        paddingBottom,
+        paddingLeft,
+        paddingRight,
+        paddingStart,
+        paddingEnd,
+        ...restOuter
+      } = flat;
+      const padObj: ViewStyle = {
+        ...(padding !== undefined ? { padding } : {}),
+        ...(paddingHorizontal !== undefined ? { paddingHorizontal } : {}),
+        ...(paddingVertical !== undefined ? { paddingVertical } : {}),
+        ...(paddingTop !== undefined ? { paddingTop } : {}),
+        ...(paddingBottom !== undefined ? { paddingBottom } : {}),
+        ...(paddingLeft !== undefined ? { paddingLeft } : {}),
+        ...(paddingRight !== undefined ? { paddingRight } : {}),
+        ...(paddingStart !== undefined ? { paddingStart } : {}),
+        ...(paddingEnd !== undefined ? { paddingEnd } : {}),
+      };
+      return { outerStyle: restOuter, extractedPadding: padObj };
+    }, [style]);
 
     const baseOptics = getPillGlassOptics(isDark, isTinted, resolvedTintHex);
     const optics = posterSurface && !isTinted
@@ -197,25 +200,27 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
             : 'rgba(255, 255, 255, 0.94)';
 
     const hairlineBorderColor = isTinted
-      ? 'rgba(255, 255, 255, 0.28)'
+      ? isDark
+        ? 'rgba(255, 255, 255, 0.34)'
+        : 'rgba(255, 255, 255, 0.46)'
       : posterSurface
         ? isDark
-          ? 'rgba(255, 255, 255, 0.24)'
-          : 'rgba(15, 23, 42, 0.12)'
+          ? 'rgba(255, 255, 255, 0.26)'
+          : 'rgba(15, 23, 42, 0.14)'
         : isDark
-          ? 'rgba(255, 255, 255, 0.10)'
-          : 'rgba(15, 23, 42, 0.09)';
+          ? 'rgba(255, 255, 255, 0.16)'
+          : 'rgba(15, 23, 42, 0.10)';
 
-    // Crisp, tight iOS 26 shadows (photo-clean airy shadow on Contact Posters!)
+    // High-floating iOS 26/27 3D optical elevation shadows (clearly lifts pills off BOTH #000000 and #FFFFFF!)
     const boxShadowValue = posterSurface
-      ? '0px 2px 8px -2px rgba(0, 0, 0, 0.16), 0px 1px 2px 0px rgba(0, 0, 0, 0.08)'
+      ? '0px 6px 16px -2px rgba(0, 0, 0, 0.28), 0px 2px 5px 0px rgba(0, 0, 0, 0.14)'
       : isTinted
         ? isDark
-          ? '0px 6px 16px -3px rgba(10, 132, 255, 0.42), 0px 2px 6px -1px rgba(0, 0, 0, 0.45)'
-          : '0px 4px 12px -2px rgba(0, 122, 255, 0.30), 0px 1px 4px 0px rgba(0, 0, 0, 0.10)'
+          ? '0px 12px 28px -3px rgba(10, 132, 255, 0.54), 0px 4px 12px -1px rgba(0, 0, 0, 0.62)'
+          : '0px 10px 24px -3px rgba(0, 122, 255, 0.44), 0px 3px 9px -1px rgba(0, 80, 200, 0.22)'
         : isDark
-          ? '0px 6px 18px -3px rgba(0, 0, 0, 0.62), 0px 2px 6px -1px rgba(0, 0, 0, 0.40)'
-          : '0px 3px 10px -2px rgba(15, 23, 42, 0.10), 0px 1px 3px 0px rgba(15, 23, 42, 0.06)';
+          ? '0px 12px 28px -3px rgba(0, 0, 0, 0.86), 0px 4px 12px -1px rgba(0, 0, 0, 0.60)'
+          : '0px 8px 20px -4px rgba(15, 23, 42, 0.13), 0px 2px 6px -1px rgba(15, 23, 42, 0.07)';
 
     const rimGradId = `lgRim_${uid}`;
 
@@ -313,6 +318,22 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
               )}
             </>
           )}
+
+          {/* Crisp 3D Top-Dome Specular Highlight Rim (works on Light, Dark & Tinted Blue!) */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={
+              isTinted
+                ? ['rgba(255,255,255,0.30)', 'rgba(255,255,255,0.03)', 'rgba(0,0,0,0.12)']
+                : isDark
+                  ? ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.0)', 'rgba(0,0,0,0.16)']
+                  : ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.0)', 'rgba(15,23,42,0.08)']
+            }
+            locations={[0, 0.48, 1]}
+            start={{ x: 0.2, y: 0 }}
+            end={{ x: 0.8, y: 1 }}
+            style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+          />
 
           {/* Luminous Internal Touch Glow */}
           <Animated.View
@@ -430,3 +451,4 @@ const styles = StyleSheet.create({
   contentLayer: { flex: 1 },
   centered: { alignItems: 'center', justifyContent: 'center' },
 });
+

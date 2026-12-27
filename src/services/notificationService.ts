@@ -1,18 +1,20 @@
 import { Platform } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import * as Notifications from 'expo-notifications';
 import { getMessageById, listVipEmails } from '../db/database';
 import { loadAppSettings } from '../db/phase4Db';
 import type { MailMessage } from '../types/mail';
 import type { AppReleaseInfo } from './appUpdateService';
+import { detectOtpForSingleMessage } from './otpDetectionService';
 import { cleanEmailSnippet, formatSenderDisplayName } from '../utils/mailTextFormat';
 import { evaluateNotificationPolicy } from '../utils/notificationPolicy';
-import { syncArchiveMessage, syncSetSeen, syncTrashMessage } from './triageActions';
+import { syncArchiveMessage, syncSetSeen } from './triageActions';
 
 export const CHANNEL_GENERAL = 'my_mail_general';
 export const CHANNEL_VIP = 'my_mail_vip';
 export const CHANNEL_REMINDERS = 'my_mail_reminders';
 export const CHANNEL_UPDATES = 'my_mail_updates';
-export const CATEGORY_MAIL_ACTIONS = 'MY_MAIL_ACTIONS';
+export const CATEGORY_MAIL_ACTIONS = 'MY_MAIL_ACTIONS_V2';
 export const CATEGORY_APP_UPDATE = 'MY_MAIL_APP_UPDATE';
 
 let configured = false;
@@ -74,6 +76,7 @@ export async function initializeNotifications(): Promise<boolean> {
     },
   ]);
 
+  // Clean 3-action mail notification (Delete removed!)
   await Notifications.setNotificationCategoryAsync(CATEGORY_MAIL_ACTIONS, [
     {
       identifier: 'MARK_READ',
@@ -86,11 +89,6 @@ export async function initializeNotifications(): Promise<boolean> {
       options: { opensAppToForeground: false },
     },
     {
-      identifier: 'TRASH',
-      buttonTitle: 'Delete',
-      options: { isDestructive: true, opensAppToForeground: false },
-    },
-    {
       identifier: 'REPLY',
       buttonTitle: 'Reply',
       options: { opensAppToForeground: true },
@@ -98,6 +96,29 @@ export async function initializeNotifications(): Promise<boolean> {
   ]);
 
   return status === 'granted';
+}
+
+async function registerDynamicOtpNotificationCategory(otpCode: string): Promise<string> {
+  const safeCode = otpCode.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 10);
+  const categoryId = `MY_MAIL_OTP_${safeCode}`;
+  await Notifications.setNotificationCategoryAsync(categoryId, [
+    {
+      identifier: 'COPY_OTP',
+      buttonTitle: `OTP: ${safeCode}`,
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'ARCHIVE',
+      buttonTitle: 'Archive',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'REPLY',
+      buttonTitle: 'Reply',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  return categoryId;
 }
 
 export async function notifyIncomingMessages(messages: MailMessage[]): Promise<void> {
@@ -115,20 +136,31 @@ export async function notifyIncomingMessages(messages: MailMessage[]): Promise<v
       continue;
     }
 
-    const useVipChannel = policy.priority === 'high';
+    const otpRec = await detectOtpForSingleMessage(msg).catch(() => null);
+    let categoryIdentifier = CATEGORY_MAIL_ACTIONS;
+    if (otpRec?.otpCode) {
+      try {
+        categoryIdentifier = await registerDynamicOtpNotificationCategory(otpRec.otpCode);
+      } catch {
+        categoryIdentifier = CATEGORY_MAIL_ACTIONS;
+      }
+    }
+
+    const useHighPriority = policy.priority === 'high' || Boolean(otpRec?.otpCode);
     await Notifications.scheduleNotificationAsync({
       content: {
         title: `${isVip ? '★ ' : ''}${formatSenderDisplayName(msg.fromName, msg.fromEmail)}`,
         subtitle: msg.subject,
         body: cleanEmailSnippet(msg.snippet, msg.textPlain, '', msg.hasAttachments) || msg.subject,
-        categoryIdentifier: CATEGORY_MAIL_ACTIONS,
+        categoryIdentifier,
         data: {
           messageId: msg.id,
           accountId: msg.accountId,
           kind: 'incoming_mail',
+          ...(otpRec?.otpCode ? { otpCode: otpRec.otpCode } : {}),
         },
         ...(Platform.OS === 'android'
-          ? { channelId: useVipChannel ? CHANNEL_VIP : CHANNEL_GENERAL }
+          ? { channelId: useHighPriority ? CHANNEL_VIP : CHANNEL_GENERAL }
           : {}),
       },
       trigger: null,
@@ -160,7 +192,7 @@ export async function scheduleSnoozeReminderNotification(
       },
     });
   } catch {
-    // Non-fatal if notification permission not granted
+    // Non-fatal
   }
 }
 
@@ -183,7 +215,7 @@ export async function notifyAppUpdateAvailable(release: AppReleaseInfo): Promise
       trigger: null,
     });
   } catch {
-    // Non-fatal if notifications are disabled
+    // Non-fatal
   }
 }
 
@@ -218,8 +250,9 @@ export function attachNotificationActionListener(callbacks: {
   onTriggerAppUpdate?: (release: AppReleaseInfo | null) => void;
 }): { remove: () => void } {
   return Notifications.addNotificationResponseReceivedListener((response) => {
+    const notifId = response.notification.request.identifier;
     const data = response.notification.request.content.data as
-      | { kind?: string; messageId?: string; releaseJson?: string }
+      | { kind?: string; messageId?: string; otpCode?: string; releaseJson?: string }
       | undefined;
 
     if (data?.kind === 'app_update') {
@@ -240,17 +273,29 @@ export function attachNotificationActionListener(callbacks: {
 
     const actionId = response.actionIdentifier;
     void (async () => {
+      if (actionId === 'COPY_OTP') {
+        if (data?.otpCode) {
+          await Clipboard.setStringAsync(data.otpCode).catch(() => {});
+        }
+        await Notifications.dismissNotificationAsync(notifId).catch(() => {});
+        const msg = await getMessageById(messageId);
+        if (msg) {
+          await syncSetSeen(msg, true);
+        }
+        callbacks.onRefreshState();
+        return;
+      }
+
       const msg = await getMessageById(messageId);
       if (!msg) return;
 
       if (actionId === 'MARK_READ') {
+        await Notifications.dismissNotificationAsync(notifId).catch(() => {});
         await syncSetSeen(msg, true);
         callbacks.onRefreshState();
       } else if (actionId === 'ARCHIVE') {
+        await Notifications.dismissNotificationAsync(notifId).catch(() => {});
         await syncArchiveMessage(msg);
-        callbacks.onRefreshState();
-      } else if (actionId === 'TRASH') {
-        await syncTrashMessage(msg);
         callbacks.onRefreshState();
       } else if (actionId === 'REPLY') {
         callbacks.onReplyMessage(messageId);
@@ -260,6 +305,3 @@ export function attachNotificationActionListener(callbacks: {
     })();
   });
 }
-
-
-

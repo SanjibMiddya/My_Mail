@@ -1,10 +1,15 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  ZoomIn,
   interpolate,
   runOnJS,
   useAnimatedStyle,
@@ -75,7 +80,7 @@ function swipeActionMeta(
   isFlagged: boolean,
   theme: MailThemeTokens,
   flagHex: string
-): { icon: keyof typeof Ionicons.glyphMap; label: string; color: string } {
+): { icon: SfMailIconName; label: string; color: string } {
   switch (action) {
     case 'toggle_seen':
       return {
@@ -118,6 +123,7 @@ interface Props {
   showContactPhotos: boolean;
   previewLines: 0 | 1 | 2 | 3;
   toCcBadge?: 'To' | 'Cc' | null;
+  otpCode?: string | null;
   swipeRightAction?: SwipeActionType;
   swipeLeftAction?: SwipeActionType;
   editMode: boolean;
@@ -143,6 +149,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
     showContactPhotos,
     previewLines,
     toCcBadge,
+    otpCode,
     swipeRightAction = 'toggle_seen',
     swipeLeftAction = 'trash',
     editMode,
@@ -163,6 +170,15 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
     const startX = useSharedValue(0);
     const hapticArmed = useSharedValue(false);
     const rowPressed = useSharedValue(0);
+    const [otpCopied, setOtpCopied] = useState(false);
+
+    const handleCopyOtpPill = useCallback(() => {
+      if (!otpCode) return;
+      void Clipboard.setStringAsync(otpCode);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setOtpCopied(true);
+      setTimeout(() => setOtpCopied(false), 2000);
+    }, [otpCode]);
 
     // Auto-close this row smoothly whenever another row is swiped open
     useEffect(() => {
@@ -316,7 +332,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             style={styles.circleActionCol}
           >
             <View style={[styles.swipeCircle, { backgroundColor: rightPrimaryMeta.color }]}>
-              <Ionicons
+              <SfMailIcon
                 name={rightPrimaryMeta.icon}
                 size={21}
                 color="#FFFFFF"
@@ -336,7 +352,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             style={styles.circleActionCol}
           >
             <View style={[styles.swipeCircle, { backgroundColor: '#5856D6' }]}>
-              <Ionicons name="time" size={21} color="#FFFFFF" />
+              <SfMailIcon name="time" size={21} color="#FFFFFF" />
             </View>
             <Text style={[styles.circleCaption, { color: '#5856D6', fontFamily: SF_FONT.semibold }]}>
               Remind
@@ -355,7 +371,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             style={styles.circleActionCol}
           >
             <View style={[styles.swipeCircle, { backgroundColor: '#8E8E93' }]}>
-              <Ionicons name="ellipsis-horizontal" size={21} color="#FFFFFF" />
+              <SfMailIcon name="ellipsis-horizontal" size={21} color="#FFFFFF" />
             </View>
             <Text style={[styles.circleCaption, { color: theme.textSecondary, fontFamily: SF_FONT.semibold }]}>
               More
@@ -371,7 +387,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             style={styles.circleActionCol}
           >
             <View style={[styles.swipeCircle, { backgroundColor: flagHex }]}>
-              <Ionicons name="flag" size={20} color="#FFFFFF" />
+              <SfMailIcon name="flag" size={20} color="#FFFFFF" />
             </View>
             <Text style={[styles.circleCaption, { color: flagHex, fontFamily: SF_FONT.semibold }]}>
               Flag
@@ -387,7 +403,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             style={styles.circleActionCol}
           >
             <View style={[styles.swipeCircle, { backgroundColor: theme.archivePurple }]}>
-              <Ionicons name="archive" size={20} color="#FFFFFF" />
+              <SfMailIcon name="archive" size={20} color="#FFFFFF" />
             </View>
             <Text style={[styles.circleCaption, { color: theme.archivePurple, fontFamily: SF_FONT.semibold }]}>
               Archive
@@ -403,7 +419,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             style={styles.circleActionCol}
           >
             <View style={[styles.swipeCircle, { backgroundColor: leftPrimaryMeta.color }]}>
-              <Ionicons name={leftPrimaryMeta.icon} size={20} color="#FFFFFF" />
+              <SfMailIcon name={leftPrimaryMeta.icon} size={20} color="#FFFFFF" />
             </View>
             <Text style={[styles.circleCaption, { color: leftPrimaryMeta.color, fontFamily: SF_FONT.semibold }]}>
               {leftPrimaryMeta.label}
@@ -460,7 +476,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                 ]}
               />
               {editMode ? (
-                <View style={styles.checkboxCol}>
+                <Animated.View entering={ZoomIn.springify().damping(20).stiffness(360)} style={styles.checkboxCol}>
                   <View
                     style={[
                       styles.checkboxCircle,
@@ -470,17 +486,17 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                       },
                     ]}
                   >
-                    {selected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                    {selected && <SfMailIcon name="checkmark" size={14} color="#FFFFFF" />}
                   </View>
-                </View>
+                </Animated.View>
               ) : (
                 <View style={[styles.unreadCol, { paddingTop: showContactPhotos ? 27.5 : 18 }]}>
                   {isVip && !message.isSeen ? (
-                    <Ionicons name="star" size={11} color="#FFCC00" />
+                    <SfMailIcon name="star" size={11} color="#FFCC00" />
                   ) : !message.isSeen ? (
                     <View style={[styles.unreadDot, { backgroundColor: theme.unreadDot }]} />
                   ) : isVip ? (
-                    <Ionicons name="star" size={11} color="#FFCC00" />
+                    <SfMailIcon name="star" size={11} color="#FFCC00" />
                   ) : null}
                 </View>
               )}
@@ -513,23 +529,35 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
 
                   <View style={styles.metaRight}>
                     {message.isFlagged && (
-                      <Ionicons name="flag" size={13.5} color={flagHex} />
+                      <SfMailIcon name="flag" size={13.5} color={flagHex} />
                     )}
                     {message.hasAttachments && (
-                      <Ionicons name="attach" size={16} color={theme.textTertiary} />
+                      <SfMailIcon name="attach" size={16} color={theme.textTertiary} />
                     )}
                     {message.snoozedUntil && message.snoozedUntil > Date.now() ? (
-                      <Ionicons name="time" size={12} color={theme.archivePurple} />
+                      <SfMailIcon name="time" size={12} color={theme.archivePurple} />
                     ) : null}
                     <Text style={[styles.dateText, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
                       {formatAppleMailDate(message.receivedAt)}
                     </Text>
                     {message.threadCount > 1 && (
-                      <Text style={[styles.threadCountText, { color: theme.textSecondary, fontFamily: SF_FONT.semibold }]}>
-                        {message.threadCount}
-                      </Text>
+                      <View
+                        style={[
+                          styles.threadBadgePill,
+                          {
+                            backgroundColor:
+                              theme.mode === 'dark'
+                                ? 'rgba(255,255,255,0.12)'
+                                : 'rgba(118,118,128,0.14)',
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.threadCountText, { color: theme.textSecondary, fontFamily: SF_FONT.semibold }]}>
+                          {message.threadCount}
+                        </Text>
+                      </View>
                     )}
-                    <Ionicons name="chevron-forward" size={15} color={theme.textTertiary} />
+                    <SfMailIcon name="chevron-forward" size={15} color={theme.textTertiary} />
                   </View>
                 </View>
 
@@ -581,6 +609,53 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                     {displaySnippet}
                   </Text>
                 )}
+
+                {otpCode ? (
+                  <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(140)} layout={LinearTransition.springify().damping(24).stiffness(300)} style={styles.otpPillRow}>
+                    <Pressable
+                      onPress={(ev) => {
+                        ev.stopPropagation();
+                        handleCopyOtpPill();
+                      }}
+                      hitSlop={6}
+                      style={({ pressed }) => [
+                        styles.otpCopyPill,
+                        {
+                          backgroundColor: otpCopied
+                            ? theme.mode === 'dark'
+                              ? 'rgba(48, 209, 88, 0.20)'
+                              : 'rgba(52, 199, 89, 0.16)'
+                            : theme.mode === 'dark'
+                              ? 'rgba(10, 132, 255, 0.16)'
+                              : 'rgba(0, 122, 255, 0.11)',
+                          borderColor: otpCopied
+                            ? theme.successGreen
+                            : theme.mode === 'dark'
+                              ? 'rgba(10, 132, 255, 0.42)'
+                              : 'rgba(0, 122, 255, 0.30)',
+                          opacity: pressed ? 0.72 : 1,
+                        },
+                      ]}
+                    >
+                      <SfMailIcon
+                        name={otpCopied ? 'checkmark' : 'copy-outline'}
+                        size={13.5}
+                        color={otpCopied ? theme.successGreen : theme.accentBlue}
+                      />
+                      <Text
+                        style={[
+                          styles.otpCopyText,
+                          {
+                            color: otpCopied ? theme.successGreen : theme.accentBlue,
+                            fontFamily: SF_FONT.semibold,
+                          },
+                        ]}
+                      >
+                        {otpCopied ? `Copied: ${otpCode}` : `OTP: ${otpCode}`}
+                      </Text>
+                    </Pressable>
+                  </Animated.View>
+                ) : null}
               </View>
             </Pressable>
           </Animated.View>
@@ -623,7 +698,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  circleCaption: { fontSize: 10.5, fontWeight: '600' },
+  circleCaption: { fontSize: 10.5, fontWeight: '600', includeFontPadding: false },
   rowSurface: { width: '100%' },
   pressPillBg: {
     position: 'absolute',
@@ -673,6 +748,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,
+    includeFontPadding: false,
   },
   contentCol: {
     flex: 1,
@@ -689,7 +765,15 @@ const styles = StyleSheet.create({
   senderText: { flex: 1, fontSize: 16, letterSpacing: -0.25 },
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   dateText: { fontSize: 13.5 },
-  threadCountText: { fontSize: 13, fontWeight: '600', marginLeft: 2 },
+  threadBadgePill: {
+    paddingHorizontal: 5.5,
+    paddingVertical: 1,
+    borderRadius: 6,
+    marginLeft: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  threadCountText: { fontSize: 13, fontWeight: '600', textAlign: 'center', includeFontPadding: false },
   subjectLineRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -702,9 +786,30 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  toCcPillText: { fontSize: 10, fontWeight: '600' },
+  toCcPillText: { fontSize: 10, fontWeight: '600', includeFontPadding: false },
   subjectText: { fontSize: 14.5, letterSpacing: -0.15 },
   snippetText: { fontSize: 14, lineHeight: 18.5, marginTop: 2 },
+  otpPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  otpCopyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  otpCopyText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+    includeFontPadding: false,
+  },
 });
+
 
 

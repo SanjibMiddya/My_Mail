@@ -251,7 +251,15 @@ export async function listRecentDownloadedAttachments(
   const db = await getDatabase();
   try {
     const rows = await db.getAllAsync<Record<string, unknown>>(
-      'SELECT * FROM attachments WHERE downloaded = 1 AND is_inline = 0 AND local_path IS NOT NULL AND LOWER(file_name) NOT LIKE \'%signature%\' ORDER BY rowid DESC LIMIT ?;',
+      `SELECT * FROM attachments
+       WHERE downloaded = 1
+         AND user_opened = 1
+         AND is_inline = 0
+         AND local_path IS NOT NULL
+         AND LOWER(file_name) NOT LIKE '%signature%'
+         AND LOWER(file_name) NOT LIKE '%logo%'
+       ORDER BY rowid DESC
+       LIMIT ?;`,
       [limit]
     );
     const out: RecentMailAttachmentItem[] = [];
@@ -280,5 +288,6 @@ export async function listRecentDownloadedAttachments(
     return [];
   }
 }
+
 
 

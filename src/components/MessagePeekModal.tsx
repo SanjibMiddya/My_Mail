@@ -8,9 +8,9 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import {
   isLiquidGlassNativeAvailable,
   LiquidGlassSurface,
@@ -71,7 +71,7 @@ function computeSnoozeTimestamp(preset: '1h' | 'tonight' | 'tomorrow' | 'next_we
   return d.getTime();
 }
 
-export const MessagePeekModal: React.FC<Props> = ({
+const MessagePeekModalInner: React.FC<Props> = ({
   visible,
   message,
   theme,
@@ -238,7 +238,7 @@ export const MessagePeekModal: React.FC<Props> = ({
               />
             )}
             {subSheet === 'actions' && (
-              <ScrollView overScrollMode="never" style={{ maxHeight: 410 }}>
+              <Animated.ScrollView entering={FadeIn.duration(160)} overScrollMode="never" style={{ maxHeight: 410 }}>
                 {/* 7 Apple Flag Colors Picker Row */}
                 <View style={[styles.flagStrip, { borderBottomColor: theme.separator }]}>
                   <Text style={[styles.flagStripLabel, { color: theme.textSecondary }]}>
@@ -264,7 +264,7 @@ export const MessagePeekModal: React.FC<Props> = ({
                             },
                           ]}
                         >
-                          {active && <Ionicons name="checkmark" size={12} color="#FFFFFF" />}
+                          {active && <SfMailIcon name="checkmark" size={12} color="#FFFFFF" />}
                         </Pressable>
                       );
                     })}
@@ -386,18 +386,20 @@ export const MessagePeekModal: React.FC<Props> = ({
                     handleClose();
                   }}
                 />
-              </ScrollView>
+              </Animated.ScrollView>
             )}
 
             {subSheet === 'category' && (
               <>
                 <View style={[styles.subHeader, { borderBottomColor: theme.separator }]}>
-                  <Pressable onPress={() => setSubSheet('actions')}>
+                  <Pressable onPress={() => setSubSheet('actions')} hitSlop={8}>
                     <Text style={[styles.subBack, { color: theme.accentBlue }]}>Back</Text>
                   </Pressable>
-                  <Text style={[styles.subTitle, { color: theme.textPrimary }]}>
-                    Categorize Sender
-                  </Text>
+                  <View pointerEvents="none" style={styles.subTitleAbs}>
+                    <Text numberOfLines={1} style={[styles.subTitle, { color: theme.textPrimary }]}>
+                      Categorize Sender
+                    </Text>
+                  </View>
                   <View style={{ width: 42 }} />
                 </View>
                 {(
@@ -426,10 +428,14 @@ export const MessagePeekModal: React.FC<Props> = ({
             {subSheet === 'snooze' && (
               <>
                 <View style={[styles.subHeader, { borderBottomColor: theme.separator }]}>
-                  <Pressable onPress={() => setSubSheet('actions')}>
+                  <Pressable onPress={() => setSubSheet('actions')} hitSlop={8}>
                     <Text style={[styles.subBack, { color: theme.accentBlue }]}>Back</Text>
                   </Pressable>
-                  <Text style={[styles.subTitle, { color: theme.textPrimary }]}>Remind Me</Text>
+                  <View pointerEvents="none" style={styles.subTitleAbs}>
+                    <Text numberOfLines={1} style={[styles.subTitle, { color: theme.textPrimary }]}>
+                      Remind Me
+                    </Text>
+                  </View>
                   <View style={{ width: 42 }} />
                 </View>
                 <MenuRow
@@ -488,12 +494,14 @@ export const MessagePeekModal: React.FC<Props> = ({
             {subSheet === 'move' && (
               <>
                 <View style={[styles.subHeader, { borderBottomColor: theme.separator }]}>
-                  <Pressable onPress={() => setSubSheet('actions')}>
+                  <Pressable onPress={() => setSubSheet('actions')} hitSlop={8}>
                     <Text style={[styles.subBack, { color: theme.accentBlue }]}>Back</Text>
                   </Pressable>
-                  <Text style={[styles.subTitle, { color: theme.textPrimary }]}>
-                    Move to Folder
-                  </Text>
+                  <View pointerEvents="none" style={styles.subTitleAbs}>
+                    <Text numberOfLines={1} style={[styles.subTitle, { color: theme.textPrimary }]}>
+                      Move to Folder
+                    </Text>
+                  </View>
                   <View style={{ width: 42 }} />
                 </View>
                 <ScrollView overScrollMode="never" style={{ maxHeight: 260 }}>
@@ -528,7 +536,7 @@ export const MessagePeekModal: React.FC<Props> = ({
       visible={visible}
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={handleClose}
     >
       {peekOverlay}
@@ -538,7 +546,7 @@ export const MessagePeekModal: React.FC<Props> = ({
 
 interface MenuRowProps {
   theme: MailThemeTokens;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: SfMailIconName;
   label: string;
   destructive?: boolean;
   isLast?: boolean;
@@ -575,13 +583,15 @@ const MenuRow: React.FC<MenuRowProps> = ({
     >
       {label}
     </Text>
-    <Ionicons
+    <SfMailIcon
       name={icon}
       size={19}
       color={destructive ? theme.destructiveRed : theme.textSecondary}
     />
   </Pressable>
 );
+
+export const MessagePeekModal = React.memo(MessagePeekModalInner);
 
 const styles = StyleSheet.create({
   inlinePortalRoot: {
@@ -631,7 +641,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  flagStripLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
+  flagStripLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5, includeFontPadding: false },
   flagDotsRow: { flexDirection: 'row', gap: 10 },
   flagDotBtn: {
     width: 24,
@@ -647,7 +657,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12.5,
   },
-  menuRowLabel: { fontSize: 15.5, fontWeight: '500', fontFamily: SF_FONT.regular },
+  menuRowLabel: { fontSize: 15.5, fontWeight: '500', fontFamily: SF_FONT.regular, includeFontPadding: false },
   subHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -655,9 +665,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
+    position: 'relative',
   },
-  subBack: { fontSize: 15, fontWeight: '500', width: 42 },
-  subTitle: { fontSize: 15, fontWeight: '700' },
+  subTitleAbs: {
+    position: 'absolute',
+    left: 64,
+    right: 64,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subBack: { fontSize: 15, fontWeight: '500', includeFontPadding: false },
+  subTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center', includeFontPadding: false },
 });
+
 
 

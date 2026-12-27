@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,11 +11,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import type { MailAuthType, MailSecurityMode } from '../../modules/angus-mail';
+import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMailGlass';
 import { IosGlassPopover } from '../components/IosGlassPopover';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
@@ -33,6 +34,9 @@ import {
 } from '../services/providerPresets';
 import { getOAuthRedirectUri, signInWithOAuthPKCE } from '../services/oauthService';
 import { pickNextAccountColor, testAndAddAccount } from '../services/syncEngine';
+import Animated, { FadeIn } from 'react-native-reanimated';
+import { SmoothAccordion, SmoothRotatingChevron } from '../components/SmoothAccordion';
+import { SmoothSegmentedControl } from '../components/SmoothSegmentedControl';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import type { MailProtocolType, MailProviderId } from '../types/mail';
 
@@ -534,6 +538,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
         colorHex: pickNextAccountColor(existingAccountCount),
       });
 
+      Keyboard.dismiss();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onSuccess();
     } catch (err) {
@@ -562,6 +567,10 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'android' ? 24 : 0}
     >
+      <LiquidGlassBackdrop
+        groupId="mail_onboarding"
+        style={[styles.container, { backgroundColor: theme.sheetGrouped }]}
+      >
       <ScrollView
         overScrollMode="never"
         contentContainerStyle={[styles.scrollContent, { paddingTop: 64 }]}
@@ -570,9 +579,9 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
       >
         {/* STEP 1: Exact iOS 26 Add Account Email Entry (`kaG-YzsZLNQ` [00:00:19]) */}
         {step === 'email_entry' && (
-          <View style={styles.emailEntryWrap}>
+          <Animated.View entering={FadeIn.duration(200)} style={styles.emailEntryWrap}>
             <View style={[styles.mailAppIcon, { backgroundColor: '#0A84FF' }]}>
-              <Ionicons name="mail" size={32} color="#FFFFFF" />
+              <SfMailIcon name="mail" size={32} color="#FFFFFF" />
             </View>
             <Text style={[styles.entryHeroTitle, { color: theme.textPrimary }]}>
               Add Account
@@ -614,7 +623,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
                 </Text>
               </Pressable>
             </View>
-          </View>
+          </Animated.View>
         )}
 
         {/* STEP 2: Authentic Apple Mail `Choose your provider` Wordmark Card (IceWarp in place of Aol.) */}
@@ -726,7 +735,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
                     hitSlop={10}
                     style={{ paddingLeft: 8, paddingVertical: 6 }}
                   >
-                    <Ionicons
+                    <SfMailIcon
                       name={showPassword ? 'eye-off-outline' : 'eye-outline'}
                       size={20}
                       color={theme.textSecondary}
@@ -750,7 +759,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
                   { backgroundColor: pressed ? theme.sheetCardPressed : theme.sheetCard },
                 ]}
               >
-                <Ionicons name="open-outline" size={16} color={theme.accentBlue} />
+                <SfMailIcon name="open-outline" size={16} color={theme.accentBlue} />
                 <Text style={[styles.helperPillText, { color: theme.accentBlue }]}>
                   Get {preset.label} App Password (1 Tap)
                 </Text>
@@ -773,7 +782,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
                   { backgroundColor: 'rgba(255, 69, 58, 0.16)' },
                 ]}
               >
-                <Ionicons name="alert-circle" size={18} color={theme.destructiveRed} />
+                <SfMailIcon name="alert-circle" size={18} color={theme.destructiveRed} />
                 <Text style={[styles.bannerText, { color: theme.destructiveRed }]}>
                   {errorMessage}
                 </Text>
@@ -806,45 +815,35 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
               <Text style={[styles.sectionHeader, { color: theme.textSecondary, marginBottom: 0 }]}>
                 SERVER & PROTOCOL OPTIONS
               </Text>
-              <Ionicons
-                name={showAdvanced ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color={theme.textSecondary}
-              />
+              <SmoothRotatingChevron expanded={showAdvanced} collapsedAngleDeg={0} expandedAngleDeg={180}>
+                <SfMailIcon
+                  name="chevron-down"
+                  size={16}
+                  color={theme.textSecondary}
+                />
+              </SmoothRotatingChevron>
             </Pressable>
 
-            {showAdvanced && (
+            <SmoothAccordion expanded={showAdvanced}>
               <View style={{ marginTop: 10, gap: 12 }}>
                 {preset && preset.supportedProtocols.length > 1 && (
-                  <View style={[styles.segmentWrap, { backgroundColor: theme.sheetCard }]}>
-                    {preset.supportedProtocols.map((proto) => {
-                      const active = protocol === proto;
-                      return (
-                        <Pressable
-                          key={proto}
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            setProtocol(proto);
-                            setErrorMessage(null);
-                          }}
-                          style={[
-                            styles.segmentBtn,
-                            active && { backgroundColor: theme.accentBlue },
-                          ]}
-                        >
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.segmentText,
-                              { color: active ? '#FFFFFF' : theme.textSecondary },
-                            ]}
-                          >
-                            {protocolLabel(proto)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  <SmoothSegmentedControl
+                    options={preset.supportedProtocols.map((proto) => ({
+                      id: proto,
+                      label: protocolLabel(proto),
+                    }))}
+                    selectedId={protocol}
+                    onSelect={(proto) => {
+                      setProtocol(proto);
+                      setErrorMessage(null);
+                    }}
+                    trackBg={theme.sheetCard}
+                    activeBg={theme.accentBlue}
+                    activeTextColor="#FFFFFF"
+                    inactiveTextColor={theme.textSecondary}
+                    borderRadius={12}
+                    height={38}
+                  />
                 )}
 
                 {isOAuthProtocol && !hasBuiltInOAuth && (
@@ -980,23 +979,28 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
                   </>
                 )}
               </View>
-            )}
+            </SmoothAccordion>
           </>
         )}
       </ScrollView>
+      </LiquidGlassBackdrop>
 
-      {/* Progressive top scrim + Floating 3D Liquid Glass Top Bar (ZERO scroll overlap!) */}
-      <ProgressiveEdgeScrim theme={theme} edge="top" height={72} grouped />
+      {/* Real Option C Progressive Top & Bottom Blur matching sheet surface seamlessly! */}
+      <ProgressiveEdgeScrim theme={theme} edge="top" height={72} surfaceColor={theme.sheetGrouped} groupId="mail_onboarding" />
+      <ProgressiveEdgeScrim theme={theme} edge="bottom" height={56} surfaceColor={theme.sheetGrouped} groupId="mail_onboarding" />
       <View pointerEvents="box-none" style={styles.floatingTopBar}>
         {step === 'email_entry' ? (
           onCancel ? (
             <AppleGlassCircleButton
               theme={theme}
-              useNativeBackdrop={false}
+              groupId="mail_onboarding"
               size={36}
-              onPress={onCancel}
+              onPress={() => {
+                Keyboard.dismiss();
+                onCancel();
+              }}
             >
-              <Ionicons name="close" size={19} color={theme.textPrimary} />
+              <SfMailIcon name="close" size={19} color={theme.textPrimary} />
             </AppleGlassCircleButton>
           ) : (
             <View style={{ width: 36 }} />
@@ -1004,7 +1008,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
         ) : (
           <AppleGlassCircleButton
             theme={theme}
-            useNativeBackdrop={false}
+            groupId="mail_onboarding"
             size={36}
             disabled={submitting}
             onPress={() => setStep(step === 'credentials' ? 'provider_list' : 'email_entry')}
@@ -1013,21 +1017,23 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
           </AppleGlassCircleButton>
         )}
 
-        <Text
-          numberOfLines={1}
-          style={[styles.navTitle, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}
-        >
-          {step === 'provider_list'
-            ? 'Add Account'
-            : step === 'credentials'
-              ? selectedBrandTitle || preset?.label.replace(' (Auto-Detect)', '') || 'Sign In'
-              : ''}
-        </Text>
+        <View pointerEvents="none" style={styles.navTitleAbs}>
+          <Text
+            numberOfLines={1}
+            style={[styles.navTitle, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}
+          >
+            {step === 'provider_list'
+              ? 'Add Account'
+              : step === 'credentials'
+                ? selectedBrandTitle || preset?.label.replace(' (Auto-Detect)', '') || 'Sign In'
+                : ''}
+          </Text>
+        </View>
 
         {step === 'email_entry' ? (
           <AppleGlassCapsule
             theme={theme}
-            useNativeBackdrop={false}
+            groupId="mail_onboarding"
             borderRadius={18}
             active={email.includes('@')}
             interactive
@@ -1050,7 +1056,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
         ) : step === 'credentials' ? (
           <AppleGlassCapsule
             theme={theme}
-            useNativeBackdrop={false}
+            groupId="mail_onboarding"
             borderRadius={18}
             active
             interactive
@@ -1102,7 +1108,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navTitle: { fontSize: 16.5, fontWeight: '600', flex: 1, textAlign: 'center' },
+  navTitleAbs: {
+    position: 'absolute',
+    left: 86,
+    right: 86,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navTitle: { fontSize: 16.5, fontWeight: '600', textAlign: 'center', includeFontPadding: false },
   nextPillBtn: {
     height: 34,
     paddingHorizontal: 16,
@@ -1110,7 +1125,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  nextPillText: { fontSize: 15, fontWeight: '600' },
+  nextPillText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
   scrollContent: {
     paddingHorizontal: 18,
     paddingTop: 12,
@@ -1140,6 +1155,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginBottom: 10,
     marginLeft: 4,
+    includeFontPadding: false,
   },
   entryPillInput: {
     width: '100%',
@@ -1147,6 +1163,7 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     paddingHorizontal: 18,
     fontSize: 16,
+    includeFontPadding: false,
   },
   chooseFromListWrap: {
     flexDirection: 'row',
@@ -1222,6 +1239,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     letterSpacing: -0.3,
+    includeFontPadding: false,
   },
   providerBrandText: {
     fontSize: 16.5,
@@ -1233,11 +1251,6 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginLeft: 18,
   },
-  segmentWrap: {
-    flexDirection: 'row',
-    borderRadius: 12,
-    padding: 3,
-  },
   segmentBtn: {
     flex: 1,
     paddingVertical: 8,
@@ -1245,7 +1258,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
   },
-  segmentText: { fontSize: 12, fontWeight: '600' },
+  segmentText: { fontSize: 12, fontWeight: '600', includeFontPadding: false },
   sectionHeader: {
     fontSize: 12.5,
     fontWeight: '600',
@@ -1297,7 +1310,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  helperPillText: { fontSize: 14.5, fontWeight: '600' },
+  helperPillText: { fontSize: 14.5, fontWeight: '600', includeFontPadding: false },
   redirectNote: { fontSize: 11, paddingHorizontal: 14, paddingVertical: 8 },
   advancedToggle: {
     marginTop: 26,
@@ -1322,7 +1335,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
   },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600', includeFontPadding: false },
 });
+
 
 

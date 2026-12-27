@@ -1,5 +1,6 @@
 import React, { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -11,12 +12,23 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon } from '../components/SfMailIcons';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import type { SharedValue } from 'react-native-reanimated';
+import * as ImagePicker from 'expo-image-picker';
+import Svg, { Circle, Path } from 'react-native-svg';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  FadeOutDown,
+  LinearTransition,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { WebView } from 'react-native-webview';
+import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMailGlass';
+import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
 import { IosCardSheet } from '../components/IosCardSheet';
 import { IosGlassPopover } from '../components/IosGlassPopover';
 import {
@@ -26,11 +38,16 @@ import {
 import { normalizeSignatureToHtml } from '../components/RichSignatureEditor';
 import { SenderAvatar } from '../components/SenderAvatar';
 import {
+  lookupSyncedContact,
+  searchAllDeviceContactsForLinking,
   searchSyncedDeviceContacts,
   syncDeviceContactsCache,
 } from '../services/contactAvatarService';
 import { getRecentRecipients } from '../db/phase3Db';
+import { runAiWritingTool, type WritingToolMode } from '../services/aiSummaryService';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
+import { getAccountMailboxTitle } from '../utils/accountDisplay';
+import { formatSenderDisplayName } from '../utils/mailTextFormat';
 import type {
   ComposeAttachment,
   ComposeDraft,
@@ -56,11 +73,30 @@ type ActiveRecipientField = 'to' | 'cc' | 'bcc' | null;
 type TextAlignMode = 'left' | 'center' | 'right';
 
 const FONT_CHOICES = [
-  { id: 'default', label: 'Default Font', css: '-apple-system, BlinkMacSystemFont, sans-serif' },
-  { id: 'sans', label: 'Helvetica Neue', css: '"Helvetica Neue", Arial, sans-serif' },
-  { id: 'serif', label: 'Georgia', css: 'Georgia, serif' },
-  { id: 'mono', label: 'Courier New', css: '"Courier New", monospace' },
+  { id: 'default', label: 'Default Font', css: '-apple-system, BlinkMacSystemFont, sans-serif', rnFont: undefined },
+  { id: 'sf', label: 'San Francisco', css: '-apple-system, "SF Pro Text", sans-serif', rnFont: SF_FONT.regular },
+  { id: 'sans', label: 'Helvetica Neue', css: '"Helvetica Neue", Arial, sans-serif', rnFont: 'sans-serif' },
+  { id: 'serif', label: 'Georgia', css: 'Georgia, serif', rnFont: 'serif' },
+  { id: 'times', label: 'Times New Roman', css: '"Times New Roman", Times, serif', rnFont: 'serif' },
+  { id: 'mono', label: 'Courier New', css: '"Courier New", monospace', rnFont: 'monospace' },
 ] as const;
+
+const EMAIL_VALID_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const IosColorWheelIcon: React.FC<{ activeColor: string | null; size?: number }> = ({
+  activeColor,
+  size = 34,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 36 36">
+    <Path d="M18 2 A16 16 0 0 1 31.86 10 L25.8 13.5 A9 9 0 0 0 18 9 Z" fill="#FF3B30" />
+    <Path d="M31.86 10 A16 16 0 0 1 31.86 26 L25.8 22.5 A9 9 0 0 0 25.8 13.5 Z" fill="#FFCC00" />
+    <Path d="M31.86 26 A16 16 0 0 1 18 34 L18 27 A9 9 0 0 0 25.8 22.5 Z" fill="#34C759" />
+    <Path d="M18 34 A16 16 0 0 1 4.14 26 L10.2 22.5 A9 9 0 0 0 18 27 Z" fill="#0A84FF" />
+    <Path d="M4.14 26 A16 16 0 0 1 4.14 10 L10.2 13.5 A9 9 0 0 0 10.2 22.5 Z" fill="#AF52DE" />
+    <Path d="M4.14 10 A16 16 0 0 1 18 2 L18 9 A9 9 0 0 0 10.2 13.5 Z" fill="#FF2D55" />
+    <Circle cx={18} cy={18} r={7.2} fill={activeColor ?? '#FFFFFF'} stroke="#FFFFFF" strokeWidth={1.6} />
+  </Svg>
+);
 
 const IOS_COLOR_PALETTE: string[] = [
   '#FFFFFF', '#E5E5EA', '#C7C7CC', '#8E8E93', '#636366', '#48484A', '#2C2C2E', '#000000',
@@ -132,9 +168,12 @@ function buildComposeEditorHtml(params: {
     line-height: 1.5;
     min-height: 100%;
   }
+  body {
+    padding-bottom: 88px;
+  }
   #compose-body {
-    min-height: 120px;
-    padding: 14px 16px 12px 16px;
+    min-height: 62px;
+    padding: 12px 16px 8px 16px;
     outline: none;
     word-wrap: break-word;
     overflow-wrap: break-word;
@@ -158,11 +197,14 @@ function buildComposeEditorHtml(params: {
     word-wrap: break-word;
   }
   #sig-wrap img {
-    max-width: 260px;
+    max-width: 230px;
+    max-height: 78px;
+    width: auto;
     height: auto;
     display: block;
     margin-top: 6px;
-    border-radius: 4px;
+    border-radius: 8px;
+    ${isDark ? 'background: rgba(255,255,255,0.94); padding: 4px 8px;' : ''}
   }
   #sig-wrap a { color: #0A84FF; }
   #quote-section {
@@ -340,6 +382,11 @@ function buildComposeEditorHtml(params: {
       if (sigHtml) sigEl.classList.remove('hidden');
       else sigEl.classList.add('hidden');
     };
+
+    window.__composeSetBodyHtml = function(nextHtml) {
+      bodyEl.innerHTML = nextHtml || '';
+      emitState();
+    };
   })();
 </script>
 </body>
@@ -369,7 +416,14 @@ export const ComposeSheetModal: React.FC<Props> = ({
   const [contactsReadyTick, setContactsReadyTick] = useState(0);
   const [showFromPicker, setShowFromPicker] = useState(false);
   const [showFormatBar, setShowFormatBar] = useState(false);
+  const [showWritingTools, setShowWritingTools] = useState(false);
+  const [writingBusyMode, setWritingBusyMode] = useState<WritingToolMode | null>(null);
+  const [writingPrompt, setWritingPrompt] = useState('');
+  const [writingUndoSnapshot, setWritingUndoSnapshot] = useState<{ subject: string; bodyHtml: string; bodyText: string } | null>(null);
   const [showColorPalette, setShowColorPalette] = useState(false);
+  const [showFontMenu, setShowFontMenu] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [recipientNames, setRecipientNames] = useState<Record<string, string>>({});
 
   // Live formatting toolbar active indicators (per selection!)
   const [fmtBold, setFmtBold] = useState(false);
@@ -386,6 +440,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
   const [missingRecipientAlert, setMissingRecipientAlert] = useState(false);
   const [composeNotice, setComposeNotice] = useState<{ title: string; subtitle: string } | null>(null);
   const [pickerSheetTab, setPickerSheetTab] = useState<PickerInitialTab | null>(null);
+  const [editorPainted, setEditorPainted] = useState(false);
 
   const isDark = theme.mode === 'dark';
 
@@ -398,15 +453,21 @@ export const ComposeSheetModal: React.FC<Props> = ({
   useEffect(() => {
     if (!visible) {
       setShowFormatBar(false);
+      setShowWritingTools(false);
+      setWritingUndoSnapshot(null);
       setShowColorPalette(false);
+      setShowFontMenu(false);
       setShowCcBcc(false);
       setShowFromPicker(false);
       setPickerSheetTab(null);
       return;
     }
+    setEditorPainted(false);
+    const paintFailsafe = setTimeout(() => setEditorPainted(true), 180);
     if (draft && (draft.cc.length > 0 || draft.bcc.length > 0)) {
       setShowCcBcc(true);
     }
+    return () => clearTimeout(paintFailsafe);
   }, [visible, draft?.id]);
 
   // Live-update signature inside Compose WebView whenever account or saved signature changes!
@@ -417,6 +478,15 @@ export const ComposeSheetModal: React.FC<Props> = ({
       `window.__composeSetSignature && window.__composeSetSignature(${JSON.stringify(normSig)}); true;`
     );
   }, [visible, activeAccount?.id, activeAccount?.signatureHtml]);
+
+  useEffect(() => {
+    const s1 = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const s2 = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   // Sync device contacts (names + emails + contact photos) cleanly via shared cache
   useEffect(() => {
@@ -449,17 +519,31 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
     const search = async () => {
       const fromContacts = searchSyncedDeviceContacts(term, 12);
-      const recents = await getRecentRecipients(term, 12);
+      const [fromAllDevice, recents] = await Promise.all([
+        fromContacts.length < 4
+          ? searchAllDeviceContactsForLinking(term, 10).catch(() => [])
+          : Promise.resolve([]),
+        getRecentRecipients(term, 14).catch(() => []),
+      ]);
 
       const seen = new Set<string>();
       const merged: EmailParticipant[] = [];
-      // Device Contacts first (by name or email), then memorized past email senders/recipients!
-      for (const item of [...fromContacts, ...recents]) {
-        const key = item.email.toLowerCase();
-        if (!seen.has(key)) {
-          seen.add(key);
-          merged.push({ name: item.name, email: key });
+      const pushCandidate = (rawName: string, rawEmail: string) => {
+        const key = (rawEmail || '').trim().toLowerCase();
+        if (!key || !key.includes('@') || seen.has(key)) return;
+        seen.add(key);
+        const cleanName = formatSenderDisplayName(rawName, key);
+        merged.push({ name: cleanName, email: key });
+      };
+
+      for (const item of [...fromContacts, ...fromAllDevice]) {
+        if (item.email) pushCandidate(item.name, item.email);
+        for (const alt of item.allEmails ?? []) {
+          pushCandidate(item.name, alt);
         }
+      }
+      for (const item of recents) {
+        pushCandidate(item.name, item.email);
       }
       if (active) setSuggestions(merged.slice(0, 8));
     };
@@ -501,9 +585,29 @@ export const ComposeSheetModal: React.FC<Props> = ({
     );
   }
 
-  const commitRecipient = (field: 'to' | 'cc' | 'bcc', rawEmail: string) => {
-    const clean = rawEmail.replace(/[,;\s]+/g, '').trim();
-    if (!clean) return;
+  const resolveChipDisplayName = (emailAddr: string): string => {
+    const key = emailAddr.trim().toLowerCase();
+    if (recipientNames[key]) return recipientNames[key];
+    const hit = lookupSyncedContact(key);
+    if (hit?.name && !hit.name.includes('@')) return hit.name;
+    return emailAddr;
+  };
+
+  const commitRecipient = (
+    field: 'to' | 'cc' | 'bcc',
+    rawEmail: string,
+    displayNameHint?: string
+  ): boolean => {
+    const clean = rawEmail.replace(/[,;\s]+/g, '').trim().toLowerCase();
+    if (!clean || !EMAIL_VALID_RE.test(clean)) return false;
+    if (displayNameHint && displayNameHint.trim() && !displayNameHint.includes('@')) {
+      setRecipientNames((prev) => ({ ...prev, [clean]: displayNameHint.trim() }));
+    } else {
+      const hit = lookupSyncedContact(clean);
+      if (hit?.name && !hit.name.includes('@')) {
+        setRecipientNames((prev) => ({ ...prev, [clean]: hit.name }));
+      }
+    }
     const current = draft[field];
     if (!current.includes(clean)) {
       onChangeDraft({ ...draft, [field]: [...current, clean], updatedAt: Date.now() });
@@ -512,6 +616,76 @@ export const ComposeSheetModal: React.FC<Props> = ({
     if (field === 'cc') setCcInput('');
     if (field === 'bcc') setBccInput('');
     setSuggestions([]);
+    return true;
+  };
+
+  const handleRecipientTextChange = (field: 'to' | 'cc' | 'bcc', txt: string) => {
+    if (txt.endsWith(',') || txt.endsWith(';')) {
+      const trimmed = txt.slice(0, -1).trim();
+      if (EMAIL_VALID_RE.test(trimmed)) {
+        commitRecipient(field, trimmed);
+        return;
+      }
+    } else if (txt.endsWith(' ')) {
+      const trimmed = txt.trim();
+      if (EMAIL_VALID_RE.test(trimmed)) {
+        commitRecipient(field, trimmed);
+        return;
+      }
+    }
+    if (field === 'to') setToInput(txt);
+    else if (field === 'cc') setCcInput(txt);
+    else setBccInput(txt);
+  };
+
+  const handleRecipientSubmit = (field: 'to' | 'cc' | 'bcc', rawVal: string) => {
+    const trimmed = rawVal.trim();
+    if (EMAIL_VALID_RE.test(trimmed)) {
+      commitRecipient(field, trimmed);
+      return;
+    }
+    if (suggestions.length > 0 && suggestions[0]) {
+      commitRecipient(field, suggestions[0].email, suggestions[0].name);
+    }
+  };
+
+  const handleDirectCameraCapture = async () => {
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (perm.status !== 'granted') {
+        setComposeNotice({
+          title: 'Camera Permission',
+          subtitle: 'Allow Camera access for My Mail in Android Settings to capture photos directly.',
+        });
+        return;
+      }
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.9,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      const a = res.assets[0];
+      onChangeDraft({
+        ...draft,
+        attachments: [
+          ...draft.attachments,
+          {
+            id: Crypto.randomUUID(),
+            uri: a.uri,
+            fileName: a.fileName || `photo_${Date.now()}.jpg`,
+            mimeType: a.mimeType || 'image/jpeg',
+            sizeBytes: a.fileSize ?? 0,
+            isImage: true,
+          },
+        ],
+        updatedAt: Date.now(),
+      });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      setComposeNotice({ title: 'Camera Error', subtitle: 'Could not open device camera.' });
+    }
   };
 
   const removeRecipient = (field: 'to' | 'cc' | 'bcc', email: string) => {
@@ -525,12 +699,93 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
   const execComposeCmd = (cmd: string, val?: string | number) => {
     void Haptics.selectionAsync();
+    if (cmd === 'bold') setFmtBold((v) => !v);
+    else if (cmd === 'italic') setFmtItalic((v) => !v);
+    else if (cmd === 'underline') setFmtUnderline((v) => !v);
+    else if (cmd === 'strikeThrough') setFmtStrike((v) => !v);
     const arg = val !== undefined ? JSON.stringify(val) : 'undefined';
     webRef.current?.injectJavaScript(
       `window.__composeExec && window.__composeExec(${JSON.stringify(cmd)}, ${arg}); true;`
     );
   };
 
+
+  const applyBodyHtmlToEditor = (plainText: string, nextSubject?: string) => {
+    const html = plainText
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br/>');
+    webRef.current?.injectJavaScript(
+      `window.__composeSetBodyHtml && window.__composeSetBodyHtml(${JSON.stringify(html)}); true;`
+    );
+    onChangeDraft({
+      ...draft,
+      subject: nextSubject && !draft.subject.trim() ? nextSubject : draft.subject,
+      bodyHtml: html,
+      bodyText: plainText,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleRunWritingTool = async (mode: WritingToolMode) => {
+    if (writingBusyMode) return;
+    if (mode !== 'custom' && draft.bodyText.trim().length < 3) {
+      setComposeNotice({
+        title: 'Write a Draft First',
+        subtitle: 'Type a few words in your email, or use "Describe your email..." below to draft from scratch.',
+      });
+      return;
+    }
+    if (mode === 'custom' && writingPrompt.trim().length < 2) return;
+
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    setWritingBusyMode(mode);
+    const prevSnap = {
+      subject: draft.subject,
+      bodyHtml: draft.bodyHtml,
+      bodyText: draft.bodyText,
+    };
+
+    const res = await runAiWritingTool({
+      mode,
+      subject: draft.subject,
+      bodyText: draft.bodyText,
+      customInstruction: mode === 'custom' ? writingPrompt : undefined,
+    });
+    setWritingBusyMode(null);
+
+    if (!res.ok || !res.bodyText) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setComposeNotice({
+        title: 'Writing Tools',
+        subtitle: res.error || 'Could not process text right now.',
+      });
+      return;
+    }
+
+    setWritingUndoSnapshot(prevSnap);
+    if (mode === 'custom') setWritingPrompt('');
+    applyBodyHtmlToEditor(res.bodyText, res.subject);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const handleUndoWritingTool = () => {
+    if (!writingUndoSnapshot) return;
+    void Haptics.selectionAsync();
+    webRef.current?.injectJavaScript(
+      `window.__composeSetBodyHtml && window.__composeSetBodyHtml(${JSON.stringify(writingUndoSnapshot.bodyHtml)}); true;`
+    );
+    onChangeDraft({
+      ...draft,
+      subject: writingUndoSnapshot.subject,
+      bodyHtml: writingUndoSnapshot.bodyHtml,
+      bodyText: writingUndoSnapshot.bodyText,
+      updatedAt: Date.now(),
+    });
+    setWritingUndoSnapshot(null);
+  };
 
   const prepareFinalDraft = (): ComposeDraft | null => {
     const finalTo = [...draft.to];
@@ -587,17 +842,22 @@ export const ComposeSheetModal: React.FC<Props> = ({
       <KeyboardAvoidingView
         style={[styles.root, { backgroundColor: theme.sheetSurface }]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'android' ? 48 : 0}
+        keyboardVerticalOffset={Platform.OS === 'android' ? 24 : 0}
       >
+        <LiquidGlassBackdrop
+          groupId="mail_compose"
+          style={[styles.root, { backgroundColor: theme.sheetSurface }]}
+        >
+        <View style={styles.root}>
         {/* Top 3D Liquid Glass Header (`✕` circle + Title + Tinted Blue `↑` Send circle) */}
         <View style={styles.headerRow}>
           <AppleGlassCircleButton
             theme={theme}
-            useNativeBackdrop={false}
+            groupId="mail_compose"
             size={36}
             onPress={handleCloseAction}
           >
-            <Ionicons name="close" size={21.5} color={theme.textPrimary} />
+            <SfMailIcon name="close" size={21.5} color={theme.textPrimary} />
           </AppleGlassCircleButton>
 
           <Text
@@ -612,7 +872,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
           <AppleGlassCircleButton
             theme={theme}
-            useNativeBackdrop={false}
+            groupId="mail_compose"
             size={36}
             active={canSend}
             onPress={() => {
@@ -627,7 +887,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               setShowSendLaterModal(true);
             }}
           >
-            <Ionicons
+            <SfMailIcon
               name="arrow-up"
               size={19}
               color={canSend ? '#FFFFFF' : theme.textTertiary}
@@ -635,7 +895,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
           </AppleGlassCircleButton>
         </View>
 
-        {/* PINNED Recipient & Subject Header Block (To: NEVER scrolls out of sight!) */}
+        {/* PINNED Recipient & Subject Header Block */}
         <View style={styles.pinnedFieldsWrap}>
           {/* Always-visible To: Row */}
           <View style={[styles.fieldRow, { borderBottomColor: theme.separator }]}>
@@ -649,23 +909,17 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   onPress={() => removeRecipient('to', addr)}
                   style={[styles.recipientChip, { backgroundColor: 'rgba(10,132,255,0.16)' }]}
                 >
-                  <Text style={[styles.chipText, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
-                    {addr}
+                  <Text numberOfLines={1} style={[styles.chipText, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
+                    {resolveChipDisplayName(addr)}
                   </Text>
-                  <Ionicons name="close" size={13} color={theme.accentBlue} />
+                  <SfMailIcon name="close" size={12.5} color={theme.accentBlue} />
                 </Pressable>
               ))}
               <TextInput
                 value={toInput}
                 onFocus={() => setActiveField('to')}
-                onChangeText={(txt) => {
-                  if (txt.endsWith(',') || txt.endsWith(' ')) {
-                    commitRecipient('to', txt);
-                  } else {
-                    setToInput(txt);
-                  }
-                }}
-                onSubmitEditing={() => commitRecipient('to', toInput)}
+                onChangeText={(txt) => handleRecipientTextChange('to', txt)}
+                onSubmitEditing={() => handleRecipientSubmit('to', toInput)}
                 placeholder=""
                 placeholderTextColor={theme.textTertiary}
                 keyboardType="email-address"
@@ -676,7 +930,32 @@ export const ComposeSheetModal: React.FC<Props> = ({
             </View>
           </View>
 
-          {/* Collapsible Cc/Bcc + From Switcher (bounded height so To: stays pinned!) */}
+          {suggestions.length > 0 && activeField === 'to' && (
+            <Animated.ScrollView entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}
+              overScrollMode="never"
+              keyboardShouldPersistTaps="always"
+              style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
+            >
+              {suggestions.map((s) => (
+                <Pressable
+                  key={s.email}
+                  onPress={() => commitRecipient('to', s.email, s.name)}
+                  style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
+                >
+                  <SenderAvatar email={s.email} name={s.name} size={32} />
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
+                      {s.name}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
+                      {s.email}
+                    </Text>
+                  </View>
+                </Pressable>
+              ))}
+            </Animated.ScrollView>
+          )}
+
           {!showCcBcc ? (
             <Pressable
               onPress={() => {
@@ -693,10 +972,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
               </Text>
             </Pressable>
           ) : (
-            <ScrollView
-              overScrollMode="never"
-              style={{ maxHeight: 158 }}
-              keyboardShouldPersistTaps="handled"
+            <Animated.View
+              entering={FadeIn.duration(180)}
+              layout={LinearTransition.springify().damping(24).stiffness(300)}
             >
               <View style={[styles.fieldRow, { borderBottomColor: theme.separator }]}>
                 <Text style={[styles.fieldLabel, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
@@ -709,18 +987,17 @@ export const ComposeSheetModal: React.FC<Props> = ({
                       onPress={() => removeRecipient('cc', addr)}
                       style={[styles.recipientChip, { backgroundColor: 'rgba(10,132,255,0.16)' }]}
                     >
-                      <Text style={[styles.chipText, { color: theme.accentBlue }]}>{addr}</Text>
-                      <Ionicons name="close" size={13} color={theme.accentBlue} />
+                      <Text numberOfLines={1} style={[styles.chipText, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
+                        {resolveChipDisplayName(addr)}
+                      </Text>
+                      <SfMailIcon name="close" size={12.5} color={theme.accentBlue} />
                     </Pressable>
                   ))}
                   <TextInput
                     value={ccInput}
                     onFocus={() => setActiveField('cc')}
-                    onChangeText={(txt) => {
-                      if (txt.endsWith(',') || txt.endsWith(' ')) commitRecipient('cc', txt);
-                      else setCcInput(txt);
-                    }}
-                    onSubmitEditing={() => commitRecipient('cc', ccInput)}
+                    onChangeText={(txt) => handleRecipientTextChange('cc', txt)}
+                    onSubmitEditing={() => handleRecipientSubmit('cc', ccInput)}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -728,6 +1005,32 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   />
                 </View>
               </View>
+
+              {suggestions.length > 0 && activeField === 'cc' && (
+                <Animated.ScrollView entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}
+                  overScrollMode="never"
+                  keyboardShouldPersistTaps="always"
+                  style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
+                >
+                  {suggestions.map((s) => (
+                    <Pressable
+                      key={s.email}
+                      onPress={() => commitRecipient('cc', s.email, s.name)}
+                      style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
+                    >
+                      <SenderAvatar email={s.email} name={s.name} size={32} />
+                      <View style={{ flex: 1 }}>
+                        <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
+                          {s.name}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
+                          {s.email}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </Animated.ScrollView>
+              )}
 
               <View style={[styles.fieldRow, { borderBottomColor: theme.separator }]}>
                 <Text style={[styles.fieldLabel, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
@@ -740,18 +1043,17 @@ export const ComposeSheetModal: React.FC<Props> = ({
                       onPress={() => removeRecipient('bcc', addr)}
                       style={[styles.recipientChip, { backgroundColor: 'rgba(10,132,255,0.16)' }]}
                     >
-                      <Text style={[styles.chipText, { color: theme.accentBlue }]}>{addr}</Text>
-                      <Ionicons name="close" size={13} color={theme.accentBlue} />
+                      <Text numberOfLines={1} style={[styles.chipText, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
+                        {resolveChipDisplayName(addr)}
+                      </Text>
+                      <SfMailIcon name="close" size={12.5} color={theme.accentBlue} />
                     </Pressable>
                   ))}
                   <TextInput
                     value={bccInput}
                     onFocus={() => setActiveField('bcc')}
-                    onChangeText={(txt) => {
-                      if (txt.endsWith(',') || txt.endsWith(' ')) commitRecipient('bcc', txt);
-                      else setBccInput(txt);
-                    }}
-                    onSubmitEditing={() => commitRecipient('bcc', bccInput)}
+                    onChangeText={(txt) => handleRecipientTextChange('bcc', txt)}
+                    onSubmitEditing={() => handleRecipientSubmit('bcc', bccInput)}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -760,68 +1062,55 @@ export const ComposeSheetModal: React.FC<Props> = ({
                 </View>
               </View>
 
+              {suggestions.length > 0 && activeField === 'bcc' && (
+                <Animated.ScrollView entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}
+                  overScrollMode="never"
+                  keyboardShouldPersistTaps="always"
+                  style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
+                >
+                  {suggestions.map((s) => (
+                    <Pressable
+                      key={s.email}
+                      onPress={() => commitRecipient('bcc', s.email, s.name)}
+                      style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
+                    >
+                      <SenderAvatar email={s.email} name={s.name} size={32} />
+                      <View style={{ flex: 1 }}>
+                        <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
+                          {s.name}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
+                          {s.email}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </Animated.ScrollView>
+              )}
+
               <Pressable
-                onPress={() => setShowFromPicker((v) => !v)}
-                style={[styles.fieldRow, { borderBottomColor: theme.separator }]}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  Keyboard.dismiss();
+                  setShowFromPicker(true);
+                }}
+                style={({ pressed }) => [
+                  styles.fieldRow,
+                  { borderBottomColor: theme.separator },
+                  pressed && { backgroundColor: theme.sheetCardPressed },
+                ]}
               >
                 <Text style={[styles.fieldLabel, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
                   From:
                 </Text>
-                <Text numberOfLines={1} style={[styles.fromSummary, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
-                  {activeAccount?.email ?? 'Select Account'} ▾
-                </Text>
-              </Pressable>
-
-              {showFromPicker && (
-                <View style={[styles.fromList, { backgroundColor: theme.sheetCard }]}>
-                  {accounts.map((acc) => (
-                    <Pressable
-                      key={acc.id}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        onChangeDraft({ ...draft, accountId: acc.id, updatedAt: Date.now() });
-                        setShowFromPicker(false);
-                      }}
-                      style={[styles.fromOption, { borderBottomColor: theme.separator }]}
-                    >
-                      <Text style={{ color: theme.textPrimary, fontWeight: '600', fontFamily: SF_FONT.medium }}>
-                        {acc.email}
-                      </Text>
-                      {acc.id === draft.accountId && (
-                        <Ionicons name="checkmark" size={18} color={theme.accentBlue} />
-                      )}
-                    </Pressable>
-                  ))}
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text numberOfLines={1} style={[styles.fromSummary, { color: theme.accentBlue, fontFamily: SF_FONT.medium, flex: 0, flexShrink: 1 }]}>
+                    {activeAccount?.email ?? 'Select Account'}
+                  </Text>
+                  <SfMailIcon name="chevron-expand" size={14} color={theme.accentBlue} />
                 </View>
-              )}
-            </ScrollView>
-          )}
-
-          {/* Recipient Autocomplete Suggestions */}
-          {suggestions.length > 0 && activeField && (
-            <ScrollView
-              overScrollMode="never"
-              keyboardShouldPersistTaps="always"
-              style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
-            >
-              {suggestions.map((s) => (
-                <Pressable
-                  key={s.email}
-                  onPress={() => commitRecipient(activeField, s.email)}
-                  style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
-                >
-                  <SenderAvatar email={s.email} name={s.name} size={32} />
-                  <View style={{ flex: 1 }}>
-                    <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-                      {s.name}
-                    </Text>
-                    <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
-                      {s.email}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-            </ScrollView>
+              </Pressable>
+            </Animated.View>
           )}
 
           {/* Clean Subject Row (NO ugly duplicate "Subject: Subject" text!) */}
@@ -843,7 +1132,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
           {/* Compact Staged Attachments Strip */}
           {draft.attachments.length > 0 && (
-            <ScrollView
+            <Animated.ScrollView entering={FadeIn.duration(160)} exiting={FadeOut.duration(130)}
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.attachRow}
@@ -859,7 +1148,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   {att.isImage ? (
                     <Image source={{ uri: att.uri }} style={styles.attachThumb} />
                   ) : (
-                    <Ionicons name="document-text-outline" size={17} color={theme.accentBlue} />
+                    <SfMailIcon name="document-text-outline" size={17} color={theme.accentBlue} />
                   )}
                   <View style={{ maxWidth: 132 }}>
                     <Text numberOfLines={1} style={[styles.attachName, { color: theme.textPrimary, fontFamily: SF_FONT.medium }]}>
@@ -879,11 +1168,11 @@ export const ComposeSheetModal: React.FC<Props> = ({
                     }
                     hitSlop={6}
                   >
-                    <Ionicons name="close-circle" size={17} color={theme.textTertiary} />
+                    <SfMailIcon name="close-circle" size={17} color={theme.textTertiary} />
                   </Pressable>
                 </View>
               ))}
-            </ScrollView>
+            </Animated.ScrollView>
           )}
         </View>
 
@@ -893,9 +1182,11 @@ export const ComposeSheetModal: React.FC<Props> = ({
             ref={webRef}
             originWhitelist={['*']}
             source={{ html: editorInitialHtml }}
+            androidLayerType="hardware"
             javaScriptEnabled
             hideKeyboardAccessoryView
-            style={{ flex: 1, backgroundColor: theme.sheetSurface }}
+            onLoadEnd={() => setEditorPainted(true)}
+            style={{ flex: 1, backgroundColor: theme.sheetSurface, opacity: editorPainted ? 1 : 0.01 }}
             onMessage={(ev) => {
               try {
                 const payload = JSON.parse(ev.nativeEvent.data) as {
@@ -907,6 +1198,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
                 if (payload.type === 'bodyFocus') {
                   setActiveField(null);
                   setShowFormatBar(false);
+                  setShowWritingTools(false);
                 } else if (payload.type === 'bodyChange') {
                   if (payload.fmt) {
                     setFmtBold(Boolean(payload.fmt.bold));
@@ -928,13 +1220,18 @@ export const ComposeSheetModal: React.FC<Props> = ({
           />
         </View>
 
-        {/* Floating 3D Liquid Glass Accessory Toolbar (ALWAYS glued above keyboard, NEVER buried!) */}
-        <View style={styles.accessoryOuter}>
+        </View>
+        </LiquidGlassBackdrop>
+
+        <ProgressiveEdgeScrim theme={theme} edge="bottom" height={58} surfaceColor={theme.sheetSurface} groupId="mail_compose" />
+
+        {/* Split Compact Floating Liquid Glass Accessory Pills (ZERO stretched empty-gap bar!) */}
+        <View pointerEvents="box-none" style={styles.accessoryOuter}>
           <AppleGlassCapsule
             theme={theme}
-            useNativeBackdrop={false}
-            borderRadius={22}
-            style={styles.accessoryPill}
+            groupId="mail_compose"
+            borderRadius={21}
+            style={styles.accessoryPillCompact}
             contentStyle={styles.accessoryContent}
           >
             <Pressable
@@ -942,11 +1239,13 @@ export const ComposeSheetModal: React.FC<Props> = ({
                 void Haptics.selectionAsync();
                 if (!showFormatBar) Keyboard.dismiss();
                 setShowColorPalette(false);
+                setShowFontMenu(false);
+                setShowWritingTools(false);
                 setShowFormatBar((v) => !v);
               }}
               style={[
                 styles.accBtn,
-                showFormatBar && { backgroundColor: 'rgba(10,132,255,0.18)' },
+                showFormatBar && { backgroundColor: 'rgba(10,132,255,0.20)' },
               ]}
             >
               <Text style={[styles.aaLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
@@ -957,16 +1256,35 @@ export const ComposeSheetModal: React.FC<Props> = ({
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
+                if (!showWritingTools) Keyboard.dismiss();
+                setShowFormatBar(false);
+                setShowWritingTools((v) => !v);
+              }}
+              style={[
+                styles.accBtn,
+                showWritingTools && { backgroundColor: 'rgba(175,82,222,0.22)' },
+              ]}
+            >
+              <SfMailIcon
+                name="sparkles"
+                size={18.5}
+                color={showWritingTools ? '#AF52DE' : theme.accentBlue}
+              />
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
                 Keyboard.dismiss();
                 setPickerSheetTab('media');
               }}
               style={styles.accBtn}
             >
-              <Ionicons name="images-outline" size={20} color={theme.accentBlue} />
+              <SfMailIcon name="images-outline" size={19.5} color={theme.accentBlue} />
             </Pressable>
 
-            <Pressable onPress={() => { void Haptics.selectionAsync(); Keyboard.dismiss(); setPickerSheetTab('media'); }} style={styles.accBtn}>
-              <Ionicons name="camera-outline" size={20} color={theme.accentBlue} />
+            <Pressable onPress={() => void handleDirectCameraCapture()} style={styles.accBtn}>
+              <SfMailIcon name="camera-outline" size={19.5} color={theme.accentBlue} />
             </Pressable>
 
             <Pressable
@@ -977,11 +1295,17 @@ export const ComposeSheetModal: React.FC<Props> = ({
               }}
               style={styles.accBtn}
             >
-              <Ionicons name="attach" size={21} color={theme.accentBlue} />
+              <SfMailIcon name="attach" size={20} color={theme.accentBlue} />
             </Pressable>
+          </AppleGlassCapsule>
 
-            <View style={{ flex: 1 }} />
-
+          <AppleGlassCapsule
+            theme={theme}
+            groupId="mail_compose"
+            borderRadius={21}
+            style={styles.accessoryPillCompact}
+            contentStyle={styles.accessoryContent}
+          >
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -989,18 +1313,30 @@ export const ComposeSheetModal: React.FC<Props> = ({
               }}
               style={styles.accBtn}
             >
-              <Ionicons name="time-outline" size={20} color={theme.accentBlue} />
+              <SfMailIcon name="time-outline" size={19.5} color={theme.accentBlue} />
             </Pressable>
 
-            <Pressable onPress={onMinimize} style={styles.accBtn}>
-              <Ionicons name="chevron-down" size={20} color={theme.textSecondary} />
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                if (keyboardVisible) {
+                  Keyboard.dismiss();
+                } else {
+                  onMinimize();
+                }
+              }}
+              style={styles.accBtn}
+            >
+              <SfMailIcon name="chevron-down" size={19.5} color={theme.textSecondary} />
             </Pressable>
           </AppleGlassCapsule>
         </View>
 
-        {/* Exact iOS 26/27 Selection-Aware Format Drawer */}
-        {showFormatBar && (
-          <View
+        {/* Apple Intelligence AI Writing Tools Drawer (Proofread, Rewrite, Tone, Concise, Custom Draft) */}
+        {showWritingTools && (
+          <Animated.View
+            entering={FadeInDown.springify().damping(24).stiffness(340)}
+            exiting={FadeOutDown.duration(150)}
             style={[
               styles.formatDrawer,
               {
@@ -1010,26 +1346,217 @@ export const ComposeSheetModal: React.FC<Props> = ({
             ]}
           >
             <View style={styles.formatDrawerTop}>
-              <Text
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <SfMailIcon name="sparkles" size={16} color="#AF52DE" />
+                <Text
+                  style={[
+                    styles.formatDrawerTitle,
+                    { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                  ]}
+                >
+                  Writing Tools
+                </Text>
+                {writingBusyMode && <ActivityIndicator size="small" color="#AF52DE" style={{ marginLeft: 4 }} />}
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {writingUndoSnapshot && !writingBusyMode && (
+                  <Pressable
+                    onPress={handleUndoWritingTool}
+                    style={[styles.wtUndoPill, { backgroundColor: 'rgba(10,132,255,0.16)' }]}
+                  >
+                    <SfMailIcon name="arrow-undo" size={13.5} color={theme.accentBlue} />
+                    <Text style={{ color: theme.accentBlue, fontSize: 12.5, fontWeight: '600', fontFamily: SF_FONT.semibold, includeFontPadding: false }}>
+                      Undo
+                    </Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => setShowWritingTools(false)}
+                  style={[styles.fmtCloseCircle, { backgroundColor: circleBg }]}
+                >
+                  <SfMailIcon name="close" size={15} color={theme.textPrimary} />
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={[styles.wtInputRow, { backgroundColor: theme.sheetCard }]}>
+              <TextInput
+                value={writingPrompt}
+                onChangeText={setWritingPrompt}
+                onSubmitEditing={() => void handleRunWritingTool('custom')}
+                placeholder="Describe your email or change..."
+                placeholderTextColor={theme.textTertiary}
+                returnKeyType="send"
+                editable={!writingBusyMode}
+                style={[styles.wtInput, { color: theme.textPrimary, fontFamily: SF_FONT.regular }]}
+              />
+              <Pressable
+                disabled={Boolean(writingBusyMode) || writingPrompt.trim().length < 2}
+                onPress={() => void handleRunWritingTool('custom')}
                 style={[
-                  styles.formatDrawerTitle,
-                  { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                  styles.wtSendBtn,
+                  {
+                    backgroundColor: writingPrompt.trim().length >= 2 ? '#AF52DE' : circleBg,
+                    opacity: writingBusyMode ? 0.5 : 1,
+                  },
                 ]}
               >
-                {showColorPalette ? 'Text Color' : 'Format'}
-              </Text>
-              <Pressable
-                onPress={() => {
-                  if (showColorPalette) setShowColorPalette(false);
-                  else setShowFormatBar(false);
-                }}
-                style={[styles.fmtCloseCircle, { backgroundColor: circleBg }]}
-              >
-                <Ionicons name="close" size={16} color={theme.textPrimary} />
+                <SfMailIcon
+                  name="arrow-up"
+                  size={15}
+                  color={writingPrompt.trim().length >= 2 ? '#FFFFFF' : theme.textTertiary}
+                />
               </Pressable>
             </View>
 
-            {showColorPalette ? (
+            <View style={styles.wtGrid}>
+              {(
+                [
+                  { id: 'proofread', label: 'Proofread', tint: '#0A84FF' },
+                  { id: 'rewrite', label: 'Rewrite', tint: '#AF52DE' },
+                  { id: 'friendly', label: 'Friendly', tint: '#30D158' },
+                  { id: 'professional', label: 'Professional', tint: '#5E5CE6' },
+                  { id: 'concise', label: 'Concise', tint: '#FF9F0A' },
+                  { id: 'key_points', label: 'Key Points', tint: '#FF375F' },
+                ] as const
+              ).map((tool) => {
+                const busyThis = writingBusyMode === tool.id;
+                return (
+                  <Pressable
+                    key={tool.id}
+                    disabled={Boolean(writingBusyMode)}
+                    onPress={() => void handleRunWritingTool(tool.id)}
+                    style={({ pressed }) => [
+                      styles.wtChip,
+                      {
+                        backgroundColor: pressed ? theme.sheetCardPressed : theme.sheetCard,
+                        opacity: writingBusyMode && !busyThis ? 0.5 : 1,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.wtDot, { backgroundColor: tool.tint }]} />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.wtChipText, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}
+                    >
+                      {busyThis ? 'Working...' : tool.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Animated.View>
+        )}
+
+        {/* Exact iOS 26/27 Format Sheet Drawer (with Font Picker Menu & Rainbow Color Wheel!) */}
+        {showFormatBar && (
+          <Animated.View
+            entering={FadeInDown.springify().damping(24).stiffness(320)}
+            exiting={FadeOutDown.duration(160)}
+            layout={LinearTransition.springify().damping(24).stiffness(300)}
+            style={[
+              styles.formatDrawer,
+              {
+                backgroundColor: theme.sheetGrouped,
+                borderTopColor: theme.separator,
+              },
+            ]}
+          >
+            <View style={styles.formatDrawerTop}>
+              {(showColorPalette || showFontMenu) ? (
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setShowColorPalette(false);
+                    setShowFontMenu(false);
+                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+                >
+                  <SfMailIcon name="chevron-back" size={16} color={theme.accentBlue} />
+                  <Text style={{ color: theme.accentBlue, fontSize: 15, fontFamily: SF_FONT.semibold }}>
+                    Format
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text
+                  style={[
+                    styles.formatDrawerTitle,
+                    { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                  ]}
+                >
+                  Format
+                </Text>
+              )}
+
+              {(showColorPalette || showFontMenu) && (
+                <Text
+                  style={[
+                    styles.formatDrawerTitle,
+                    { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                  ]}
+                >
+                  {showFontMenu ? 'Font' : 'Text Color'}
+                </Text>
+              )}
+
+              <Pressable
+                onPress={() => {
+                  setShowColorPalette(false);
+                  setShowFontMenu(false);
+                  setShowFormatBar(false);
+                }}
+                style={[styles.fmtCloseCircle, { backgroundColor: circleBg }]}
+              >
+                <SfMailIcon name="close" size={15} color={theme.textPrimary} />
+              </Pressable>
+            </View>
+
+            {showFontMenu ? (
+              <Animated.ScrollView entering={FadeIn.duration(160)}
+                overScrollMode="never"
+                style={{ maxHeight: 196 }}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={[styles.fontMenuCard, { backgroundColor: theme.sheetCard }]}>
+                  {FONT_CHOICES.map((f, idx) => {
+                    const selected = fmtFontIdx === idx;
+                    return (
+                      <View key={f.id}>
+                        <Pressable
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            setFmtFontIdx(idx);
+                            execComposeCmd('fontFamilyCss', f.css);
+                            setShowFontMenu(false);
+                          }}
+                          style={({ pressed }) => [
+                            styles.fontMenuRow,
+                            pressed && { backgroundColor: theme.sheetCardPressed },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.fontMenuLabel,
+                              {
+                                color: theme.textPrimary,
+                                fontFamily: f.rnFont ?? SF_FONT.regular,
+                              },
+                            ]}
+                          >
+                            {f.label}
+                          </Text>
+                          {selected && <SfMailIcon name="checkmark" size={18} color={theme.accentBlue} />}
+                        </Pressable>
+                        {idx < FONT_CHOICES.length - 1 && (
+                          <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: theme.separator }} />
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              </Animated.ScrollView>
+            ) : showColorPalette ? (
               <View style={styles.colorGrid}>
                 {IOS_COLOR_PALETTE.map((hex) => {
                   const selectedSwatch = fmtColor === hex;
@@ -1054,7 +1581,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               </View>
             ) : (
               <View style={styles.formatRowsWrap}>
-                {/* Row 1: Segmented B | I | U | S (Selection-Only!) */}
+                {/* Row 1: Segmented B | I | U | S */}
                 <View style={[styles.fmtSegmentRow, { backgroundColor: theme.sheetCard }]}>
                   {(
                     [
@@ -1085,14 +1612,12 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   ))}
                 </View>
 
-                {/* Row 2: Font Picker + Size (- / +) + Color Wheel */}
+                {/* Row 2: Font Style Menu + Size (- / +) + True Rainbow Color Wheel */}
                 <View style={styles.fmtControlRow}>
                   <Pressable
                     onPress={() => {
-                      const nextIdx = (fmtFontIdx + 1) % FONT_CHOICES.length;
-                      setFmtFontIdx(nextIdx);
-                      const choice = FONT_CHOICES[nextIdx] ?? FONT_CHOICES[0];
-                      execComposeCmd('fontFamilyCss', choice.css);
+                      void Haptics.selectionAsync();
+                      setShowFontMenu(true);
                     }}
                     style={[styles.fmtPillCard, { flex: 1.5, backgroundColor: theme.sheetCard }]}
                   >
@@ -1102,7 +1627,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
                     >
                       {FONT_CHOICES[fmtFontIdx]?.label ?? 'Default Font'}
                     </Text>
-                    <Ionicons name="chevron-expand" size={14} color={theme.textSecondary} />
+                    <SfMailIcon name="chevron-expand" size={14} color={theme.textSecondary} />
                   </Pressable>
 
                   <View style={[styles.fmtPillCard, { flex: 1, backgroundColor: theme.sheetCard }]}>
@@ -1116,7 +1641,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
                     >
                       <Text style={[styles.stepperText, { color: theme.textPrimary }]}>−</Text>
                     </Pressable>
-                    <Text style={{ fontSize: 12.5, color: theme.textSecondary }}>{fmtSize}</Text>
+                    <Text style={{ fontSize: 12.5, color: theme.textSecondary, fontFamily: SF_FONT.medium }}>
+                      {fmtSize}
+                    </Text>
                     <Pressable
                       onPress={() => {
                         const nextSz = Math.min(28, fmtSize + 2);
@@ -1134,31 +1661,27 @@ export const ComposeSheetModal: React.FC<Props> = ({
                       void Haptics.selectionAsync();
                       setShowColorPalette(true);
                     }}
-                    style={[
-                      styles.colorWheelBtn,
-                      {
-                        backgroundColor: fmtColor ?? theme.accentBlue,
-                        borderColor: theme.sheetCard,
-                      },
-                    ]}
-                  />
+                    style={styles.colorWheelHit}
+                  >
+                    <IosColorWheelIcon activeColor={fmtColor} size={34} />
+                  </Pressable>
                 </View>
 
-                {/* Row 3: Bullet List / Numbered List / Quote + Alignment */}
+                {/* Row 3: Crisp SF Bullet / Numbered / Quote + Distinct Left / Center / Right Alignment */}
                 <View style={styles.fmtControlRow}>
-                  <View style={[styles.fmtPillCard, { flex: 1, backgroundColor: theme.sheetCard }]}>
-                    <Pressable onPress={() => execComposeCmd('insertUnorderedList')} style={styles.stepperHit}>
-                      <Ionicons name="list-outline" size={21} color={theme.textPrimary} />
+                  <View style={[styles.fmtPillCard, { flex: 1, backgroundColor: theme.sheetCard, paddingHorizontal: 6 }]}>
+                    <Pressable onPress={() => execComposeCmd('insertUnorderedList')} style={styles.fmtIconHit}>
+                      <SfMailIcon name="list-outline" size={19} color={theme.textPrimary} />
                     </Pressable>
-                    <Pressable onPress={() => execComposeCmd('insertOrderedList')} style={styles.stepperHit}>
-                      <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>1.</Text>
+                    <Pressable onPress={() => execComposeCmd('insertOrderedList')} style={styles.fmtIconHit}>
+                      <SfMailIcon name="list-numbered-outline" size={19} color={theme.textPrimary} />
                     </Pressable>
-                    <Pressable onPress={() => execComposeCmd('formatBlock', 'BLOCKQUOTE')} style={styles.stepperHit}>
-                      <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: '700' }}>”</Text>
+                    <Pressable onPress={() => execComposeCmd('formatBlock', 'BLOCKQUOTE')} style={styles.fmtIconHit}>
+                      <SfMailIcon name="quote-outline" size={19} color={theme.textPrimary} />
                     </Pressable>
                   </View>
 
-                  <View style={[styles.fmtPillCard, { flex: 1.2, backgroundColor: theme.sheetCard }]}>
+                  <View style={[styles.fmtPillCard, { flex: 1.2, backgroundColor: theme.sheetCard, paddingHorizontal: 5, gap: 4 }]}>
                     {(['left', 'center', 'right'] as const).map((al) => (
                       <Pressable
                         key={al}
@@ -1177,7 +1700,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
                           fmtAlign === al && { backgroundColor: theme.accentBlue },
                         ]}
                       >
-                        <Ionicons
+                        <SfMailIcon
                           name={
                             al === 'left'
                               ? 'reorder-three-outline'
@@ -1185,7 +1708,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
                                 ? 'menu-outline'
                                 : 'filter-outline'
                           }
-                          size={16}
+                          size={17}
                           color={fmtAlign === al ? '#FFFFFF' : theme.textPrimary}
                         />
                       </Pressable>
@@ -1194,8 +1717,29 @@ export const ComposeSheetModal: React.FC<Props> = ({
                 </View>
               </View>
             )}
-          </View>
+          </Animated.View>
         )}
+
+        {/* Authentic iOS Liquid Glass From Account Picker Popover */}
+        <IosGlassPopover
+          visible={showFromPicker}
+          theme={theme}
+          title="Send From"
+          subtitle="Choose which email account sends this message."
+          centered
+          alignLeft
+          onClose={() => setShowFromPicker(false)}
+          items={accounts.map((acc) => ({
+            id: acc.id,
+            label: getAccountMailboxTitle(acc, accounts),
+            subtitle: acc.email,
+            icon: acc.id === draft.accountId ? 'checkmark' : undefined,
+            primary: acc.id === draft.accountId,
+            onPress: () => {
+              onChangeDraft({ ...draft, accountId: acc.id, updatedAt: Date.now() });
+            },
+          }))}
+        />
 
         {/* In-App Card-Sheet Media, Document & Recent Mail Picker */}
         <MailAttachmentPickerSheet
@@ -1333,6 +1877,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.3,
     textAlign: 'center',
+    includeFontPadding: false,
   },
   pinnedFieldsWrap: {
     flexShrink: 0,
@@ -1346,7 +1891,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
-  fieldLabel: { fontSize: 14.5, fontWeight: '400' },
+  fieldLabel: { fontSize: 14.5, fontWeight: '400', includeFontPadding: false },
   chipsWrap: {
     flex: 1,
     flexDirection: 'row',
@@ -1362,8 +1907,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
-  chipText: { fontSize: 13, fontWeight: '500' },
-  chipInput: { flex: 1, minWidth: 110, fontSize: 15, paddingVertical: 3 },
+  chipText: { fontSize: 13, fontWeight: '500', includeFontPadding: false },
+  chipInput: { flex: 1, minWidth: 110, fontSize: 15, paddingVertical: 3, includeFontPadding: false },
   fromSummary: { flex: 1, fontSize: 14.5 },
   fromList: { paddingHorizontal: 14 },
   fromOption: {
@@ -1374,7 +1919,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   autocompleteBox: {
-    maxHeight: 170,
+    maxHeight: 224,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   suggestRow: {
@@ -1402,25 +1947,58 @@ const styles = StyleSheet.create({
     minHeight: 120,
   },
   accessoryOuter: {
-    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
     paddingTop: 6,
     paddingBottom: 8,
   },
-  accessoryPill: {
-    height: 44,
-    paddingHorizontal: 8,
+  accessoryPillCompact: {
+    height: 42,
+    paddingHorizontal: 6,
   },
   accessoryContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 2,
   },
   accBtn: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
-    borderRadius: 10,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  aaLabel: { fontSize: 15.5, fontWeight: '700' },
+  fmtIconHit: {
+    flex: 1,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+  },
+  colorWheelHit: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fontMenuCard: {
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  fontMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  fontMenuLabel: {
+    fontSize: 15.5,
+    includeFontPadding: false,
+  },
+  aaLabel: { fontSize: 15.5, fontWeight: '700', includeFontPadding: false },
   formatDrawer: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
@@ -1469,7 +2047,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  fmtPillText: { fontSize: 14, fontWeight: '500', flex: 1 },
+  fmtPillText: { fontSize: 14, fontWeight: '500', flex: 1, includeFontPadding: false },
   stepperHit: {
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -1496,11 +2074,68 @@ const styles = StyleSheet.create({
     gap: 6,
     justifyContent: 'space-between',
   },
+  wtUndoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 28,
+    borderRadius: 14,
+  },
+  wtInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    paddingLeft: 12,
+    paddingRight: 6,
+    height: 42,
+    marginBottom: 10,
+    gap: 8,
+  },
+  wtInput: {
+    flex: 1,
+    fontSize: 14.5,
+    paddingVertical: 0,
+    includeFontPadding: false,
+  },
+  wtSendBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wtGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  wtChip: {
+    width: '31.5%',
+    height: 38,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  wtDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  wtChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
   colorSwatch: {
     width: '11%',
     aspectRatio: 1,
     borderRadius: 8,
   },
 });
+
 
 

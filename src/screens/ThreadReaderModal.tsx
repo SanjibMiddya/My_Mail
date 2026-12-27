@@ -8,13 +8,15 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import Animated, {
   Extrapolation,
+  FadeIn,
+  FadeOut,
+  LinearTransition,
   interpolate,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -24,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMailGlass';
+import { ReaderLiquidBridgeDock } from '../components/LiquidGlassBridgeDock';
 import { AttachmentViewerModal } from '../components/AttachmentViewerModal';
 import { IosCardSheet } from '../components/IosCardSheet';
 import { IosGlassPopover } from '../components/IosGlassPopover';
@@ -436,6 +439,12 @@ interface MemoMailWebViewProps {
 const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
   ({ msg, useDarkInversion, stripTrackers, readerBg, height, onHeight }) => {
     const [painted, setPainted] = useState(false);
+    const [webReady, setWebReady] = useState(false);
+
+    useEffect(() => {
+      const wt = setTimeout(() => setWebReady(true), 180);
+      return () => clearTimeout(wt);
+    }, []);
 
     useEffect(() => {
       setPainted(false);
@@ -455,6 +464,17 @@ const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [msg.id, msg.textHtml, msg.textPlain, useDarkInversion, stripTrackers]
     );
+
+    if (!webReady) {
+      const preview = cleanEmailSnippet(msg.snippet, msg.textPlain, '', false);
+      return (
+        <View style={{ width: '100%', minHeight: 140, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: readerBg }}>
+          <Text style={{ fontSize: 15.5, lineHeight: 23, color: useDarkInversion ? '#E5E5EA' : '#1C1C1E', fontFamily: SF_FONT.regular }}>
+            {preview}
+          </Text>
+        </View>
+      );
+    }
 
     return (
       <View style={{ width: '100%', backgroundColor: readerBg }}>
@@ -528,10 +548,13 @@ export const ThreadReaderModal: React.FC<Props> = ({
     },
   });
   const compactSubjectStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [108, 152], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(scrollY.value, [164, 210], [0, 1], Extrapolation.CLAMP),
     transform: [
-      { translateY: interpolate(scrollY.value, [108, 152], [4, 0], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [164, 210], [4, 0], Extrapolation.CLAMP) },
     ],
+  }));
+  const inlineSubjectFadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(scrollY.value, [118, 168], [1, 0], Extrapolation.CLAMP),
   }));
 
   // ZERO-FLASH INIT: seed immediately with [initialMessage] so sender & subject render on frame 1!
@@ -570,6 +593,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
   const [showMoveSheet, setShowMoveSheet] = useState(false);
   const [showCategorizeSheet, setShowCategorizeSheet] = useState(false);
   const [confirmTrashMsg, setConfirmTrashMsg] = useState<MailMessage | null>(null);
+  const [trashBridgeArmed, setTrashBridgeArmed] = useState(false);
   const [dismissedUnsubIds, setDismissedUnsubIds] = useState<Set<string>>(new Set());
   const [confirmUnsubMsg, setConfirmUnsubMsg] = useState<MailMessage | null>(null);
   const [confirmBlockMsg, setConfirmBlockMsg] = useState<MailMessage | null>(null);
@@ -608,7 +632,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
         continue;
       }
       try {
-        const uri = await downloadAttachmentFile(imgAtt);
+        const uri = await downloadAttachmentFile(imgAtt, { markUserOpened: false });
         if (!isActive()) return;
         setInlineBannerUris((prev) => ({ ...prev, [imgAtt.id]: uri }));
         Image.getSize(
@@ -641,6 +665,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
     setThreadMessages([seedMsg]);
     setExpandedIds(new Set([targetId]));
     setForceOriginalLight(false);
+    setTrashBridgeArmed(false);
     setWebHeights(seedHeight ? { [targetId]: seedHeight } : {});
     if (instantRam?.attachments) {
       setAttachmentsByMsg((prev) => ({ ...prev, [targetId]: instantRam.attachments }));
@@ -704,6 +729,23 @@ export const ThreadReaderModal: React.FC<Props> = ({
       active = false;
     };
   }, [visible, initialMessage?.id]);
+
+  // Immediately absorb hydrated body if parent `mailStore.openMessage` finishes first!
+  useEffect(() => {
+    if (!visible || !initialMessage || !initialMessage.bodyLoaded) return;
+    setThreadMessages((prev) => {
+      const hit = prev.find((m) => m.id === initialMessage.id);
+      if (hit && hit.bodyLoaded) return prev;
+      if (!hit) return [initialMessage];
+      return prev.map((m) => (m.id === initialMessage.id ? initialMessage : m));
+    });
+    setLoadingMsgIds((prev) => {
+      if (!prev.has(initialMessage.id)) return prev;
+      const next = new Set(prev);
+      next.delete(initialMessage.id);
+      return next;
+    });
+  }, [visible, initialMessage?.id, initialMessage?.bodyLoaded]);
 
   const orderedMessages = useMemo(
     () => (threadOrder === 'newest_top' ? [...threadMessages].reverse() : threadMessages),
@@ -1012,7 +1054,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 </Pressable>
 
                 {mIdx === 0 && (
-                  <View style={styles.inlineSubjectWrap}>
+                  <Animated.View style={[styles.inlineSubjectWrap, inlineSubjectFadeStyle]}>
                     <Text
                       style={[
                         styles.subjectText,
@@ -1024,13 +1066,16 @@ export const ThreadReaderModal: React.FC<Props> = ({
                     >
                       {subjectTitle}
                     </Text>
-                  </View>
+                  </Animated.View>
                 )}
 
                 {expanded && (
-                  <View>
+                  <Animated.View
+                    entering={FadeIn.duration(190)}
+                    layout={LinearTransition.springify().damping(24).stiffness(290)}
+                  >
                     {unsubInfo && !unsubDoneIds.has(msg.id) && !dismissedUnsubIds.has(msg.id) && (
-                      <View
+                      <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)}
                         style={[
                           styles.bannerBar,
                           {
@@ -1040,7 +1085,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                           },
                         ]}
                       >
-                        <Ionicons name="mail-outline" size={16} color={theme.accentBlue} />
+                        <SfMailIcon name="mail-outline" size={16} color={theme.accentBlue} />
                         <Text
                           numberOfLines={2}
                           style={[
@@ -1080,9 +1125,9 @@ export const ThreadReaderModal: React.FC<Props> = ({
                           }
                           hitSlop={8}
                         >
-                          <Ionicons name="close-circle" size={18} color={theme.textTertiary} />
+                          <SfMailIcon name="close-circle" size={18} color={theme.textTertiary} />
                         </Pressable>
-                      </View>
+                      </Animated.View>
                     )}
 
                     {/* Real Non-Image File Attachments Strip ONLY (PDF, Excel, Word, ZIP) */}
@@ -1108,7 +1153,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                               {busy ? (
                                 <ActivityIndicator size="small" color={theme.accentBlue} />
                               ) : (
-                                <Ionicons
+                                <SfMailIcon
                                   name={att.downloaded ? 'document-text' : 'download-outline'}
                                   size={19}
                                   color={att.downloaded ? theme.successGreen : theme.accentBlue}
@@ -1149,7 +1194,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
 
                     {/* Auto-Rendered Inline Image Banners (KYC Flyers, Infographics, Photos) */}
                     {inlineImageBanners.length > 0 && (
-                      <View style={styles.inlineBannersWrap}>
+                      <Animated.View entering={FadeIn.duration(200)} style={styles.inlineBannersWrap}>
                         {inlineImageBanners.map((att) => {
                           const localUri = inlineBannerUris[att.id];
                           const aspect = inlineBannerAspects[att.id] ?? 1.25;
@@ -1177,7 +1222,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                                 <View style={styles.bannerPlaceholder}>
                                   {failedInlineIds.has(att.id) ? (
                                     <>
-                                      <Ionicons name="cloud-download-outline" size={18} color={theme.accentBlue} />
+                                      <SfMailIcon name="cloud-download-outline" size={18} color={theme.accentBlue} />
                                       <Text
                                         numberOfLines={1}
                                         style={{
@@ -1209,9 +1254,9 @@ export const ThreadReaderModal: React.FC<Props> = ({
                             </Pressable>
                           );
                         })}
-                      </View>
+                      </Animated.View>
                     )}
-                  </View>
+                  </Animated.View>
                 )}
               </View>
             );
@@ -1249,17 +1294,24 @@ export const ThreadReaderModal: React.FC<Props> = ({
           <SfMailIcon name="chevron-back" size={22.5} color={glassInk} />
         </AppleGlassCircleButton>
 
-        <Animated.Text
+        <Animated.View
           pointerEvents="none"
-          numberOfLines={1}
           style={[
-            styles.compactReaderSubject,
-            { color: glassInk, fontFamily: SF_FONT.semibold },
+            styles.compactReaderSubjectSlot,
             compactSubjectStyle,
           ]}
         >
-          {subjectTitle}
-        </Animated.Text>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[
+              styles.compactReaderSubject,
+              { color: glassInk, fontFamily: SF_FONT.semibold },
+            ]}
+          >
+            {subjectTitle}
+          </Text>
+        </Animated.View>
 
         <AppleGlassCapsule
           theme={readerTheme}
@@ -1312,44 +1364,29 @@ export const ThreadReaderModal: React.FC<Props> = ({
             },
           ]}
         >
-          <AppleGlassCapsule
+          <ReaderLiquidBridgeDock
             theme={readerTheme}
             groupId="mail_reader"
-            borderRadius={23}
-            style={{ height: 46, paddingHorizontal: 5 }}
-            contentStyle={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
-          >
-            <Pressable
-              onPress={() => handleTrashRequest(activeLatest)}
-              style={styles.dockBtn}
-            >
-              <SfMailIcon name="trash" size={21.5} color={readerTheme.destructiveRed} />
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setShowMoveSheet(true);
-              }}
-              style={styles.dockBtn}
-            >
-              <SfMailIcon name="folder" size={21.5} color={glassInk} />
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setShowReplyQuickMenu(true);
-              }}
-              onLongPress={() => {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setShowReplyMenu(true);
-              }}
-              style={styles.dockBtn}
-            >
-              <SfMailIcon name="reply" size={22} color={glassInk} />
-            </Pressable>
-          </AppleGlassCapsule>
+            glassInk={glassInk}
+            trashArmed={trashBridgeArmed}
+            onToggleTrashArm={() => setTrashBridgeArmed((v) => !v)}
+            onConfirmTrash={() => {
+              setTrashBridgeArmed(false);
+              handleTrashRequest(activeLatest);
+            }}
+            onMovePress={() => {
+              setTrashBridgeArmed(false);
+              setShowMoveSheet(true);
+            }}
+            onReplyPress={() => {
+              setTrashBridgeArmed(false);
+              setShowReplyQuickMenu(true);
+            }}
+            onReplyLongPress={() => {
+              setTrashBridgeArmed(false);
+              setShowReplyMenu(true);
+            }}
+          />
 
           <AppleGlassCircleButton
             theme={readerTheme}
@@ -1419,20 +1456,25 @@ export const ThreadReaderModal: React.FC<Props> = ({
         onDismiss={() => setShowMoveSheet(false)}
       >
         <View style={[styles.root, { backgroundColor: theme.sheetGrouped }]}>
+          <LiquidGlassBackdrop
+            groupId="mail_reader_move"
+            style={[styles.root, { backgroundColor: theme.sheetGrouped }]}
+          >
+          <View style={styles.root}>
           <View style={[styles.inspectorHeader, { borderBottomColor: theme.separator }]}>
             <Text style={[styles.inspectorTitle, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
               Move Message
             </Text>
             <AppleGlassCircleButton
               theme={theme}
-              useNativeBackdrop={false}
+              groupId="mail_reader_move"
               size={36}
               onPress={() => setShowMoveSheet(false)}
             >
-              <Ionicons name="close" size={18} color={theme.textPrimary} />
+              <SfMailIcon name="close" size={18} color={theme.textPrimary} />
             </AppleGlassCircleButton>
           </View>
-          <ScrollView overScrollMode="never" contentContainerStyle={{ padding: 16 }}>
+          <ScrollView overScrollMode="never" contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
             <View style={{ backgroundColor: theme.sheetCard, borderRadius: 18, overflow: 'hidden' }}>
               {accountFolders.map((folder, idx) => (
                 <View key={folder.id}>
@@ -1457,7 +1499,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                       </Text>
                     </View>
                     {activeLatest?.folderName === folder.fullName && (
-                      <Ionicons name="checkmark" size={19} color={theme.accentBlue} />
+                      <SfMailIcon name="checkmark" size={19} color={theme.accentBlue} />
                     )}
                   </Pressable>
                   {idx < accountFolders.length - 1 && (
@@ -1467,6 +1509,9 @@ export const ThreadReaderModal: React.FC<Props> = ({
               ))}
             </View>
           </ScrollView>
+          </View>
+          </LiquidGlassBackdrop>
+          <ProgressiveEdgeScrim theme={theme} edge="bottom" height={46} surfaceColor={theme.sheetGrouped} groupId="mail_reader_move" />
         </View>
       </IosCardSheet>
 
@@ -1480,6 +1525,11 @@ export const ThreadReaderModal: React.FC<Props> = ({
         onDismiss={() => setShowReplyMenu(false)}
       >
         <View style={[styles.root, { backgroundColor: theme.sheetGrouped }]}>
+          <LiquidGlassBackdrop
+            groupId="mail_reader_actions"
+            style={[styles.root, { backgroundColor: theme.sheetGrouped }]}
+          >
+          <View style={styles.root}>
           {activeLatest && (
             <View style={[styles.replyRow, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
@@ -1500,11 +1550,11 @@ export const ThreadReaderModal: React.FC<Props> = ({
               </View>
               <AppleGlassCircleButton
                 theme={theme}
-                useNativeBackdrop={false}
+                groupId="mail_reader_actions"
                 size={36}
                 onPress={() => setShowReplyMenu(false)}
               >
-                <Ionicons name="close" size={18} color={theme.textPrimary} />
+                <SfMailIcon name="close" size={18} color={theme.textPrimary} />
               </AppleGlassCircleButton>
             </View>
           )}
@@ -1540,7 +1590,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                     gap: 5,
                   }}
                 >
-                  <Ionicons name={tile.icon} size={20} color={theme.textPrimary} />
+                  <SfMailIcon name={tile.icon} size={20} color={theme.textPrimary} />
                   <Text style={{ color: theme.textPrimary, fontSize: 11.5, fontWeight: '600', fontFamily: SF_FONT.semibold }}>
                     {tile.label}
                   </Text>
@@ -1559,7 +1609,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>
                   {activeLatest?.isFlagged ? 'Unflag' : 'Flag'}
                 </Text>
-                <Ionicons name="flag-outline" size={19} color={flagHex} />
+                <SfMailIcon name="flag-outline" size={19} color={flagHex} />
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -1574,7 +1624,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>
                   Mark as Unread
                 </Text>
-                <Ionicons name="mail-unread-outline" size={19} color={theme.textPrimary} />
+                <SfMailIcon name="mail-unread-outline" size={19} color={theme.textPrimary} />
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -1586,7 +1636,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>
                   Move to Folder
                 </Text>
-                <Ionicons name="folder-outline" size={19} color={theme.textPrimary} />
+                <SfMailIcon name="folder-outline" size={19} color={theme.textPrimary} />
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -1598,7 +1648,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>
                   Categorize Sender
                 </Text>
-                <Ionicons name="layers-outline" size={19} color={theme.textPrimary} />
+                <SfMailIcon name="layers-outline" size={19} color={theme.textPrimary} />
               </Pressable>
             </View>
 
@@ -1614,7 +1664,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                   <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>
                     {forceOriginalLight ? 'View in Dark Mode' : 'View with Light Background'}
                   </Text>
-                  <Ionicons name={forceOriginalLight ? 'moon-outline' : 'sunny-outline'} size={19} color={theme.textPrimary} />
+                  <SfMailIcon name={forceOriginalLight ? 'moon-outline' : 'sunny-outline'} size={19} color={theme.textPrimary} />
                 </Pressable>
               )}
               <Pressable
@@ -1625,7 +1675,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 style={[styles.replyRow, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator }]}
               >
                 <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>Print</Text>
-                <Ionicons name="print-outline" size={19} color={theme.textPrimary} />
+                <SfMailIcon name="print-outline" size={19} color={theme.textPrimary} />
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -1640,7 +1690,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>
                   Message Details & Raw Source
                 </Text>
-                <Ionicons name="code-slash-outline" size={19} color={theme.textPrimary} />
+                <SfMailIcon name="code-slash-outline" size={19} color={theme.textPrimary} />
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -1654,10 +1704,13 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 <Text style={[styles.replyRowText, { color: theme.destructiveRed }]}>
                   Block Contact
                 </Text>
-                <Ionicons name="ban-outline" size={19} color={theme.destructiveRed} />
+                <SfMailIcon name="ban-outline" size={19} color={theme.destructiveRed} />
               </Pressable>
             </View>
           </ScrollView>
+          </View>
+          </LiquidGlassBackdrop>
+          <ProgressiveEdgeScrim theme={theme} edge="bottom" height={46} surfaceColor={theme.sheetGrouped} groupId="mail_reader_actions" />
         </View>
       </IosCardSheet>
 
@@ -1701,12 +1754,12 @@ export const ThreadReaderModal: React.FC<Props> = ({
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ width: 26, height: 26, borderRadius: 7, backgroundColor: cat.color, alignItems: 'center', justifyContent: 'center' }}>
-                    <Ionicons name={cat.icon} size={14} color="#FFFFFF" />
+                    <SfMailIcon name={cat.icon} size={14} color="#FFFFFF" />
                   </View>
                   <Text style={[styles.replyRowText, { color: theme.textPrimary }]}>{cat.label}</Text>
                 </View>
                 {activeLatest?.category === cat.id && (
-                  <Ionicons name="checkmark" size={19} color={theme.accentBlue} />
+                  <SfMailIcon name="checkmark" size={19} color={theme.accentBlue} />
                 )}
               </Pressable>
             ))}
@@ -1723,10 +1776,15 @@ export const ThreadReaderModal: React.FC<Props> = ({
         onDismiss={() => setInspectorMsg(null)}
       >
         <View style={[styles.root, { backgroundColor: theme.sheetGrouped }]}>
+          <LiquidGlassBackdrop
+            groupId="mail_reader_details"
+            style={[styles.root, { backgroundColor: theme.sheetGrouped }]}
+          >
+          <View style={styles.root}>
           <View style={[styles.inspectorHeader, { borderBottomColor: theme.separator }]}>
             <AppleGlassCapsule
               theme={theme}
-              useNativeBackdrop={false}
+              groupId="mail_reader_details"
               borderRadius={18}
               interactive
               onPress={() => setInspectorMsg(null)}
@@ -1737,12 +1795,17 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 Done
               </Text>
             </AppleGlassCapsule>
-            <Text style={[styles.inspectorTitle, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-              Message Details
-            </Text>
+            <View pointerEvents="none" style={styles.inspectorCenterAbs}>
+              <Text
+                numberOfLines={1}
+                style={[styles.inspectorTitle, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}
+              >
+                Message Details
+              </Text>
+            </View>
             <AppleGlassCircleButton
               theme={theme}
-              useNativeBackdrop={false}
+              groupId="mail_reader_details"
               size={36}
               onPress={() => {
                 if (rawSource) {
@@ -1751,7 +1814,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 }
               }}
             >
-              <Ionicons
+              <SfMailIcon
                 name="copy-outline"
                 size={17}
                 color={rawSource ? theme.accentBlue : theme.textTertiary}
@@ -1789,7 +1852,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                   SECURITY & PRIVACY
                 </Text>
                 <View style={styles.tlsBadge}>
-                  <Ionicons name="shield-checkmark-outline" size={16} color={theme.successGreen} />
+                  <SfMailIcon name="shield-checkmark-outline" size={16} color={theme.successGreen} />
                   <Text style={[styles.inspVal, { color: theme.successGreen, flex: 1 }]}>
                     {inspectorMsg.headers['Authentication-Results']
                       ? inspectorMsg.headers['Authentication-Results'].slice(0, 110)
@@ -1802,7 +1865,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 onPress={() => void handleOpenRawSource(inspectorMsg)}
                 style={[styles.rawBtn, { backgroundColor: theme.sheetCard }]}
               >
-                <Ionicons name="code-slash-outline" size={18} color={theme.accentBlue} />
+                <SfMailIcon name="code-slash-outline" size={18} color={theme.accentBlue} />
                 <Text style={[styles.navText, { color: theme.accentBlue }]}>
                   {loadingRaw ? 'Loading Raw Source...' : 'View Raw RFC 822 Source'}
                 </Text>
@@ -1817,6 +1880,9 @@ export const ThreadReaderModal: React.FC<Props> = ({
               )}
             </ScrollView>
           )}
+          </View>
+          </LiquidGlassBackdrop>
+          <ProgressiveEdgeScrim theme={theme} edge="bottom" height={46} surfaceColor={theme.sheetGrouped} groupId="mail_reader_details" />
         </View>
       </IosCardSheet>
 
@@ -1933,6 +1999,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
         items={[{ id: 'ok', label: 'OK', primary: true, onPress: () => {} }]}
       />
 
+      {contactCardTarget !== null && (
       <ContactCardSheetModal
         visible={contactCardTarget !== null}
         contact={contactCardTarget}
@@ -1960,7 +2027,9 @@ export const ThreadReaderModal: React.FC<Props> = ({
         }}
         onClose={() => setContactCardTarget(null)}
       />
+      )}
 
+      {viewerAtt !== null && viewerUri !== null && (
       <AttachmentViewerModal
         visible={viewerAtt !== null && viewerUri !== null}
         attachment={viewerAtt}
@@ -1971,6 +2040,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
           setViewerUri(null);
         }}
       />
+      )}
     </View>
   );
 };
@@ -1987,7 +2057,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  navText: { fontSize: 15, fontWeight: '600' },
+  navText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
   foundInRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2000,12 +2070,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 10,
   },
-  compactReaderSubject: {
+  compactReaderSubjectSlot: {
     flex: 1,
+    minWidth: 0,
+    height: 40,
+    marginLeft: 12,
+    marginRight: 14,
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  compactReaderSubject: {
     fontSize: 15.5,
     fontWeight: '600',
-    textAlign: 'center',
-    marginHorizontal: 10,
+    textAlign: 'left',
+    includeFontPadding: false,
   },
   subjectText: { fontSize: 22, fontWeight: '700', letterSpacing: -0.3 },
   msgSection: { paddingTop: 4 },
@@ -2107,10 +2185,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: StyleSheet.hairlineWidth,
+    position: 'relative',
   },
-  inspectorTitle: { fontSize: 16.5, fontWeight: '700' },
+  inspectorCenterAbs: {
+    position: 'absolute',
+    left: 84,
+    right: 84,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inspectorTitle: { fontSize: 16.5, fontWeight: '700', includeFontPadding: false },
   inspectorCard: { borderRadius: 16, padding: 14 },
-  inspLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
+  inspLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4, includeFontPadding: false },
   inspVal: { fontSize: 14, marginTop: 3, lineHeight: 20 },
   tlsBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   rawBtn: {

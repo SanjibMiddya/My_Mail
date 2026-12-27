@@ -15,6 +15,7 @@ android {
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    consumerProguardFiles "consumer-rules.pro"
   }
 }
 
@@ -24,3 +25,4 @@ dependencies {
   implementation 'org.eclipse.angus:jakarta.mail:2.0.3'
   implementation 'org.eclipse.angus:angus-activation:2.0.2'
 }
+

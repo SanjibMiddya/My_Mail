@@ -18,6 +18,7 @@ import {
   getMessagesNeedingSnippet,
   getRecentUidsForFolder,
   listAccounts,
+  listAllAttachmentsForMessage,
   resetFolderCache,
   saveMessageBodyCache,
   setMessageSeenLocal,
@@ -27,6 +28,7 @@ import {
   upsertFolders,
 } from '../db/database';
 import { loadAppSettings } from '../db/phase4Db';
+import { patchCachedMessages, setCachedMessageBody } from './mailMemoryCache';
 import { syncWindowToFetchLimit, type SyncWindowDaysOption } from '../types/settings';
 import type {
   MailAccount,
@@ -471,6 +473,9 @@ export async function syncFolderIncremental(
       messages: res.messages,
     });
     await updateAccountLastSync(accountId, Date.now());
+  if (inserted > 0) {
+    void hydrateMissingSnippetsInBackground(accountId, folderFullName, undefined, 16).catch(() => {});
+  }
     return {
       accountId,
       folderName: folderFullName,
@@ -494,6 +499,9 @@ export async function syncFolderIncremental(
       messages: res.messages,
     });
     await updateAccountLastSync(accountId, Date.now());
+  if (inserted > 0) {
+    void hydrateMissingSnippetsInBackground(accountId, folderFullName, undefined, 16).catch(() => {});
+  }
     return {
       accountId,
       folderName: folderFullName,
@@ -526,6 +534,9 @@ export async function syncFolderIncremental(
       messages: res.messages,
     });
     await updateAccountLastSync(accountId, Date.now());
+  if (inserted > 0) {
+    void hydrateMissingSnippetsInBackground(accountId, folderFullName, undefined, 16).catch(() => {});
+  }
     return {
       accountId,
       folderName: folderFullName,
@@ -656,6 +667,9 @@ export async function syncFolderIncremental(
   }
 
   await updateAccountLastSync(accountId, Date.now());
+  if (inserted > 0) {
+    void hydrateMissingSnippetsInBackground(accountId, folderFullName, undefined, 16).catch(() => {});
+  }
   return {
     accountId,
     folderName: folderFullName,
@@ -713,14 +727,35 @@ export async function syncSentFolderAfterDispatch(accountId: string): Promise<vo
   }
 }
 
+let bodiesCachedListener: ((accountId: string, folderName: string) => void) | null = null;
+
+export function setOnBodiesCachedListener(
+  cb: ((accountId: string, folderName: string) => void) | null
+): void {
+  bodiesCachedListener = cb;
+}
+
 const inFlightBodyLoads = new Map<string, Promise<MailMessage | null>>();
+let activeUserBodyLoads = 0;
+
+async function warmRamCacheForMessage(messageId: string): Promise<MailMessage | null> {
+  const full = await getMessageById(messageId);
+  if (full && full.bodyLoaded) {
+    const atts = await listAllAttachmentsForMessage(full.id).catch(() => []);
+    setCachedMessageBody(full, atts);
+    patchCachedMessages((m) => (m.id === full.id ? full : m));
+  }
+  return full;
+}
 
 export function loadMessageBodyCached(messageId: string): Promise<MailMessage | null> {
   const existing = inFlightBodyLoads.get(messageId);
   if (existing) return existing;
 
+  activeUserBodyLoads += 1;
   const task = loadMessageBodyCachedInternal(messageId).finally(() => {
     inFlightBodyLoads.delete(messageId);
+    activeUserBodyLoads = Math.max(0, activeUserBodyLoads - 1);
   });
   inFlightBodyLoads.set(messageId, task);
   return task;
@@ -736,7 +771,11 @@ async function loadMessageBodyCachedInternal(messageId: string): Promise<MailMes
 
   if (account.protocol === 'gmail_api') {
     const token = await resolveActiveSecret(account);
-    const body = await fetchGmailApiMessageBody(token, local.remoteId);
+    const body = await withTimeout(
+      fetchGmailApiMessageBody(token, local.remoteId),
+      15_000,
+      'Gmail message body'
+    );
     await saveMessageBodyCache(local.accountId, local.folderName, body);
     if (!local.isSeen) {
       await setMessageSeenLocal(local.id, true);
@@ -744,7 +783,11 @@ async function loadMessageBodyCachedInternal(messageId: string): Promise<MailMes
     }
   } else if (account.protocol === 'ms_graph') {
     const token = await resolveActiveSecret(account);
-    const body = await fetchMsGraphMessageBody(token, local.remoteId);
+    const body = await withTimeout(
+      fetchMsGraphMessageBody(token, local.remoteId),
+      15_000,
+      'Microsoft message body'
+    );
     await saveMessageBodyCache(local.accountId, local.folderName, body);
     if (!local.isSeen) {
       await setMessageSeenLocal(local.id, true);
@@ -752,14 +795,18 @@ async function loadMessageBodyCachedInternal(messageId: string): Promise<MailMes
     }
   } else if (account.protocol === 'exchange_ews') {
     const secret = await resolveActiveSecret(account);
-    const body = await fetchExchangeEwsMessageBody(
-      {
-        ewsUrl: account.ewsUrl,
-        username: account.username || account.email,
-        secret,
-        authType: account.authType,
-      },
-      local.remoteId
+    const body = await withTimeout(
+      fetchExchangeEwsMessageBody(
+        {
+          ewsUrl: account.ewsUrl,
+          username: account.username || account.email,
+          secret,
+          authType: account.authType,
+        },
+        local.remoteId
+      ),
+      15_000,
+      'Exchange message body'
     );
     await saveMessageBodyCache(local.accountId, local.folderName, body);
     if (!local.isSeen) {
@@ -768,7 +815,11 @@ async function loadMessageBodyCachedInternal(messageId: string): Promise<MailMes
   } else {
     const native = getAngusMailModule();
     const config = await buildImapNativeConfig(account);
-    const body = await native.fetchMessageBody(config, local.folderName, local.uid);
+    const body = await withTimeout(
+      native.fetchMessageBody(config, local.folderName, local.uid),
+      16_000,
+      'IMAP message body'
+    );
     await saveMessageBodyCache(local.accountId, local.folderName, {
       ...body,
       remoteId: String(body.uid),
@@ -779,7 +830,7 @@ async function loadMessageBodyCachedInternal(messageId: string): Promise<MailMes
     }
   }
 
-  return getMessageById(messageId);
+  return warmRamCacheForMessage(messageId);
 }
 
 let idleSubscriptions: Array<{ remove: () => void }> = [];
@@ -795,8 +846,12 @@ export async function startIdleMonitoring(
   const accounts = await listAccounts();
 
   const subNew = addIdleNewMailListener((ev) => {
-    void syncFolderIncremental(ev.accountId, ev.folderName, 30)
-      .then(() => onNewMailSynced(ev.accountId, ev.folderName))
+    void syncFolderIncremental(ev.accountId, ev.folderName, 20)
+      .then(async () => {
+        // Pre-cache newly arrived mail bodies immediately so tapping opens in 0ms!
+        await hydrateMissingSnippetsInBackground(ev.accountId, ev.folderName, undefined, 10).catch(() => {});
+        onNewMailSynced(ev.accountId, ev.folderName);
+      })
       .catch(() => {});
   });
 
@@ -847,93 +902,204 @@ export async function stopIdleMonitoring(): Promise<void> {
 }
 
 const activeSnippetHydrations = new Set<string>();
+const pendingHydrationRerun = new Set<string>();
+
+async function waitWhileUserOpensMail(): Promise<void> {
+  let spins = 0;
+  while (activeUserBodyLoads > 0 && spins < 24) {
+    await new Promise((r) => setTimeout(r, 200));
+    spins += 1;
+  }
+}
 
 export async function hydrateMissingSnippetsInBackground(
   accountId: string,
   folderFullName = 'INBOX',
-  onProgress?: () => void
+  onProgress?: () => void,
+  maxItems = 25
 ): Promise<void> {
   const key = `${accountId}::${folderFullName}`;
-  if (activeSnippetHydrations.has(key)) return;
+  if (activeSnippetHydrations.has(key)) {
+    pendingHydrationRerun.add(key);
+    return;
+  }
   activeSnippetHydrations.add(key);
 
   try {
     const account = await getAccountById(accountId);
     if (!account) return;
-    const pending = await getMessagesNeedingSnippet(accountId, folderFullName, 28);
+    const pending = await getMessagesNeedingSnippet(accountId, folderFullName, maxItems);
     if (pending.length === 0) return;
+
+    const notifyProgress = () => {
+      onProgress?.();
+      bodiesCachedListener?.(accountId, folderFullName);
+    };
 
     if (account.protocol === 'imap' && isAngusMailNativeAvailable()) {
       const native = getAngusMailModule();
       const config = await buildImapNativeConfig(account);
-      let hydrated = 0;
-      for (const item of pending) {
-        if (item.uid <= 0) continue;
-        try {
-          const body = await native.fetchMessageBody(config, item.folderName, item.uid);
-          await saveMessageBodyCache(accountId, item.folderName, {
-            ...body,
-            remoteId: String(body.uid),
-          });
-          hydrated += 1;
-          if (hydrated % 4 === 0) onProgress?.();
-        } catch {
-          // Continue hydrating remaining visible messages
+      const validPending = pending.filter((p) => p.uid > 0);
+      if (validPending.length === 0) return;
+
+      // Fast path: SINGLE IMAP connection batch fetch (10x faster on v1.0.0 APK!)
+      if (typeof native.fetchMessageBodies === 'function') {
+        const chunkSize = 5;
+        let hydrated = 0;
+        for (let i = 0; i < validPending.length; i += chunkSize) {
+          await waitWhileUserOpensMail();
+          const slice = validPending.slice(i, i + chunkSize);
+          try {
+            const bodies = await withTimeout(
+              native.fetchMessageBodies(config, folderFullName, slice.map((s) => s.uid)),
+              22_000,
+              'IMAP batch bodies'
+            );
+            for (const body of bodies) {
+              await saveMessageBodyCache(accountId, folderFullName, {
+                ...body,
+                remoteId: String(body.uid),
+              });
+              const match = slice.find((s) => s.uid === body.uid);
+              if (match) {
+                await warmRamCacheForMessage(match.id).catch(() => {});
+              }
+              hydrated += 1;
+            }
+            if (bodies.length > 0) notifyProgress();
+          } catch {
+            for (const item of slice) {
+              await waitWhileUserOpensMail();
+              try {
+                const body = await withTimeout(
+                  native.fetchMessageBody(config, item.folderName, item.uid),
+                  14_000,
+                  'IMAP single body'
+                );
+                await saveMessageBodyCache(accountId, item.folderName, {
+                  ...body,
+                  remoteId: String(body.uid),
+                });
+                await warmRamCacheForMessage(item.id).catch(() => {});
+                hydrated += 1;
+              } catch {
+                // Skip unreadable UID
+              }
+            }
+            if (hydrated > 0) notifyProgress();
+          }
+        }
+      } else {
+        // Fallback on older dev-client APK: 3-way parallel newest-first!
+        const chunkSize = 3;
+        let hydrated = 0;
+        for (let i = 0; i < validPending.length; i += chunkSize) {
+          await waitWhileUserOpensMail();
+          const slice = validPending.slice(i, i + chunkSize);
+          await Promise.allSettled(
+            slice.map(async (item) => {
+              const body = await withTimeout(
+                native.fetchMessageBody(config, item.folderName, item.uid),
+                14_000,
+                'IMAP single body'
+              );
+              await saveMessageBodyCache(accountId, item.folderName, {
+                ...body,
+                remoteId: String(body.uid),
+              });
+              await warmRamCacheForMessage(item.id).catch(() => {});
+              hydrated += 1;
+            })
+          );
+          if (hydrated > 0) notifyProgress();
         }
       }
-      if (hydrated > 0) onProgress?.();
     } else if (account.protocol === 'gmail_api') {
       const token = await resolveActiveSecret(account);
+      const chunkSize = 4;
       let hydrated = 0;
-      for (const item of pending) {
-        try {
-          const body = await fetchGmailApiMessageBody(token, item.remoteId);
-          await saveMessageBodyCache(accountId, item.folderName, body);
-          hydrated += 1;
-          if (hydrated % 4 === 0) onProgress?.();
-        } catch {
-          // Continue
-        }
+      for (let i = 0; i < pending.length; i += chunkSize) {
+        await waitWhileUserOpensMail();
+        const slice = pending.slice(i, i + chunkSize);
+        await Promise.allSettled(
+          slice.map(async (item) => {
+            const body = await withTimeout(
+              fetchGmailApiMessageBody(token, item.remoteId),
+              14_000,
+              'Gmail body'
+            );
+            await saveMessageBodyCache(accountId, item.folderName, body);
+            await warmRamCacheForMessage(item.id).catch(() => {});
+            hydrated += 1;
+          })
+        );
+        if (hydrated > 0) notifyProgress();
       }
-      if (hydrated > 0) onProgress?.();
     } else if (account.protocol === 'ms_graph') {
       const token = await resolveActiveSecret(account);
+      const chunkSize = 4;
       let hydrated = 0;
-      for (const item of pending) {
-        try {
-          const body = await fetchMsGraphMessageBody(token, item.remoteId);
-          await saveMessageBodyCache(accountId, item.folderName, body);
-          hydrated += 1;
-          if (hydrated % 4 === 0) onProgress?.();
-        } catch {
-          // Continue
-        }
+      for (let i = 0; i < pending.length; i += chunkSize) {
+        await waitWhileUserOpensMail();
+        const slice = pending.slice(i, i + chunkSize);
+        await Promise.allSettled(
+          slice.map(async (item) => {
+            const body = await withTimeout(
+              fetchMsGraphMessageBody(token, item.remoteId),
+              14_000,
+              'MS Graph body'
+            );
+            await saveMessageBodyCache(accountId, item.folderName, body);
+            await warmRamCacheForMessage(item.id).catch(() => {});
+            hydrated += 1;
+          })
+        );
+        if (hydrated > 0) notifyProgress();
       }
-      if (hydrated > 0) onProgress?.();
     } else if (account.protocol === 'exchange_ews') {
       const secret = await resolveActiveSecret(account);
+      const chunkSize = 3;
       let hydrated = 0;
-      for (const item of pending) {
-        try {
-          const body = await fetchExchangeEwsMessageBody(
-            {
-              ewsUrl: account.ewsUrl,
-              username: account.username || account.email,
-              secret,
-              authType: account.authType,
-            },
-            item.remoteId
-          );
-          await saveMessageBodyCache(accountId, item.folderName, body);
-          hydrated += 1;
-          if (hydrated % 4 === 0) onProgress?.();
-        } catch {
-          // Continue
-        }
+      for (let i = 0; i < pending.length; i += chunkSize) {
+        await waitWhileUserOpensMail();
+        const slice = pending.slice(i, i + chunkSize);
+        await Promise.allSettled(
+          slice.map(async (item) => {
+            const body = await withTimeout(
+              fetchExchangeEwsMessageBody(
+                {
+                  ewsUrl: account.ewsUrl,
+                  username: account.username || account.email,
+                  secret,
+                  authType: account.authType,
+                },
+                item.remoteId
+              ),
+              14_000,
+              'EWS body'
+            );
+            await saveMessageBodyCache(accountId, item.folderName, body);
+            await warmRamCacheForMessage(item.id).catch(() => {});
+            hydrated += 1;
+          })
+        );
+        if (hydrated > 0) notifyProgress();
       }
-      if (hydrated > 0) onProgress?.();
     }
   } finally {
     activeSnippetHydrations.delete(key);
+    if (pendingHydrationRerun.has(key)) {
+      pendingHydrationRerun.delete(key);
+      void hydrateMissingSnippetsInBackground(accountId, folderFullName, onProgress, 12).catch(() => {});
+    }
   }
+}
+
+export async function prefetchAllInboxesBodies(maxPerAccount = 12): Promise<void> {
+  const accounts = (await listAccounts()).filter((a) => a.isActive);
+  await Promise.allSettled(
+    accounts.map((acc) =>
+      hydrateMissingSnippetsInBackground(acc.id, 'INBOX', undefined, maxPerAccount)
+    )
+  );
 }

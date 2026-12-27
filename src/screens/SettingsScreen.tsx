@@ -7,11 +7,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Sharing from 'expo-sharing';
-import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { Extrapolation, FadeIn, FadeOut, LinearTransition, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { SmoothAccordion } from '../components/SmoothAccordion';
 import {
   isLiquidGlassNativeAvailable,
   isLiquidGlassV4Available,
@@ -33,7 +33,7 @@ import { IosGlassPopover } from '../components/IosGlassPopover';
 import { IosSwitch } from '../components/IosSwitch';
 import { MailAttachmentPickerSheet } from '../components/MailAttachmentPickerSheet';
 import { normalizeSignatureToHtml, RichSignatureEditor } from '../components/RichSignatureEditor';
-import { SfMailIcon } from '../components/SfMailIcons';
+import { SfMailIcon, type SfMailIconName } from '../components/SfMailIcons';
 import {
   exportSettingsBackupJson,
   getStorageStats,
@@ -71,6 +71,19 @@ import {
   type SyncWindowDaysOption,
   UndoSendSecondsOption,
 } from '../types/settings';
+import {
+  clearAiSummaryCache,
+  DEFAULT_AI_CONFIG,
+  defaultModelForProvider,
+  getAiApiKey,
+  listAvailableGeminiModels,
+  loadAiSummaryConfig,
+  saveAiApiKey,
+  saveAiSummaryConfig,
+  testAiSummaryConnection,
+  type AiProviderId,
+  type AiSummaryConfig,
+} from '../services/aiSummaryService';
 import { getAccountMailboxTitle } from '../utils/accountDisplay';
 import { encodeBase64Utf8 } from '../utils/base64';
 import { getCacheRootUri, readFileAsUtf8, writeBase64ToFile } from '../utils/fsBridge';
@@ -94,6 +107,7 @@ export type SettingsRoute =
   | 'default_account'
   | 'applock'
   | 'backup'
+  | 'ai_summaries'
   | 'storage';
 
 interface Props {
@@ -106,6 +120,10 @@ interface Props {
   onUpdateSettings: (next: AppSettings) => void;
   onChangeSyncWindow: (days: SyncWindowDaysOption, accountId?: string) => void;
   onAddAccount: () => void;
+  appVersion?: string;
+  updateAvailableVersion?: string | null;
+  checkingUpdate?: boolean;
+  onCheckUpdates?: () => void;
   onClose: () => void;
 }
 
@@ -138,6 +156,7 @@ const ROUTE_TITLES: Record<SettingsRoute, string> = {
   default_account: 'Default Account',
   applock: 'App Lock',
   backup: 'Backup & Restore',
+  ai_summaries: 'AI & OTP',
   storage: 'Storage & Engine',
 };
 
@@ -166,6 +185,10 @@ export const SettingsScreen: React.FC<Props> = ({
   onUpdateSettings,
   onChangeSyncWindow,
   onAddAccount,
+  appVersion = '1.0.0',
+  updateAvailableVersion = null,
+  checkingUpdate = false,
+  onCheckUpdates,
   onClose,
 }) => {
   const {
@@ -212,6 +235,12 @@ export const SettingsScreen: React.FC<Props> = ({
   const [contactsDiag, setContactsDiag] = useState<ContactsSyncDiagnostics>(() => getContactsSyncDiagnostics());
   const [bgStatus, setBgStatus] = useState('Checking...');
   const [blockedSenders, setBlockedSenders] = useState<string[]>([]);
+  const [aiConfig, setAiConfig] = useState<AiSummaryConfig>(DEFAULT_AI_CONFIG);
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [geminiModels, setGeminiModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   // Signature sub-page state (preserves full Rich HTML + embedded logo images!)
   const [sigMode, setSigMode] = useState<'all' | 'per_account'>('per_account');
@@ -230,7 +259,10 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const currentRoute = routeStack[routeStack.length - 1] ?? 'root';
   const parentRoute = routeStack.length > 1 ? routeStack[routeStack.length - 2] : null;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
 
+  // Initialize routeStack & diagnostics ONLY when Settings sheet opens/closes (NEVER on background sync!)
   useEffect(() => {
     if (!visible) {
       setRouteStack(['root']);
@@ -248,13 +280,32 @@ export const SettingsScreen: React.FC<Props> = ({
       getStorageStats(),
       getBackgroundSyncStatusLabel(),
       listBlockedSenders(),
-    ]).then(([st, bg, blocked]) => {
+      loadAiSummaryConfig(),
+      getAiApiKey(),
+    ]).then(([st, bg, blocked, aiCfg, savedKey]) => {
       setStats(st);
       setBgStatus(bg);
       setBlockedSenders(blocked);
+      setAiConfig(aiCfg);
+      setAiApiKey(savedKey);
       setContactsDiag(getContactsSyncDiagnostics());
     });
 
+    const accList = accountsRef.current;
+    const sigMap: Record<string, string> = {};
+    for (const acc of accList) {
+      sigMap[acc.id] = acc.signatureHtml || 'Sent from My Mail';
+    }
+    setPerAccSigs(sigMap);
+    if (accList[0]) {
+      setAllSigDraft(accList[0].signatureHtml || 'Sent from My Mail');
+    }
+    sigDirtyRef.current = false;
+  }, [visible, initialRoute, focusAccountId]);
+
+  // Keep signature drafts fresh if accounts change while not actively editing (ZERO route reset!)
+  useEffect(() => {
+    if (!visible || sigDirtyRef.current) return;
     const sigMap: Record<string, string> = {};
     for (const acc of accounts) {
       sigMap[acc.id] = acc.signatureHtml || 'Sent from My Mail';
@@ -263,8 +314,7 @@ export const SettingsScreen: React.FC<Props> = ({
     if (accounts[0]) {
       setAllSigDraft(accounts[0].signatureHtml || 'Sent from My Mail');
     }
-    sigDirtyRef.current = false;
-  }, [visible, initialRoute, focusAccountId, accounts]);
+  }, [visible, accounts]);
 
   const pushRoute = (next: SettingsRoute) => {
     void Haptics.selectionAsync();
@@ -511,7 +561,7 @@ export const SettingsScreen: React.FC<Props> = ({
               {/* Hero Header Card (iOS 26 Apps → Mail style) */}
               <View style={[styles.heroCard, { backgroundColor: theme.sheetCard }]}>
                 <View style={[styles.mailBadge, { backgroundColor: '#0A84FF' }]}>
-                  <Ionicons name="mail" size={28} color="#FFFFFF" />
+                  <SfMailIcon name="mail" size={28} color="#FFFFFF" />
                 </View>
                 <Text
                   style={[
@@ -560,6 +610,14 @@ export const SettingsScreen: React.FC<Props> = ({
                       : 'Manual'
                   }
                   onPress={() => pushRoute('fetch')}
+                />
+                <NavRow
+                  theme={theme}
+                  badgeIcon="sparkles"
+                  badgeColor="#BF5AF2"
+                  label="AI Summaries & OTP"
+                  value={aiConfig.enabled || aiConfig.otpDetectionEnabled ? (aiApiKey ? aiConfig.provider.toUpperCase() : 'Local') : 'Off'}
+                  onPress={() => pushRoute('ai_summaries')}
                   isLast
                 />
               </View>
@@ -700,8 +758,28 @@ export const SettingsScreen: React.FC<Props> = ({
                   label="Storage & Engine"
                   value={`${stats?.totalMessages ?? 0} mails`}
                   onPress={() => pushRoute('storage')}
-                  isLast
+                  isLast={!onCheckUpdates}
                 />
+                {onCheckUpdates && (
+                  <NavRow
+                    theme={theme}
+                    badgeIcon="arrow-down-circle"
+                    badgeColor="#30D158"
+                    label={checkingUpdate ? 'Checking for Updates...' : 'Software Update'}
+                    value={
+                      updateAvailableVersion
+                        ? `v${updateAvailableVersion}`
+                        : `v${appVersion}`
+                    }
+                    onPress={() => {
+                      if (!checkingUpdate) {
+                        void Haptics.selectionAsync();
+                        onCheckUpdates();
+                      }
+                    }}
+                    isLast
+                  />
+                )}
               </View>
             </>
           )}
@@ -884,8 +962,8 @@ export const SettingsScreen: React.FC<Props> = ({
                   onValueChange={(v) => patch({ quietHoursEnabled: v })}
                   isLast={!settings.quietHoursEnabled}
                 />
-                {settings.quietHoursEnabled && (
-                  <>
+                <SmoothAccordion expanded={settings.quietHoursEnabled}>
+                  <View>
                     <NavRow
                       theme={theme}
                       label="From"
@@ -916,8 +994,8 @@ export const SettingsScreen: React.FC<Props> = ({
                       onValueChange={(v) => patch({ allowVipDuringQuietHours: v })}
                       isLast
                     />
-                  </>
-                )}
+                  </View>
+                </SmoothAccordion>
               </View>
             </>
           )}
@@ -1377,6 +1455,241 @@ export const SettingsScreen: React.FC<Props> = ({
             </>
           )}
 
+          {/* ================= SUB-PAGE: AI PRIORITY SUMMARIES (BYOK) ================= */}
+          {currentRoute === 'ai_summaries' && (
+            <>
+              <View style={[styles.card, { backgroundColor: theme.sheetCard, marginTop: 18 }]}>
+                <SwitchRow
+                  theme={theme}
+                  label="Priority Unread Summaries"
+                  subtitle="Apple Intelligence style priority card at top of Inbox"
+                  value={aiConfig.enabled}
+                  onValueChange={(v) => {
+                    const next = { ...aiConfig, enabled: v };
+                    setAiConfig(next);
+                    void saveAiSummaryConfig(next);
+                  }}
+                />
+                <SwitchRow
+                  theme={theme}
+                  label="AI OTP Detection & Copy"
+                  subtitle="Shows 1-tap 'OTP: 123456' copy button in Inbox & Notifications"
+                  value={aiConfig.otpDetectionEnabled}
+                  onValueChange={(v) => {
+                    const next = { ...aiConfig, otpDetectionEnabled: v };
+                    setAiConfig(next);
+                    void saveAiSummaryConfig(next);
+                  }}
+                />
+                <SwitchRow
+                  theme={theme}
+                  label="Auto-Delete Expired OTPs"
+                  subtitle="Deletes OTP emails after stated validity time (or 1 hour default)"
+                  value={aiConfig.autoDeleteExpiredOtps}
+                  onValueChange={(v) => {
+                    const next = { ...aiConfig, autoDeleteExpiredOtps: v };
+                    setAiConfig(next);
+                    void saveAiSummaryConfig(next);
+                  }}
+                  isLast
+                />
+              </View>
+
+              <SectionHeader theme={theme} text="AI PROVIDER (BYOK)" />
+              <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+                {(
+                  [
+                    { id: 'gemini', label: 'Google Gemini Flash (Free Tier)', sub: 'Google AI Studio · Auto-detects latest Flash model' },
+                    { id: 'groq', label: 'Groq Cloud (Fast Free Tier)', sub: 'Llama 3.3 70B Versatile' },
+                    { id: 'openai', label: 'OpenAI / Custom Compatible', sub: 'GPT-4o Mini or custom endpoint' },
+                  ] as Array<{ id: AiProviderId; label: string; sub: string }>
+                ).map((p, idx, arr) => (
+                  <CheckRow
+                    key={p.id}
+                    theme={theme}
+                    label={p.label}
+                    subtitle={p.sub}
+                    checked={aiConfig.provider === p.id}
+                    isLast={idx === arr.length - 1}
+                    onPress={() => {
+                      const next: AiSummaryConfig = {
+                        ...aiConfig,
+                        provider: p.id,
+                        model: defaultModelForProvider(p.id),
+                      };
+                      setAiConfig(next);
+                      void saveAiSummaryConfig(next);
+                    }}
+                  />
+                ))}
+              </View>
+
+              <SectionHeader theme={theme} text="API KEY & MODEL" />
+              <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+                <View style={[styles.row, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator }]}>
+                  <Text style={[styles.rowLabel, { color: theme.textPrimary, width: 76 }]}>API Key</Text>
+                  <TextInput
+                    value={aiApiKey}
+                    onChangeText={(txt) => {
+                      setAiApiKey(txt);
+                      void saveAiApiKey(txt);
+                    }}
+                    placeholder="Paste your API key"
+                    placeholderTextColor={theme.textTertiary}
+                    secureTextEntry={!showAiKey}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={{ flex: 1, fontSize: 15, color: theme.textPrimary, fontFamily: SF_FONT.regular }}
+                  />
+                  <Pressable onPress={() => setShowAiKey((v) => !v)} hitSlop={8}>
+                    <SfMailIcon
+                      name={showAiKey ? 'eye-off-outline' : 'eye-outline'}
+                      size={19}
+                      color={theme.textSecondary}
+                    />
+                  </Pressable>
+                </View>
+
+                <View style={[styles.row, aiConfig.provider === 'openai' && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator }]}>
+                  <Text style={[styles.rowLabel, { color: theme.textPrimary, width: 76 }]}>Model</Text>
+                  <TextInput
+                    value={aiConfig.model}
+                    onChangeText={(m) => {
+                      const next = { ...aiConfig, model: m };
+                      setAiConfig(next);
+                      void saveAiSummaryConfig(next);
+                    }}
+                    placeholder={defaultModelForProvider(aiConfig.provider)}
+                    placeholderTextColor={theme.textTertiary}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={{ flex: 1, fontSize: 15, color: theme.textPrimary, fontFamily: SF_FONT.regular }}
+                  />
+                </View>
+
+                {aiConfig.provider === 'openai' && (
+                  <Animated.View entering={FadeIn.duration(170)} exiting={FadeOut.duration(130)} style={styles.row}>
+                    <Text style={[styles.rowLabel, { color: theme.textPrimary, width: 76 }]}>Base URL</Text>
+                    <TextInput
+                      value={aiConfig.customBaseUrl}
+                      onChangeText={(u) => {
+                        const next = { ...aiConfig, customBaseUrl: u };
+                        setAiConfig(next);
+                        void saveAiSummaryConfig(next);
+                      }}
+                      placeholder="https://api.openai.com/v1/chat/completions"
+                      placeholderTextColor={theme.textTertiary}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={{ flex: 1, fontSize: 14, color: theme.textPrimary, fontFamily: SF_FONT.regular }}
+                    />
+                  </Animated.View>
+                )}
+              </View>
+              <FooterNote
+                theme={theme}
+                text="Your API key is encrypted locally in Android Keystore (Expo SecureStore). Unread summaries are cached in SQLite so each mail is only summarized once."
+              />
+
+              {aiConfig.provider === 'gemini' && geminiModels.length > 0 && (
+                <>
+                  <SectionHeader theme={theme} text="AVAILABLE GEMINI MODELS (YOUR KEY)" />
+                  <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+                    {geminiModels.slice(0, 8).map((mId, idx, arr) => (
+                      <CheckRow
+                        key={mId}
+                        theme={theme}
+                        label={mId}
+                        checked={aiConfig.model === mId}
+                        isLast={idx === arr.length - 1}
+                        onPress={() => {
+                          const next = { ...aiConfig, model: mId };
+                          setAiConfig(next);
+                          void saveAiSummaryConfig(next);
+                        }}
+                      />
+                    ))}
+                  </View>
+                </>
+              )}
+
+              <View style={[styles.card, { backgroundColor: theme.sheetCard, marginTop: 16 }]}>
+                <Pressable
+                  disabled={testingAi}
+                  onPress={async () => {
+                    void Haptics.selectionAsync();
+                    await saveAiApiKey(aiApiKey);
+                    await saveAiSummaryConfig(aiConfig);
+                    setTestingAi(true);
+                    const res = await testAiSummaryConnection();
+                    setTestingAi(false);
+                    if (res.resolvedModel && res.resolvedModel !== aiConfig.model) {
+                      setAiConfig((prev) => ({ ...prev, model: res.resolvedModel! }));
+                    }
+                    setNotice({
+                      title: res.ok ? 'AI Connected' : 'AI Connection Error',
+                      subtitle: res.message,
+                    });
+                  }}
+                  style={[styles.row, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator }]}
+                >
+                  <Text style={[styles.rowLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
+                    {testingAi ? 'Testing & Auto-Detecting Model...' : 'Test AI Connection'}
+                  </Text>
+                </Pressable>
+                {aiConfig.provider === 'gemini' && (
+                  <Animated.View entering={FadeIn.duration(170)} exiting={FadeOut.duration(130)}>
+                  <Pressable
+                    disabled={fetchingModels}
+                    onPress={async () => {
+                      void Haptics.selectionAsync();
+                      const key = aiApiKey.trim();
+                      if (!key) {
+                        setNotice({ title: 'API Key Missing', subtitle: 'Paste your Google AI Studio API key first.' });
+                        return;
+                      }
+                      setFetchingModels(true);
+                      const list = await listAvailableGeminiModels(key, aiConfig.customBaseUrl);
+                      setFetchingModels(false);
+                      setGeminiModels(list);
+                      if (list.length === 0) {
+                        setNotice({
+                          title: 'No Models Found',
+                          subtitle: 'Could not list models for this key. Check internet or API key validity.',
+                        });
+                      } else if (list[0]) {
+                        const next = { ...aiConfig, model: list[0] };
+                        setAiConfig(next);
+                        void saveAiSummaryConfig(next);
+                      }
+                    }}
+                    style={[styles.row, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator }]}
+                  >
+                    <Text style={[styles.rowLabel, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
+                      {fetchingModels ? 'Fetching Models...' : 'Fetch Available Models for My Key'}
+                    </Text>
+                  </Pressable>
+                  </Animated.View>
+                )}
+                <Pressable
+                  onPress={async () => {
+                    void Haptics.selectionAsync();
+                    await clearAiSummaryCache();
+                    setNotice({
+                      title: 'Summary Cache Cleared',
+                      subtitle: 'Unread inbox emails will be freshly summarized on your next view.',
+                    });
+                  }}
+                  style={styles.row}
+                >
+                  <Text style={[styles.rowLabel, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
+                    Clear Cached AI Summaries
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+
           {/* ================= SUB-PAGE: STORAGE & ENGINE ================= */}
           {currentRoute === 'storage' && (
             <>
@@ -1514,7 +1827,7 @@ export const SettingsScreen: React.FC<Props> = ({
               borderRadius={18}
               interactive
               onPress={popRoute}
-              style={{ height: 36, paddingHorizontal: 12, maxWidth: 132 }}
+              style={{ height: 36, paddingHorizontal: 11, maxWidth: 108 }}
               contentStyle={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
             >
               <SfMailIcon name="chevron-back" size={16} color={theme.accentBlue} />
@@ -1522,39 +1835,40 @@ export const SettingsScreen: React.FC<Props> = ({
                 numberOfLines={1}
                 style={[
                   styles.backText,
-                  { color: theme.accentBlue, fontFamily: SF_FONT.semibold, fontSize: 14.5 },
+                  { color: theme.accentBlue, fontFamily: SF_FONT.semibold, fontSize: 14 },
                 ]}
               >
-                {ROUTE_TITLES[parentRoute]}
+                {parentRoute === 'accounts' ? 'Accounts' : ROUTE_TITLES[parentRoute]}
               </Text>
             </AppleGlassCapsule>
           ) : (
             <View style={{ width: 72 }} />
           )}
 
-          {currentRoute === 'root' ? (
-            <Animated.Text
-              pointerEvents="none"
-              numberOfLines={1}
-              style={[
-                styles.topTitle,
-                { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
-                rootCompactTitleStyle,
-              ]}
-            >
-              {ROUTE_TITLES.root}
-            </Animated.Text>
-          ) : (
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.topTitle,
-                { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
-              ]}
-            >
-              {currentRoute === 'account_detail' ? (accounts.find((a) => a.id === selectedAccountId) ? getAccountMailboxTitle(accounts.find((a) => a.id === selectedAccountId)!, accounts) : 'Account') : ROUTE_TITLES[currentRoute]}
-            </Text>
-          )}
+          <View pointerEvents="none" style={styles.topTitleAbs}>
+            {currentRoute === 'root' ? (
+              <Animated.Text
+                numberOfLines={1}
+                style={[
+                  styles.topTitle,
+                  { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                  rootCompactTitleStyle,
+                ]}
+              >
+                {ROUTE_TITLES.root}
+              </Animated.Text>
+            ) : (
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.topTitle,
+                  { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                ]}
+              >
+                {currentRoute === 'account_detail' ? (accounts.find((a) => a.id === selectedAccountId) ? getAccountMailboxTitle(accounts.find((a) => a.id === selectedAccountId)!, accounts) : 'Account') : ROUTE_TITLES[currentRoute]}
+              </Text>
+            )}
+          </View>
 
           <AppleGlassCapsule
             theme={theme}
@@ -1757,7 +2071,7 @@ const NavRow: React.FC<{
   theme: MailThemeTokens;
   label: string;
   value: string;
-  badgeIcon?: keyof typeof Ionicons.glyphMap;
+  badgeIcon?: SfMailIconName;
   badgeColor?: string;
   isLast?: boolean;
   onPress: () => void;
@@ -1772,7 +2086,7 @@ const NavRow: React.FC<{
     >
       {badgeIcon && (
         <View style={[styles.iosIconBadge, { backgroundColor: badgeColor ?? theme.accentBlue }]}>
-          <Ionicons name={badgeIcon} size={18} color="#FFFFFF" />
+          <SfMailIcon name={badgeIcon} size={18} color="#FFFFFF" />
         </View>
       )}
       <Text
@@ -1890,7 +2204,7 @@ const CheckRow: React.FC<{
           </Text>
         ) : null}
       </View>
-      {checked && <Ionicons name="checkmark" size={20} color={theme.accentBlue} />}
+      {checked && <SfMailIcon name="checkmark" size={20} color={theme.accentBlue} />}
     </Pressable>
     {!isLast && (
       <View style={[styles.indentedSep, { marginLeft: 16, backgroundColor: theme.separator }]} />
@@ -1959,13 +2273,21 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingVertical: 6,
   },
-  backText: { fontSize: 16, fontWeight: '400' },
+  backText: { fontSize: 16, fontWeight: '400', includeFontPadding: false },
+  topTitleAbs: {
+    position: 'absolute',
+    left: 112,
+    right: 112,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topTitle: {
     fontSize: 17,
     fontWeight: '600',
-    flex: 1,
     textAlign: 'center',
-    marginHorizontal: 6,
+    includeFontPadding: false,
   },
   donePill: {
     height: 32,
@@ -1974,7 +2296,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  donePillText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '600' },
+  donePillText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '600', includeFontPadding: false },
   scrollPad: { paddingHorizontal: 16, paddingBottom: 48 },
   heroCard: {
     marginTop: 14,
@@ -2001,6 +2323,7 @@ const styles = StyleSheet.create({
     marginTop: 22,
     marginBottom: 7,
     marginLeft: 14,
+    includeFontPadding: false,
   },
   footerNote: {
     fontSize: 12.5,
@@ -2033,7 +2356,7 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
   },
-  rowLabel: { fontSize: 16, fontWeight: '400' },
+  rowLabel: { fontSize: 16, fontWeight: '400', includeFontPadding: false },
   rowSub: { fontSize: 12.5, marginTop: 2 },
   rowRight: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '50%' },
   rowValue: { fontSize: 15.5, fontWeight: '400' },
@@ -2050,7 +2373,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
   },
-  primaryPillText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  primaryPillText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600', includeFontPadding: false },
   pinSheetBody: {
     padding: 20,
     gap: 14,
@@ -2064,6 +2387,7 @@ const styles = StyleSheet.create({
     letterSpacing: 12,
   },
 });
+
 
 
 

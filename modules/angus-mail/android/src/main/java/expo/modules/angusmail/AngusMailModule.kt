@@ -16,9 +16,20 @@ import jakarta.mail.Folder
 import jakarta.mail.Message
 import jakarta.mail.Multipart
 import jakarta.mail.Part
+import jakarta.mail.Provider
 import jakarta.mail.Session
 import jakarta.mail.Store
+import jakarta.mail.Transport
 import jakarta.mail.UIDFolder
+import org.eclipse.angus.mail.handlers.message_rfc822
+import org.eclipse.angus.mail.handlers.multipart_mixed
+import org.eclipse.angus.mail.handlers.text_html
+import org.eclipse.angus.mail.handlers.text_plain
+import org.eclipse.angus.mail.handlers.text_xml
+import org.eclipse.angus.mail.imap.IMAPSSLStore
+import org.eclipse.angus.mail.imap.IMAPStore
+import org.eclipse.angus.mail.smtp.SMTPSSLTransport
+import org.eclipse.angus.mail.smtp.SMTPTransport
 import jakarta.mail.event.MessageChangedEvent
 import jakarta.mail.event.MessageChangedListener
 import jakarta.mail.event.MessageCountAdapter
@@ -93,13 +104,12 @@ class AngusMailModule : Module() {
         val testSmtp = config.boolVal("testSmtp", true)
         val smtpConnected = if (testSmtp && config.strVal("smtpHost").isNotBlank()) {
           val session = createSmtpSession(config)
-          val protocol = smtpProtocol(config)
-          val transport = session.getTransport(protocol)
+          val transport = openSmtpTransport(session, config)
           try {
             transport.connect(
-              config.strVal("smtpHost"),
+              config.strVal("smtpHost").trim(),
               config.intVal("smtpPort", 465),
-              config.strVal("email"),
+              config.strVal("email").trim(),
               config.strVal("secret")
             )
             true
@@ -372,6 +382,64 @@ class AngusMailModule : Module() {
       }
     }
 
+    AsyncFunction("fetchMessageBodies") { config: Map<String, Any?>, folderName: String, uids: List<Double>, promise: Promise ->
+      launchMailTask(promise) {
+        ensureMailcapConfigured()
+        if (uids.isEmpty()) return@launchMailTask emptyList<Map<String, Any?>>()
+        val safeUids = uids.take(25)
+        withImapStore(config) { store ->
+          val folder = store.getFolder(folderName)
+          folder.open(Folder.READ_ONLY)
+          try {
+            val uidFolder = folder as? UIDFolder
+              ?: throw IllegalStateException("UIDFolder unavailable")
+            val longUids = safeUids.map { it.toLong() }.toLongArray()
+            val msgs = uidFolder.getMessagesByUID(longUids).filterNotNull()
+            val results = mutableListOf<Map<String, Any?>>()
+            for (msg in msgs) {
+              try {
+                val msgUid = uidFolder.getUID(msg).toDouble()
+                val collector = MimeCollector()
+                collector.walk(msg)
+
+                val allHeaders = mutableMapOf<String, String>()
+                val headerEnum = msg.allHeaders
+                while (headerEnum.hasMoreElements()) {
+                  val h = headerEnum.nextElement()
+                  val key = h.name ?: continue
+                  if (!allHeaders.containsKey(key)) {
+                    allHeaders[key] = safeDecodeText(h.value ?: "")
+                  }
+                }
+
+                val plainText = collector.textPlain.toString().trim()
+                val htmlText = collector.textHtml.toString().trim()
+                val snippet = buildSnippet(plainText, htmlText)
+
+                results.add(
+                  mapOf(
+                    "uid" to msgUid,
+                    "subject" to safeDecodeText(msg.subject ?: ""),
+                    "textPlain" to plainText,
+                    "textHtml" to htmlText,
+                    "snippet" to snippet,
+                    "inlineImages" to collector.inlineImages,
+                    "attachments" to collector.attachments,
+                    "headers" to allHeaders
+                  )
+                )
+              } catch (_: Exception) {
+                // Skip single corrupted MIME message without failing the whole batch
+              }
+            }
+            results
+          } finally {
+            safeClose(folder)
+          }
+        }
+      }
+    }
+
     AsyncFunction("downloadAttachment") { config: Map<String, Any?>, folderName: String, uid: Double, partIndex: Int, destPath: String, promise: Promise ->
       launchMailTask(promise) {
         ensureMailcapConfigured()
@@ -531,13 +599,12 @@ class AngusMailModule : Module() {
         ensureMailcapConfigured()
         val session = createSmtpSession(config)
         val mimeMsg = buildMimeMessage(session, config, payload)
-        val protocol = smtpProtocol(config)
-        val transport = session.getTransport(protocol)
+        val transport = openSmtpTransport(session, config)
         try {
           transport.connect(
-            config.strVal("smtpHost"),
+            config.strVal("smtpHost").trim(),
             config.intVal("smtpPort", 465),
-            config.strVal("email"),
+            config.strVal("email").trim(),
             config.strVal("secret")
           )
           val recipients = mimeMsg.allRecipients
@@ -607,12 +674,12 @@ class AngusMailModule : Module() {
             try {
               emitIdleState(accountId, folderName, "connecting", null)
               val session = createImapSession(config)
-              val activeStore = session.getStore(imapProtocol(config))
+              val activeStore = openImapStore(session, config)
               store = activeStore
               activeStore.connect(
-                config.strVal("imapHost"),
+                config.strVal("imapHost").trim(),
                 config.intVal("imapPort", 993),
-                config.strVal("email"),
+                config.strVal("email").trim(),
                 config.strVal("secret")
               )
               idleStores[accountId] = activeStore
@@ -753,11 +820,11 @@ class AngusMailModule : Module() {
     synchronized(this) {
       if (mailcapInitialized) return
       val mc = (CommandMap.getDefaultCommandMap() as? MailcapCommandMap) ?: MailcapCommandMap()
-      mc.addMailcap("text/html;; x-java-content-handler=org.eclipse.angus.mail.handlers.text_html")
-      mc.addMailcap("text/xml;; x-java-content-handler=org.eclipse.angus.mail.handlers.text_xml")
-      mc.addMailcap("text/plain;; x-java-content-handler=org.eclipse.angus.mail.handlers.text_plain")
-      mc.addMailcap("multipart/*;; x-java-content-handler=org.eclipse.angus.mail.handlers.multipart_mixed")
-      mc.addMailcap("message/rfc822;; x-java-content-handler=org.eclipse.angus.mail.handlers.message_rfc822")
+      mc.addMailcap("text/html;; x-java-content-handler=${text_html::class.java.name}")
+      mc.addMailcap("text/xml;; x-java-content-handler=${text_xml::class.java.name}")
+      mc.addMailcap("text/plain;; x-java-content-handler=${text_plain::class.java.name}")
+      mc.addMailcap("multipart/*;; x-java-content-handler=${multipart_mixed::class.java.name}")
+      mc.addMailcap("message/rfc822;; x-java-content-handler=${message_rfc822::class.java.name}")
       CommandMap.setDefaultCommandMap(mc)
       mailcapInitialized = true
     }
@@ -797,7 +864,36 @@ class AngusMailModule : Module() {
         put("mail.$proto.auth.plain.disable", "true")
       }
     }
-    return Session.getInstance(props)
+    return Session.getInstance(props).also { registerAngusProviders(it) }
+  }
+
+  private fun registerAngusProviders(session: Session) {
+    try {
+      session.addProvider(Provider(Provider.Type.STORE, "imaps", IMAPSSLStore::class.java.name, "Eclipse Angus", "2.0.3"))
+      session.addProvider(Provider(Provider.Type.STORE, "imap", IMAPStore::class.java.name, "Eclipse Angus", "2.0.3"))
+      session.addProvider(Provider(Provider.Type.TRANSPORT, "smtps", SMTPSSLTransport::class.java.name, "Eclipse Angus", "2.0.3"))
+      session.addProvider(Provider(Provider.Type.TRANSPORT, "smtp", SMTPTransport::class.java.name, "Eclipse Angus", "2.0.3"))
+    } catch (_: Throwable) {
+      // Direct instantiation fallback below still guarantees zero NoSuchProviderException!
+    }
+  }
+
+  private fun openImapStore(session: Session, config: Map<String, Any?>): Store {
+    val proto = imapProtocol(config)
+    return try {
+      session.getStore(proto)
+    } catch (_: Throwable) {
+      if (proto == "imaps") IMAPSSLStore(session, null) else IMAPStore(session, null)
+    }
+  }
+
+  private fun openSmtpTransport(session: Session, config: Map<String, Any?>): Transport {
+    val proto = smtpProtocol(config)
+    return try {
+      session.getTransport(proto)
+    } catch (_: Throwable) {
+      if (proto == "smtps") SMTPSSLTransport(session, null) else SMTPTransport(session, null)
+    }
   }
 
   private fun createSmtpSession(config: Map<String, Any?>): Session {
@@ -825,16 +921,16 @@ class AngusMailModule : Module() {
         put("mail.$proto.auth.plain.disable", "true")
       }
     }
-    return Session.getInstance(props)
+    return Session.getInstance(props).also { registerAngusProviders(it) }
   }
 
   private fun <T> withImapStore(config: Map<String, Any?>, block: (Store) -> T): T {
     val session = createImapSession(config)
-    val store = session.getStore(imapProtocol(config))
+    val store = openImapStore(session, config)
     store.connect(
-      config.strVal("imapHost"),
+      config.strVal("imapHost").trim(),
       config.intVal("imapPort", 993),
-      config.strVal("email"),
+      config.strVal("email").trim(),
       config.strVal("secret")
     )
     return try {

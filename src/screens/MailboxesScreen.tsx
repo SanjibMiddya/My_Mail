@@ -7,10 +7,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Animated, {
   Extrapolation,
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  ZoomIn,
   interpolate,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -22,6 +25,7 @@ import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMa
 import { IosGlassPopover } from '../components/IosGlassPopover';
 import { LiquidMorphMenu } from '../components/LiquidMorphMenu';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
+import { SmoothAccordion, SmoothRotatingChevron } from '../components/SmoothAccordion';
 import { SfMailIcon, type SfMailIconName } from '../components/SfMailIcons';
 import { VipListModal } from '../components/VipListModal';
 import { useShallow } from 'zustand/react/shallow';
@@ -75,7 +79,7 @@ interface Props {
   onSelectMailbox: (filter: MailboxFilter) => void;
   onAddAccount: () => void;
   onToggleTheme: () => void;
-  onOpenSettings: (route?: 'root' | 'notifications') => void;
+  onOpenSettings: (route?: 'root' | 'notifications' | 'account_detail', accountId?: string | null) => void;
   onComposePress: () => void;
   appVersion?: string;
   updateAvailableVersion?: string | null;
@@ -220,12 +224,12 @@ export const MailboxesScreen: React.FC<Props> = ({
           </Animated.View>
 
           {syncError ? (
-            <View style={[styles.syncErrorBanner, { backgroundColor: 'rgba(255,69,58,0.14)' }]}>
-              <Ionicons name="alert-circle" size={15} color={theme.destructiveRed} />
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={[styles.syncErrorBanner, { backgroundColor: 'rgba(255,69,58,0.14)' }]}>
+              <SfMailIcon name="alert-circle" size={15} color={theme.destructiveRed} />
               <Text numberOfLines={2} style={{ flex: 1, fontSize: 12, fontWeight: '600', color: theme.destructiveRed }}>
                 {syncError}
               </Text>
-            </View>
+            </Animated.View>
           ) : null}
 
           {accounts.length === 0 && (
@@ -288,7 +292,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                     ]}
                   >
                     {editMode && (
-                      <View
+                      <Animated.View entering={ZoomIn.springify().damping(20).stiffness(360)}
                         style={[
                           styles.editCheck,
                           {
@@ -297,8 +301,8 @@ export const MailboxesScreen: React.FC<Props> = ({
                           },
                         ]}
                       >
-                        {pref.visible && <Ionicons name="checkmark" size={13} color="#FFFFFF" />}
-                      </View>
+                        {pref.visible && <SfMailIcon name="checkmark" size={13} color="#FFFFFF" />}
+                      </Animated.View>
                     )}
 
                     <View style={styles.iconSlot}>
@@ -315,7 +319,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                     </Text>
 
                     {editMode ? (
-                      <View style={styles.reorderBtns}>
+                      <Animated.View entering={FadeIn.duration(150)} style={styles.reorderBtns}>
                         <Pressable
                           onPress={() => {
                             void Haptics.selectionAsync();
@@ -334,7 +338,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                         >
                           <SfMailIcon name="chevron-down" size={16} color={theme.textSecondary} />
                         </Pressable>
-                      </View>
+                      </Animated.View>
                     ) : (
                       <>
                         {pref.id === 'vip' && (
@@ -347,7 +351,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                             hitSlop={8}
                             style={{ paddingHorizontal: 4 }}
                           >
-                            <Ionicons name="information-circle-outline" size={20} color={theme.accentBlue} />
+                            <SfMailIcon name="information-circle-outline" size={20} color={theme.accentBlue} />
                           </Pressable>
                         )}
                         {count > 0 && (
@@ -378,8 +382,10 @@ export const MailboxesScreen: React.FC<Props> = ({
                   )}
 
                   {/* Per-Account Quick Inbox Rows (`Shriram Finance`, `Gmail`) */}
-                  {showAccountShortcuts &&
-                    accounts.map((acc, aIdx) => {
+                  {isAllInboxes && accounts.length > 0 && (
+                    <SmoothAccordion expanded={showAccountShortcuts}>
+                      <View>
+                    {accounts.map((acc, aIdx) => {
                       const inboxFolder = (foldersByAccount[acc.id] ?? []).find(
                         (f) => f.specialUse === 'inbox' || f.name.toUpperCase() === 'INBOX'
                       );
@@ -438,6 +444,9 @@ export const MailboxesScreen: React.FC<Props> = ({
                         </View>
                       );
                     })}
+                      </View>
+                    </SmoothAccordion>
+                  )}
                 </View>
               );
             })}
@@ -466,23 +475,38 @@ export const MailboxesScreen: React.FC<Props> = ({
                   </Text>
 
                   <View style={styles.accountHeaderRight}>
-                    {editMode && (
+                    {editMode ? (
                       <Pressable
                         onPress={() => confirmRemoveAccount(acc.id, acc.email)}
+                        hitSlop={8}
                         style={{ paddingHorizontal: 8 }}
                       >
                         <SfMailIcon name="trash" size={17} color={theme.destructiveRed} />
                       </Pressable>
+                    ) : (
+                      <Pressable
+                        onPress={(ev) => {
+                          ev.stopPropagation();
+                          void Haptics.selectionAsync();
+                          onOpenSettings('account_detail', acc.id);
+                        }}
+                        hitSlop={10}
+                        style={{ paddingHorizontal: 6, paddingVertical: 2 }}
+                      >
+                        <SfMailIcon name="settings-outline" size={17.5} color={theme.accentBlue} />
+                      </Pressable>
                     )}
-                    <SfMailIcon
-                      name={collapsed ? 'chevron-forward' : 'chevron-down'}
-                      size={15}
-                      color={theme.accentBlue}
-                    />
+                    <SmoothRotatingChevron expanded={!collapsed} collapsedAngleDeg={-90} expandedAngleDeg={0}>
+                      <SfMailIcon
+                        name="chevron-down"
+                        size={15}
+                        color={theme.accentBlue}
+                      />
+                    </SmoothRotatingChevron>
                   </View>
                 </Pressable>
 
-                {!collapsed && (
+                <SmoothAccordion expanded={!collapsed}>
                   <View style={[styles.groupCard, { backgroundColor: theme.card }]}>
                     {folders.length === 0 ? (
                       <View style={styles.mailboxRow}>
@@ -557,12 +581,13 @@ export const MailboxesScreen: React.FC<Props> = ({
                       })
                     )}
                   </View>
-                )}
+                </SmoothAccordion>
               </View>
             );
           })}
 
           {editMode && (
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} layout={LinearTransition.springify().damping(24).stiffness(300)}>
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -573,7 +598,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                 { backgroundColor: pressed ? theme.cardPressed : theme.card },
               ]}
             >
-              <Ionicons name="add-circle-outline" size={20} color={theme.accentBlue} />
+              <SfMailIcon name="add-circle-outline" size={20} color={theme.accentBlue} />
               <Text
                 style={[
                   styles.addAccountText,
@@ -583,53 +608,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                 Add Account
               </Text>
             </Pressable>
-          )}
-          {!editMode && onCheckUpdates && (
-            <View style={styles.updateFooterWrap}>
-              <Pressable
-                disabled={checkingUpdate}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onCheckUpdates();
-                }}
-                style={({ pressed }) => [
-                  styles.updateFooterPill,
-                  {
-                    backgroundColor: pressed ? theme.cardPressed : theme.card,
-                    borderColor: updateAvailableVersion
-                      ? theme.accentBlue
-                      : theme.separator,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={
-                    checkingUpdate
-                      ? 'sync-outline'
-                      : updateAvailableVersion
-                        ? 'arrow-down-circle'
-                        : 'sparkles-outline'
-                  }
-                  size={16}
-                  color={theme.accentBlue}
-                />
-                <Text
-                  style={[
-                    styles.updateFooterText,
-                    { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
-                  ]}
-                >
-                  {checkingUpdate
-                    ? 'Checking for Updates...'
-                    : updateAvailableVersion
-                      ? `Update to v${updateAvailableVersion}`
-                      : 'Check for Updates'}
-                </Text>
-              </Pressable>
-              <Text style={[styles.updateFooterSub, { color: theme.textTertiary }]}>
-                My Mail v{appVersion}
-              </Text>
-            </View>
+            </Animated.View>
           )}
         </Animated.ScrollView>
       </LiquidGlassBackdrop>
@@ -640,11 +619,11 @@ export const MailboxesScreen: React.FC<Props> = ({
       {/* Strictly Centered Compact Title + Right Glass Controls */}
       <View
         pointerEvents="box-none"
-        style={[styles.floatingTopBar, { paddingTop: insets.top + 6 }]}
+        style={[styles.floatingTopBar, { paddingTop: metrics.topBarPaddingTop }]}
       >
         <Animated.View
           pointerEvents="none"
-          style={[styles.compactCenterAbs, { top: insets.top + 6 }, compactHeaderStyle]}
+          style={[styles.compactCenterAbs, { top: metrics.topBarPaddingTop }, compactHeaderStyle]}
         >
           <Text
             style={[
@@ -799,14 +778,14 @@ const styles = StyleSheet.create({
   },
   compactCenterAbs: {
     position: 'absolute',
-    left: 62,
-    right: 142,
+    left: 132,
+    right: 132,
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  compactTitleText: { fontSize: 16.5, fontWeight: '600', letterSpacing: -0.2 },
-  compactSubText: { fontSize: 11, fontWeight: '500' },
+  compactTitleText: { fontSize: 16.5, fontWeight: '600', letterSpacing: -0.2, includeFontPadding: false },
+  compactSubText: { fontSize: 11, fontWeight: '500', includeFontPadding: false },
   topRightGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   doneBluePill: {
     height: 40,
@@ -815,7 +794,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  editBtnText: { fontSize: 15, fontWeight: '600' },
+  editBtnText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
   emptyCard: {
     borderRadius: 20,
     padding: 20,
@@ -850,8 +829,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  mailboxLabel: { flex: 1, fontSize: 16.5, fontWeight: '400' },
-  mailboxCount: { fontSize: 15.5, fontWeight: '400', marginRight: 2 },
+  mailboxLabel: { flex: 1, fontSize: 16.5, fontWeight: '400', includeFontPadding: false },
+  mailboxCount: { fontSize: 15.5, fontWeight: '400', marginRight: 2, includeFontPadding: false },
   reorderBtns: { flexDirection: 'row', gap: 4 },
   reorderIcon: { padding: 4 },
   accountSection: { marginTop: 24 },
@@ -863,7 +842,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   accountHeaderRight: { flexDirection: 'row', alignItems: 'center' },
-  accountTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2, flex: 1 },
+  accountTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2, flex: 1, includeFontPadding: false },
   addAccountBtn: {
     marginTop: 18,
     borderRadius: 20,
@@ -873,7 +852,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  addAccountText: { fontSize: 15.5, fontWeight: '600' },
+  addAccountText: { fontSize: 15.5, fontWeight: '600', includeFontPadding: false },
   syncErrorBanner: {
     marginBottom: 12,
     borderRadius: 12,
@@ -883,25 +862,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  updateFooterWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 26,
-    marginBottom: 8,
-    gap: 6,
-  },
-  updateFooterPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 40,
-    paddingHorizontal: 18,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  updateFooterText: { fontSize: 14, fontWeight: '600' },
-  updateFooterSub: { fontSize: 11.5 },
   floatingBottomRight: { position: 'absolute', right: 16 },
 });
 

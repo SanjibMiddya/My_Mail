@@ -97,3 +97,51 @@ export async function installApkNative(uriStr: string): Promise<ApkInstallResult
     };
   }
 }
+
+export interface DeviceMediaPhoto {
+  id: string;
+  uri: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  width: number;
+  height: number;
+}
+
+export interface DeviceDocumentItem {
+  id: string;
+  uri: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  modifiedAt: number;
+}
+
+export function isNativeDeviceMediaBrowserAvailable(): boolean {
+  return Boolean(nativeMod && typeof nativeMod.listDevicePhotos === 'function');
+}
+
+export async function listDevicePhotosNative(limit = 72): Promise<DeviceMediaPhoto[]> {
+  if (!nativeMod || typeof nativeMod.listDevicePhotos !== 'function') {
+    return [];
+  }
+  try {
+    const rows = await nativeMod.listDevicePhotos(limit);
+    return Array.isArray(rows) ? (rows as DeviceMediaPhoto[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listDeviceDocumentsNative(limit = 45): Promise<DeviceDocumentItem[]> {
+  if (!nativeMod || typeof nativeMod.listDeviceDocuments !== 'function') {
+    return [];
+  }
+  try {
+    const rows = await nativeMod.listDeviceDocuments(limit);
+    return Array.isArray(rows) ? (rows as DeviceDocumentItem[]) : [];
+  } catch {
+    return [];
+  }
+}

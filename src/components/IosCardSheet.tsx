@@ -20,8 +20,8 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MailThemeTokens } from '../theme/tokens';
 
-// Authentic critically-damped iOS UIPresentationController spring (silky open, zero wobble)
-const IOS_SHEET_OPEN_SPRING = { damping: 32, stiffness: 380, mass: 0.92 } as const;
+// Authentic critically-damped iOS 26 UIPresentationController spring (silky open, zero wobble)
+const IOS_SHEET_OPEN_SPRING = { damping: 30, stiffness: 410, mass: 0.85 } as const;
 const IOS_SHEET_CLOSE_EASE = Easing.bezier(0.32, 0.72, 0, 1);
 
 interface IosCardSheetProps {
@@ -36,7 +36,7 @@ interface IosCardSheetProps {
   children: React.ReactNode;
 }
 
-export const IosCardSheet: React.FC<IosCardSheetProps> = ({
+const IosCardSheetInner: React.FC<IosCardSheetProps> = ({
   visible,
   theme,
   backgroundColor,
@@ -76,8 +76,6 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
     onDismiss();
   }, [onDismiss]);
 
-  // Single-fire edge-triggered open/close animation:
-  // NEVER re-runs when `mounted` flips `false -> true` or when Android keyboard resizes `screenH`!
   useEffect(() => {
     if (visible && !wasVisibleRef.current) {
       wasVisibleRef.current = true;
@@ -88,7 +86,7 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
       backdropOpacity.value = 0;
       const raf = requestAnimationFrame(() => {
         translateY.value = withSpring(0, IOS_SHEET_OPEN_SPRING);
-        backdropOpacity.value = withTiming(1, { duration: 240, easing: IOS_SHEET_CLOSE_EASE });
+        backdropOpacity.value = withTiming(1, { duration: 220, easing: IOS_SHEET_CLOSE_EASE });
       });
       return () => cancelAnimationFrame(raf);
     }
@@ -97,13 +95,13 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
       wasVisibleRef.current = false;
       if (mountedRef.current && !dismissingRef.current) {
         dismissingRef.current = true;
-        backdropOpacity.value = withTiming(0, { duration: 200, easing: IOS_SHEET_CLOSE_EASE });
+        backdropOpacity.value = withTiming(0, { duration: 190, easing: IOS_SHEET_CLOSE_EASE });
         if (parentRecession) {
-          parentRecession.value = withTiming(0, { duration: 220, easing: IOS_SHEET_CLOSE_EASE });
+          parentRecession.value = withTiming(0, { duration: 210, easing: IOS_SHEET_CLOSE_EASE });
         }
         translateY.value = withTiming(
           screenHRef.current,
-          { duration: 240, easing: IOS_SHEET_CLOSE_EASE },
+          { duration: 220, easing: IOS_SHEET_CLOSE_EASE },
           (finished) => {
             if (finished) {
               runOnJS(finishCloseUnmount)();
@@ -118,13 +116,13 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
   const dismissAnimated = useCallback(() => {
     if (dismissingRef.current) return;
     dismissingRef.current = true;
-    backdropOpacity.value = withTiming(0, { duration: 190, easing: IOS_SHEET_CLOSE_EASE });
+    backdropOpacity.value = withTiming(0, { duration: 180, easing: IOS_SHEET_CLOSE_EASE });
     if (parentRecession) {
-      parentRecession.value = withTiming(0, { duration: 220, easing: IOS_SHEET_CLOSE_EASE });
+      parentRecession.value = withTiming(0, { duration: 210, easing: IOS_SHEET_CLOSE_EASE });
     }
     translateY.value = withTiming(
       screenH,
-      { duration: 230, easing: IOS_SHEET_CLOSE_EASE },
+      { duration: 215, easing: IOS_SHEET_CLOSE_EASE },
       (finished) => {
         if (finished) {
           runOnJS(notifyParentDismiss)();
@@ -155,13 +153,13 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
     })
     .onEnd((ev) => {
       if (ev.translationY > 100 || ev.velocityY > 620) {
-        backdropOpacity.value = withTiming(0, { duration: 170, easing: IOS_SHEET_CLOSE_EASE });
+        backdropOpacity.value = withTiming(0, { duration: 165, easing: IOS_SHEET_CLOSE_EASE });
         if (parentRecession) {
-          parentRecession.value = withTiming(0, { duration: 200, easing: IOS_SHEET_CLOSE_EASE });
+          parentRecession.value = withTiming(0, { duration: 190, easing: IOS_SHEET_CLOSE_EASE });
         }
         translateY.value = withTiming(
           screenH,
-          { duration: 210, easing: IOS_SHEET_CLOSE_EASE },
+          { duration: 200, easing: IOS_SHEET_CLOSE_EASE },
           (finished) => {
             if (finished) {
               runOnJS(notifyParentDismiss)();
@@ -170,7 +168,7 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
         );
       } else {
         translateY.value = withSpring(0, IOS_SHEET_OPEN_SPRING);
-        backdropOpacity.value = withTiming(1, { duration: 180 });
+        backdropOpacity.value = withTiming(1, { duration: 170 });
         if (parentRecession) {
           parentRecession.value = withSpring(1, IOS_SHEET_OPEN_SPRING);
         }
@@ -202,7 +200,7 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
             borderColor:
               theme.mode === 'dark'
                 ? 'rgba(255,255,255,0.20)'
-                : 'rgba(0,0,0,0.08)',
+                : 'rgba(0,0,0,0.09)',
           },
           cardStyle,
         ]}
@@ -248,6 +246,8 @@ export const IosCardSheet: React.FC<IosCardSheetProps> = ({
 
   return content;
 };
+
+export const IosCardSheet = React.memo(IosCardSheetInner);
 
 const styles = StyleSheet.create({
   portalRoot: {

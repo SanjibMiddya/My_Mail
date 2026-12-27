@@ -1,0 +1,12 @@
+# Keep Jakarta Mail, Eclipse Angus Mail & Activation providers intact in R8 Release builds!
+-keep class jakarta.mail.** { *; }
+-keep class jakarta.activation.** { *; }
+-keep class org.eclipse.angus.** { *; }
+-keep class com.sun.mail.** { *; }
+-keep class expo.modules.angusmail.** { *; }
+-dontwarn jakarta.mail.**
+-dontwarn jakarta.activation.**
+-dontwarn org.eclipse.angus.**
+-dontwarn java.awt.**
+-dontwarn javax.security.sasl.**
+-dontwarn javax.naming.**

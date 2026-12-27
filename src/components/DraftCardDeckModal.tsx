@@ -8,10 +8,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  FadeIn,
+  FadeOut,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -21,7 +22,9 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import type { ComposeDraft, MailAccount } from '../types/mail';
+import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
+import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { SfMailIcon } from './SfMailIcons';
 
 
@@ -121,7 +124,7 @@ const SwipeableDraftCard: React.FC<{
               hitSlop={10}
               style={[styles.miniCircle, { backgroundColor: closeBg }]}
             >
-              <Ionicons name="close" size={17} color={theme.textPrimary} />
+              <SfMailIcon name="close" size={17} color={theme.textPrimary} />
             </Pressable>
 
             <Text
@@ -164,7 +167,7 @@ const SwipeableDraftCard: React.FC<{
   );
 };
 
-export const DraftCardDeckModal: React.FC<Props> = ({
+const DraftCardDeckModalInner: React.FC<Props> = ({
   visible,
   drafts,
   accounts,
@@ -189,15 +192,19 @@ export const DraftCardDeckModal: React.FC<Props> = ({
       visible={visible}
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={onCloseToInbox}
     >
-      <View style={[styles.deckRoot, { paddingTop: insets.top + 14 }]}>
+      <Animated.View entering={FadeIn.duration(190)} exiting={FadeOut.duration(150)} style={styles.deckRoot}>
+        <LiquidGlassBackdrop
+          groupId="mail_draft_deck"
+          style={styles.deckRoot}
+        >
         <ScrollView
           overScrollMode="never"
           contentContainerStyle={[
             styles.deckScroll,
-            { paddingBottom: insets.bottom + 94 },
+            { paddingTop: insets.top + 14, paddingBottom: insets.bottom + 94 },
           ]}
           showsVerticalScrollIndicator={false}
         >
@@ -215,14 +222,14 @@ export const DraftCardDeckModal: React.FC<Props> = ({
           >
             <View style={styles.miniTopRow}>
               <View style={[styles.miniCircle, { backgroundColor: closeBg }]}>
-                <Ionicons name="chevron-back" size={16} color={theme.textPrimary} />
+                <SfMailIcon name="chevron-back" size={16} color={theme.textPrimary} />
               </View>
               <View style={{ flexDirection: 'row', gap: 6 }}>
                 <View style={[styles.miniPill, { backgroundColor: closeBg }]}>
                   <Text style={[styles.miniPillText, { color: theme.textPrimary }]}>Select</Text>
                 </View>
                 <View style={[styles.miniCircle, { backgroundColor: closeBg }]}>
-                  <Ionicons name="ellipsis-horizontal" size={15} color={theme.textPrimary} />
+                  <SfMailIcon name="ellipsis-horizontal" size={15} color={theme.textPrimary} />
                 </View>
               </View>
             </View>
@@ -238,17 +245,17 @@ export const DraftCardDeckModal: React.FC<Props> = ({
 
             <View style={styles.miniCatsRow}>
               <View style={[styles.miniCatActive, { backgroundColor: theme.accentBlue }]}>
-                <Ionicons name="person" size={11} color="#FFFFFF" />
+                <SfMailIcon name="person" size={11} color="#FFFFFF" />
                 <Text style={styles.miniCatText}>Primary</Text>
               </View>
               <View style={[styles.miniCatIcon, { backgroundColor: closeBg }]}>
-                <Ionicons name="cart" size={11} color={theme.textSecondary} />
+                <SfMailIcon name="cart" size={11} color={theme.textSecondary} />
               </View>
               <View style={[styles.miniCatIcon, { backgroundColor: closeBg }]}>
-                <Ionicons name="chatbubble-ellipses" size={11} color={theme.textSecondary} />
+                <SfMailIcon name="chatbubble-ellipses" size={11} color={theme.textSecondary} />
               </View>
               <View style={[styles.miniCatIcon, { backgroundColor: closeBg }]}>
-                <Ionicons name="megaphone" size={11} color={theme.textSecondary} />
+                <SfMailIcon name="megaphone" size={11} color={theme.textSecondary} />
               </View>
             </View>
 
@@ -291,6 +298,10 @@ export const DraftCardDeckModal: React.FC<Props> = ({
             <Text style={styles.swipeHint}>Swipe a draft left or right to delete</Text>
           )}
         </ScrollView>
+        </LiquidGlassBackdrop>
+
+        <ProgressiveEdgeScrim theme={theme} edge="top" height={insets.top + 36} surfaceColor="#000000" groupId="mail_draft_deck" />
+        <ProgressiveEdgeScrim theme={theme} edge="bottom" height={insets.bottom + 84} surfaceColor="#000000" groupId="mail_draft_deck" />
 
         {/* Floating 3D Liquid Glass Bottom Bar (Done + New Message) */}
         <View
@@ -299,7 +310,7 @@ export const DraftCardDeckModal: React.FC<Props> = ({
         >
           <AppleGlassCapsule
             theme={theme}
-            useNativeBackdrop={false}
+            groupId="mail_draft_deck"
             borderRadius={22}
             interactive
             onPress={onCloseToInbox}
@@ -314,7 +325,7 @@ export const DraftCardDeckModal: React.FC<Props> = ({
           {onComposeNew && (
             <AppleGlassCircleButton
               theme={theme}
-              useNativeBackdrop={false}
+              groupId="mail_draft_deck"
               size={44}
               active
               onPress={() => {
@@ -326,10 +337,12 @@ export const DraftCardDeckModal: React.FC<Props> = ({
             </AppleGlassCircleButton>
           )}
         </View>
-      </View>
+      </Animated.View>
     </Modal>
   );
 };
+
+export const DraftCardDeckModal = React.memo(DraftCardDeckModalInner);
 
 const styles = StyleSheet.create({
   deckRoot: {
@@ -369,7 +382,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  miniPillText: { fontSize: 13, fontWeight: '600' },
+  miniPillText: { fontSize: 13, fontWeight: '600', includeFontPadding: false },
   miniInboxTitle: { fontSize: 26, fontWeight: '700', letterSpacing: -0.4, marginBottom: 10 },
   miniCatsRow: { flexDirection: 'row', gap: 6, marginBottom: 12 },
   miniCatActive: {
@@ -380,7 +393,7 @@ const styles = StyleSheet.create({
     height: 26,
     borderRadius: 13,
   },
-  miniCatText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '600' },
+  miniCatText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '600', includeFontPadding: false },
   miniCatIcon: {
     width: 36,
     height: 26,
@@ -438,5 +451,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
 });
+
 
 

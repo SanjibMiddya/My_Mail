@@ -1,4 +1,7 @@
+import { AppState } from 'react-native';
 import { create } from 'zustand';
+import { notifyIncomingMessages } from '../services/notificationService';
+import { detectOtpsForMessagesBatch } from '../services/otpDetectionService';
 import {
   DEFAULT_SMART_MAILBOXES,
   getDatabaseHealth,
@@ -36,6 +39,7 @@ import { scheduleSnoozeReminderNotification } from '../services/notificationServ
 import { deleteAccountSecret } from '../services/secureVault';
 import {
   loadMessageBodyCached,
+  setOnBodiesCachedListener,
   startIdleMonitoring,
   stopIdleMonitoring,
   syncAllAccounts,
@@ -171,6 +175,15 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
       set({ initialized: true });
       const { accounts } = get();
       if (accounts.length > 0) {
+        // 0) Live-sync cached bodies from background prefetch into store (debounced 400ms)
+        let cacheRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+        setOnBodiesCachedListener(() => {
+          if (cacheRefreshTimer) clearTimeout(cacheRefreshTimer);
+          cacheRefreshTimer = setTimeout(() => {
+            void get().refreshLocalState().catch(() => {});
+          }, 400);
+        });
+
         // 1) Pre-warm per-account INBOX RAM buckets so opening Shriram/Gmail from Mailboxes is 0ms!
         void Promise.allSettled(
           accounts.map(async (acc) => {
@@ -185,10 +198,36 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
           })
         );
 
-        // 2) Start real-time IMAP IDLE listeners
+        // 2) Start real-time IMAP IDLE listeners (with live OTP detection & notification!)
+        const idleNotifiedIds = new Set<string>();
+        void queryMessages(
+          { kind: 'smart', smartId: 'unread', title: 'Unread' },
+          { limit: 60 }
+        )
+          .then((existing) => {
+            for (const m of existing) idleNotifiedIds.add(m.id);
+          })
+          .catch(() => {});
+
         void startIdleMonitoring(
-          () => {
-            void get().refreshLocalState();
+          (accountId, folderName) => {
+            void (async () => {
+              await get().refreshLocalState();
+              if (folderName.toUpperCase() === 'INBOX') {
+                const unreadRows = await queryMessages(
+                  { kind: 'folder', accountId, folderFullName: folderName, title: 'Inbox' },
+                  { unreadOnly: true, limit: 20 }
+                ).catch(() => []);
+                const fresh = unreadRows.filter((m) => !idleNotifiedIds.has(m.id));
+                for (const m of fresh) idleNotifiedIds.add(m.id);
+                if (fresh.length > 0) {
+                  await detectOtpsForMessagesBatch(fresh).catch(() => {});
+                  if (AppState.currentState !== 'active') {
+                    await notifyIncomingMessages(fresh).catch(() => {});
+                  }
+                }
+              }
+            })();
           },
           (accountId, state) => {
             set((prev) => ({
@@ -479,7 +518,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
           : state.messages,
       }));
       if (wasUnread || !preview?.bodyLoaded) {
-        void get().refreshLocalState();
+        setTimeout(() => { void get().refreshLocalState(); }, 500);
       }
     } catch (err) {
       set({
@@ -626,5 +665,6 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
     await get().refreshLocalState();
   },
 }));
+
 
 

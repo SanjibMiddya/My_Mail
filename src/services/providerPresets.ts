@@ -187,6 +187,18 @@ export function suggestHostsFromEmail(email: string): {
   if (domain === 'zoho.in' || domain === 'zohomail.in') {
     return { imapHost: 'imap.zoho.in', smtpHost: 'smtp.zoho.in', ewsUrl: '' };
   }
+  if (
+    domain === 'shriramfinance.me' ||
+    domain === 'shriramfinance.in' ||
+    domain === 'shriramgi.com' ||
+    domain === 'shriram.com'
+  ) {
+    return {
+      imapHost: 'shriramfinance.icewarpcloud.in',
+      smtpHost: 'shriramfinance.icewarpcloud.in',
+      ewsUrl: '',
+    };
+  }
   if (domain.includes('.')) {
     return {
       imapHost: `mail.${domain}`,
@@ -196,5 +208,6 @@ export function suggestHostsFromEmail(email: string): {
   }
   return { imapHost: '', smtpHost: '', ewsUrl: '' };
 }
+
 
 

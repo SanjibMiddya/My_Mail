@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import { getDatabase, getMessageById } from './database';
+import { getDatabase, getMessagesByIds } from './database';
 import type {
   ComposeAttachment,
   ComposeDraft,
@@ -87,10 +87,47 @@ export async function queryThreadMessages(
 
   const ids = Array.from(idSet);
   if (ids.length === 0) return [];
-  const loaded = await Promise.all(ids.map((id) => getMessageById(id)));
-  return loaded
-    .filter((m): m is MailMessage => m !== null)
-    .sort((a, b) => a.receivedAt - b.receivedAt);
+  const loaded = await getMessagesByIds(ids);
+
+  // Deduplicate cross-folder IMAP/Gmail copies (e.g. INBOX + [Gmail]/All Mail + [Gmail]/Important)
+  // while preserving genuinely distinct replies in a thread!
+  const rankCopy = (m: MailMessage): number => {
+    let score = 0;
+    if ((m.folderName || '').toUpperCase() === 'INBOX') score += 100;
+    if (m.bodyLoaded) score += 40;
+    if (m.textHtml && m.textHtml.length > 0) score += 20;
+    if (m.textPlain && m.textPlain.length > 0) score += 10;
+    return score;
+  };
+
+  const dedupByMsgId = new Map<string, MailMessage>();
+  const dedupByFingerprint = new Map<string, MailMessage>();
+  const pickBetter = (prev: MailMessage, next: MailMessage): MailMessage =>
+    rankCopy(next) > rankCopy(prev) ? next : prev;
+
+  for (const m of loaded) {
+    const cleanMid = (m.messageId || '').trim().replace(/^<|>$/g, '').toLowerCase();
+    const timeBucket = Math.floor((m.receivedAt || 0) / 5000);
+    const snipHead = (m.snippet || m.textPlain || '').replace(/\s+/g, ' ').trim().slice(0, 64).toLowerCase();
+    const fp = `${(m.fromEmail || '').trim().toLowerCase()}|${timeBucket}|${normalizeThreadSubj(m.subject || '')}|${snipHead}`;
+
+    if (cleanMid) {
+      const prev = dedupByMsgId.get(cleanMid);
+      const winner = prev ? pickBetter(prev, m) : m;
+      dedupByMsgId.set(cleanMid, winner);
+      const prevFp = dedupByFingerprint.get(fp);
+      dedupByFingerprint.set(fp, prevFp ? pickBetter(prevFp, winner) : winner);
+    } else {
+      const prevFp = dedupByFingerprint.get(fp);
+      dedupByFingerprint.set(fp, prevFp ? pickBetter(prevFp, m) : m);
+    }
+  }
+
+  const uniqueMap = new Map<string, MailMessage>();
+  for (const m of dedupByFingerprint.values()) {
+    uniqueMap.set(m.id, m);
+  }
+  return Array.from(uniqueMap.values()).sort((a, b) => a.receivedAt - b.receivedAt);
 }
 
 export async function purgeEmptyLocalDrafts(): Promise<void> {
@@ -109,12 +146,13 @@ export async function purgeEmptyLocalDrafts(): Promise<void> {
 
 export async function markAttachmentDownloaded(
   attachmentId: string,
-  localPath: string
+  localPath: string,
+  userOpened = true
 ): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
-    'UPDATE attachments SET local_path = ?, downloaded = 1 WHERE id = ?;',
-    [localPath, attachmentId]
+    'UPDATE attachments SET local_path = ?, downloaded = 1, user_opened = CASE WHEN ? = 1 THEN 1 ELSE user_opened END WHERE id = ?;',
+    [localPath, userOpened ? 1 : 0, attachmentId]
   );
 }
 
@@ -404,5 +442,6 @@ export async function setSettingValue(key: string, value: string): Promise<void>
     [key, value]
   );
 }
+
 
 

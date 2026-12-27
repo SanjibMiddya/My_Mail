@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
+import Animated, {
+  FadeIn,
+  FadeOut,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import type { MailThemeTokens } from '../theme/tokens';
 import { AppleGlassCapsule } from './AppleMailGlass';
 
@@ -42,7 +51,7 @@ interface Props {
 
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 
-export const AppLockOverlay: React.FC<Props> = ({
+const AppLockOverlayInner: React.FC<Props> = ({
   visible,
   theme,
   groupId = 'mail_boxes',
@@ -52,6 +61,10 @@ export const AppLockOverlay: React.FC<Props> = ({
 }) => {
   const [pinEntry, setPinEntry] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const shakeX = useSharedValue(0);
+  const shakeStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: shakeX.value }],
+  }));
 
   const promptBiometric = useCallback(async () => {
     try {
@@ -107,16 +120,27 @@ export const AppLockOverlay: React.FC<Props> = ({
       } else {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         setErrorMsg('Incorrect PIN');
-        setTimeout(() => setPinEntry(''), 250);
+        shakeX.value = withSequence(
+          withTiming(-12, { duration: 48 }),
+          withTiming(12, { duration: 48 }),
+          withTiming(-9, { duration: 44 }),
+          withTiming(9, { duration: 44 }),
+          withSpring(0, { damping: 18, stiffness: 420 })
+        );
+        setTimeout(() => setPinEntry(''), 280);
       }
     }
   };
 
   return (
-    <View style={[styles.overlay, { backgroundColor: theme.canvas }]}>
+    <Animated.View
+      entering={FadeIn.duration(200)}
+      exiting={FadeOut.duration(180)}
+      style={[styles.overlay, { backgroundColor: theme.canvas }]}
+    >
       <View style={styles.headerBlock}>
         <View style={[styles.lockCircle, { backgroundColor: 'rgba(10,132,255,0.16)' }]}>
-          <Ionicons name="lock-closed" size={32} color={theme.accentBlue} />
+          <SfMailIcon name="lock-closed" size={32} color={theme.accentBlue} />
         </View>
         <Text style={[styles.title, { color: theme.textPrimary }]}>My Mail Locked</Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
@@ -126,7 +150,7 @@ export const AppLockOverlay: React.FC<Props> = ({
 
       {pinEnabled && (
         <>
-          <View style={styles.dotsRow}>
+          <Animated.View style={[styles.dotsRow, shakeStyle]}>
             {[0, 1, 2, 3].map((idx) => (
               <View
                 key={idx}
@@ -140,7 +164,7 @@ export const AppLockOverlay: React.FC<Props> = ({
                 ]}
               />
             ))}
-          </View>
+          </Animated.View>
 
           {errorMsg ? (
             <Text style={[styles.errText, { color: theme.destructiveRed }]}>{errorMsg}</Text>
@@ -164,7 +188,7 @@ export const AppLockOverlay: React.FC<Props> = ({
                 ]}
               >
                 {k === 'del' ? (
-                  <Ionicons name="backspace-outline" size={24} color={theme.textPrimary} />
+                  <SfMailIcon name="backspace-outline" size={24} color={theme.textPrimary} />
                 ) : (
                   <Text style={[styles.keyText, { color: theme.textPrimary }]}>{k}</Text>
                 )}
@@ -185,15 +209,17 @@ export const AppLockOverlay: React.FC<Props> = ({
           style={styles.bioBtn}
           contentStyle={styles.bioContent}
         >
-          <Ionicons name="finger-print" size={22} color={theme.accentBlue} />
+          <SfMailIcon name="finger-print" size={22} color={theme.accentBlue} />
           <Text style={[styles.bioText, { color: theme.accentBlue }]}>
             Unlock with Biometrics
           </Text>
         </AppleGlassCapsule>
       )}
-    </View>
+    </Animated.View>
   );
 };
+
+export const AppLockOverlay = React.memo(AppLockOverlayInner);
 
 const styles = StyleSheet.create({
   overlay: {
@@ -251,3 +277,4 @@ const styles = StyleSheet.create({
   },
   bioText: { fontSize: 15.5, fontWeight: '600' },
 });
+

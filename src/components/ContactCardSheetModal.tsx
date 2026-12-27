@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { FlatList, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SfMailIcon } from './SfMailIcons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { Extrapolation, FadeIn, FadeOut, LinearTransition, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { getSenderMailStats, type SenderMailStats } from '../db/database';
 import {
@@ -86,7 +86,7 @@ const PROGRESSIVE_BLUR_BANDS = [
   { height: 34, blur: 16, opacity: 0.230 },
 ] as const;
 
-export const ContactCardSheetModal: React.FC<Props> = ({
+const ContactCardSheetModalInner: React.FC<Props> = ({
   visible,
   contact,
   theme,
@@ -109,6 +109,12 @@ export const ContactCardSheetModal: React.FC<Props> = ({
   const [linkResults, setLinkResults] = useState<SyncedContactEntry[]>([]);
   const [glassLiveTrack, setGlassLiveTrack] = useState(false);
   const [posterIsLowRes, setPosterIsLowRes] = useState(false);
+  const [posterLoaded, setPosterLoaded] = useState(false);
+  const lastContactRef = React.useRef<ContactCardTarget | null>(contact);
+  if (contact) {
+    lastContactRef.current = contact;
+  }
+  const activeContact = contact ?? lastContactRef.current;
   const posterScrollY = useSharedValue(0);
   const onPosterScroll = useAnimatedScrollHandler({
     onScroll: (ev) => {
@@ -120,9 +126,9 @@ export const ContactCardSheetModal: React.FC<Props> = ({
   }));
 
   const isDark = theme.mode === 'dark';
-  const email = (contact?.email ?? '').trim().toLowerCase();
-  const formattedFallbackName = contact
-    ? formatSenderDisplayName(contact.name, contact.email)
+  const email = (activeContact?.email ?? '').trim().toLowerCase();
+  const formattedFallbackName = activeContact
+    ? formatSenderDisplayName(activeContact.name, activeContact.email)
     : 'Contact';
   const displayName = (deviceInfo?.name || formattedFallbackName || email || 'Contact').trim();
 
@@ -134,9 +140,10 @@ export const ContactCardSheetModal: React.FC<Props> = ({
     setShowLinkPicker(false);
     setPosterIdx(0);
     setPosterIsLowRes(false);
+    setPosterLoaded(false);
     posterScrollY.value = 0;
     setGlassLiveTrack(true);
-    const settleTimer = setTimeout(() => setGlassLiveTrack(false), 900);
+    const settleTimer = setTimeout(() => setGlassLiveTrack(false), 380);
     setMailStats(null);
 
     const initialHit = lookupSyncedContact(contact.email, contact.name);
@@ -192,7 +199,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
   }, [showLinkPicker, linkQuery]);
 
   const posterCandidates: AvatarCandidate[] = useMemo(() => {
-    if (!contact) return [];
+    if (!activeContact) return [];
     const base = buildAvatarCandidates(email, displayName, mailStats?.extractedPhones);
     const out: AvatarCandidate[] = [...base];
     // Prepend live-resolved device contact photos at highest priority (after custom photo!)
@@ -220,11 +227,12 @@ export const ContactCardSheetModal: React.FC<Props> = ({
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contact, email, displayName, deviceInfo, mailStats?.extractedPhones, gravatarUri, customTick]);
+  }, [activeContact, email, displayName, deviceInfo, mailStats?.extractedPhones, gravatarUri, customTick]);
 
   useEffect(() => {
     setPosterIdx(0);
     setPosterIsLowRes(false);
+    setPosterLoaded(false);
   }, [email, deviceInfo?.photoUri, customTick]);
 
   // Merge ALL Device Contact phone numbers + email-signature phone numbers cleanly (BEFORE any early return!)
@@ -251,18 +259,8 @@ export const ContactCardSheetModal: React.FC<Props> = ({
     return out;
   }, [deviceInfo?.phones, mailStats?.extractedPhones]);
 
-  if (!contact) {
-    return (
-      <IosCardSheet
-        visible={false}
-        theme={theme}
-        backgroundColor={theme.sheetGrouped}
-        showGrabber={false}
-        onDismiss={onClose}
-      >
-        <View />
-      </IosCardSheet>
-    );
+  if (!activeContact) {
+    return null;
   }
 
   const activePoster = posterCandidates[posterIdx] ?? null;
@@ -323,6 +321,10 @@ export const ContactCardSheetModal: React.FC<Props> = ({
   const isBrandWeb = activePoster?.kind === 'brand_web';
   const isBrandPoster = isBrandApp || isBrandWeb;
   const hasPhotoPoster = Boolean(activePoster && !isBrandPoster);
+  const uriLooksLowRes = Boolean(
+    activePoster?.uri && activePoster.uri.toLowerCase().endsWith('/photo')
+  );
+  const effectiveLowRes = posterIsLowRes || uriLooksLowRes;
 
 
   return (
@@ -353,16 +355,16 @@ export const ContactCardSheetModal: React.FC<Props> = ({
             <View style={[styles.posterHero, { height: POSTER_HEIGHT }]}>
               {hasPhotoPoster && activePoster ? (
                 <>
-                  {posterIsLowRes ? (
+                  {effectiveLowRes ? (
                     <>
-                      {/* Crisp Circular Avatar Mode for low-res 96px Android contact thumbnails (ZERO pixel blur!) */}
+                      {/* Crisp Circular Avatar Mode for low-res 96px Android contact thumbnails (ZERO stretch flash!) */}
                       <LinearGradient
                         colors={
                           isDark
-                            ? [hexToRgba(posterAccent, 0.42), hexToRgba(posterAccent, 0.16), sheetBg]
-                            : [hexToRgba(posterAccent, 0.26), hexToRgba(posterAccent, 0.10), sheetBg]
+                            ? [hexToRgba(posterAccent, 0.48), hexToRgba(posterAccent, 0.20), sheetBg]
+                            : [hexToRgba(posterAccent, 0.30), hexToRgba(posterAccent, 0.12), sheetBg]
                         }
-                        locations={[0, 0.48, 1]}
+                        locations={[0, 0.50, 1]}
                         style={StyleSheet.absoluteFill}
                       />
                       <ExpoImage
@@ -392,6 +394,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                             onError={() => {
                               markAvatarUriFailed(activePoster.uri);
                               setPosterIsLowRes(false);
+                              setPosterLoaded(false);
                               setPosterIdx((i) => i + 1);
                             }}
                             style={{ width: 124, height: 124, borderRadius: 62 }}
@@ -401,7 +404,26 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                     </>
                   ) : (
                     <>
-                      {/* Base Razor-Sharp HD Portrait (face/glasses/hair remain 100% pure!) */}
+                      {/* Instant Frame-0 Color + Initials Backdrop underneath (ZERO blank black flash while decoding!) */}
+                      {!posterLoaded && (
+                        <>
+                          <LinearGradient
+                            colors={
+                              isDark
+                                ? [hexToRgba(posterAccent, 0.72), hexToRgba(posterAccent, 0.34), sheetBg]
+                                : [hexToRgba(posterAccent, 0.48), hexToRgba(posterAccent, 0.20), sheetBg]
+                            }
+                            locations={[0, 0.56, 1]}
+                            style={StyleSheet.absoluteFill}
+                          />
+                          <View style={styles.monogramCenter}>
+                            <Text style={[styles.monogramText, { fontFamily: SF_FONT.displayBold }]}>
+                              {initialsOf(displayName)}
+                            </Text>
+                          </View>
+                        </>
+                      )}
+                      {/* Base Razor-Sharp HD Portrait (hidden until verified >180px -> ZERO blurry stretch jump!) */}
                       <ExpoImage
                         source={{ uri: activePoster.uri }}
                         cachePolicy="memory-disk"
@@ -412,34 +434,38 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                           const h = ev.source?.height ?? 0;
                           if (w > 0 && h > 0 && Math.max(w, h) <= 180) {
                             setPosterIsLowRes(true);
+                            return;
                           }
+                          setPosterLoaded(true);
                           setGlassLiveTrack(true);
                           setTimeout(() => setGlassLiveTrack(false), 350);
                         }}
                         onError={() => {
                           markAvatarUriFailed(activePoster.uri);
+                          setPosterLoaded(false);
                           setPosterIdx((i) => i + 1);
                         }}
-                        style={StyleSheet.absoluteFill}
+                        style={[StyleSheet.absoluteFill, { opacity: posterLoaded ? 1 : 0 }]}
                       />
 
                       {/* Gentle Constant-Radius Bokeh Fade strictly inside bottom 160px */}
-                      {PROGRESSIVE_BLUR_BANDS.map((band) => (
-                        <View
-                          key={band.height}
-                          pointerEvents="none"
-                          style={[styles.blurBandWrap, { height: band.height }]}
-                        >
-                          <ExpoImage
-                            source={{ uri: activePoster.uri }}
-                            cachePolicy="memory-disk"
-                            contentFit="cover"
-                            contentPosition="top"
-                            blurRadius={band.blur}
-                            style={[styles.blurBandImg, { height: POSTER_HEIGHT, opacity: band.opacity }]}
-                          />
-                        </View>
-                      ))}
+                      {posterLoaded &&
+                        PROGRESSIVE_BLUR_BANDS.map((band) => (
+                          <View
+                            key={band.height}
+                            pointerEvents="none"
+                            style={[styles.blurBandWrap, { height: band.height }]}
+                          >
+                            <ExpoImage
+                              source={{ uri: activePoster.uri }}
+                              cachePolicy="memory-disk"
+                              contentFit="cover"
+                              contentPosition="top"
+                              blurRadius={band.blur}
+                              style={[styles.blurBandImg, { height: POSTER_HEIGHT, opacity: band.opacity }]}
+                            />
+                          </View>
+                        ))}
                     </>
                   )}
 
@@ -620,8 +646,8 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                     { backgroundColor: pressed ? theme.sheetCardPressed : theme.sheetCard },
                   ]}
                 >
-                  <Ionicons name="mail" size={21} color={theme.accentBlue} />
-                  <Text style={[styles.quickLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
+                  <SfMailIcon name="mail" size={21} color={theme.accentBlue} />
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.quickLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
                     Mail
                   </Text>
                 </Pressable>
@@ -639,8 +665,8 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                     },
                   ]}
                 >
-                  <Ionicons name="call" size={21} color={theme.accentBlue} />
-                  <Text style={[styles.quickLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
+                  <SfMailIcon name="call" size={21} color={theme.accentBlue} />
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.quickLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
                     Call
                   </Text>
                 </Pressable>
@@ -658,8 +684,8 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                     },
                   ]}
                 >
-                  <Ionicons name="logo-whatsapp" size={21} color="#25D366" />
-                  <Text style={[styles.quickLabel, { color: '#25D366', fontFamily: SF_FONT.semibold }]}>
+                  <SfMailIcon name="logo-whatsapp" size={21} color="#25D366" />
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.quickLabel, { color: '#25D366', fontFamily: SF_FONT.semibold }]}>
                     WhatsApp
                   </Text>
                 </Pressable>
@@ -676,8 +702,8 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                       { backgroundColor: pressed ? theme.sheetCardPressed : theme.sheetCard },
                     ]}
                   >
-                    <Ionicons name="search" size={21} color={theme.accentBlue} />
-                    <Text style={[styles.quickLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
+                    <SfMailIcon name="search" size={21} color={theme.accentBlue} />
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.quickLabel, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
                       All Mail
                     </Text>
                   </Pressable>
@@ -694,7 +720,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                       { backgroundColor: pressed ? theme.sheetCardPressed : theme.sheetCard },
                     ]}
                   >
-                    <Ionicons
+                    <SfMailIcon
                       name={isVip ? 'star' : 'star-outline'}
                       size={21}
                       color={isVip ? '#FFCC00' : theme.accentBlue}
@@ -712,12 +738,12 @@ export const ContactCardSheetModal: React.FC<Props> = ({
               </View>
 
               {copiedBanner && (
-                <View style={[styles.copiedPill, { backgroundColor: 'rgba(48,209,88,0.16)' }]}>
-                  <Ionicons name="checkmark-circle" size={16} color={theme.successGreen} />
+                <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} layout={LinearTransition.springify().damping(24).stiffness(300)} style={[styles.copiedPill, { backgroundColor: 'rgba(48,209,88,0.16)' }]}>
+                  <SfMailIcon name="checkmark-circle" size={16} color={theme.successGreen} />
                   <Text style={{ color: theme.successGreen, fontSize: 13, fontFamily: SF_FONT.semibold }}>
                     Copied to clipboard
                   </Text>
-                </View>
+                </Animated.View>
               )}
 
               {contactsDiag.permissionStatus !== 'granted' && (
@@ -725,7 +751,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                   onPress={() => {
                     void Haptics.selectionAsync();
                     void syncDeviceContactsCache(true).then(() =>
-                      resolveContactLiveAsync(email, contact.name, mailStats?.extractedPhones)
+                      resolveContactLiveAsync(email, activeContact.name, mailStats?.extractedPhones)
                     ).then((hit) => {
                       if (hit) {
                         setDeviceInfo(hit);
@@ -744,7 +770,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                         Allow Contacts Sync for Photos & Details
                       </Text>
                     </View>
-                    <Ionicons name="sync-outline" size={19} color={theme.accentBlue} />
+                    <SfMailIcon name="sync-outline" size={19} color={theme.accentBlue} />
                   </View>
                 </Pressable>
               )}
@@ -774,10 +800,10 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                         </View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                           <Pressable onPress={() => handleWhatsApp(ph.number)} hitSlop={8}>
-                            <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
+                            <SfMailIcon name="logo-whatsapp" size={20} color="#25D366" />
                           </Pressable>
                           <Pressable onPress={() => handleCall(ph.number)} hitSlop={8}>
-                            <Ionicons name="call-outline" size={20} color={theme.accentBlue} />
+                            <SfMailIcon name="call-outline" size={20} color={theme.accentBlue} />
                           </Pressable>
                         </View>
                       </Pressable>
@@ -811,7 +837,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                           {em}
                         </Text>
                       </View>
-                      <Ionicons name="copy-outline" size={18} color={theme.textTertiary} />
+                      <SfMailIcon name="copy-outline" size={18} color={theme.textTertiary} />
                     </Pressable>
                     {idx < allEmails.length - 1 && (
                       <View style={[styles.sep, { backgroundColor: theme.separator }]} />
@@ -838,7 +864,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                           {deviceInfo.birthday}
                         </Text>
                       </View>
-                      <Ionicons name="gift-outline" size={19} color={theme.textTertiary} />
+                      <SfMailIcon name="gift-outline" size={19} color={theme.textTertiary} />
                     </View>
                   ) : null}
 
@@ -852,7 +878,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                             {[deviceInfo.jobTitle, deviceInfo.company].filter(Boolean).join(' · ')}
                           </Text>
                         </View>
-                        <Ionicons name="briefcase-outline" size={19} color={theme.textTertiary} />
+                        <SfMailIcon name="briefcase-outline" size={19} color={theme.textTertiary} />
                       </View>
                     </>
                   ) : null}
@@ -873,7 +899,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                           <Text style={[styles.fieldTag, { color: theme.textSecondary }]}>address</Text>
                           <Text style={[styles.fieldVal, { color: theme.textPrimary }]}>{addr}</Text>
                         </View>
-                        <Ionicons name="location-outline" size={19} color={theme.accentBlue} />
+                        <SfMailIcon name="location-outline" size={19} color={theme.accentBlue} />
                       </Pressable>
                     </View>
                   ))}
@@ -894,7 +920,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                             {url}
                           </Text>
                         </View>
-                        <Ionicons name="globe-outline" size={18} color={theme.accentBlue} />
+                        <SfMailIcon name="globe-outline" size={18} color={theme.accentBlue} />
                       </Pressable>
                     </View>
                   ))}
@@ -914,7 +940,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                             {im.username}
                           </Text>
                         </View>
-                        <Ionicons name="chatbubble-outline" size={18} color={theme.textTertiary} />
+                        <SfMailIcon name="chatbubble-outline" size={18} color={theme.textTertiary} />
                       </Pressable>
                     </View>
                   ))}
@@ -943,7 +969,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                     <Text style={[styles.fieldVal, { color: theme.textPrimary, fontFamily: SF_FONT.medium }]}>
                       {mailStats
                         ? `${mailStats.totalCount} message${mailStats.totalCount === 1 ? '' : 's'} · ${mailStats.unreadCount} unread`
-                        : 'Synced mailbox sender'}
+                        : 'Loading activity...'}
                     </Text>
                     {mailStats?.latestSubject ? (
                       <Text
@@ -983,7 +1009,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                       {deviceInfo ? `Linked to "${deviceInfo.name}" · Change` : 'Link to Saved Phone Contact'}
                     </Text>
                   </View>
-                  <Ionicons name="person-circle-outline" size={20} color={theme.accentBlue} />
+                  <SfMailIcon name="person-circle-outline" size={20} color={theme.accentBlue} />
                 </Pressable>
                 {isEmailManuallyLinked(email) && (
                   <>
@@ -1004,7 +1030,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                       <Text style={[styles.fieldVal, { color: theme.flagOrange, fontFamily: SF_FONT.medium }]}>
                         Unlink Phone Contact
                       </Text>
-                      <Ionicons name="unlink-outline" size={18} color={theme.flagOrange} />
+                      <SfMailIcon name="unlink-outline" size={18} color={theme.flagOrange} />
                     </Pressable>
                   </>
                 )}
@@ -1024,7 +1050,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                       <Text style={[styles.fieldVal, { color: theme.accentBlue, fontFamily: SF_FONT.medium }]}>
                         Remove Custom Photo
                       </Text>
-                      <Ionicons name="refresh-outline" size={18} color={theme.accentBlue} />
+                      <SfMailIcon name="refresh-outline" size={18} color={theme.accentBlue} />
                     </Pressable>
                   </>
                 )}
@@ -1092,14 +1118,21 @@ export const ContactCardSheetModal: React.FC<Props> = ({
               liveTrack={glassLiveTrack}
               borderRadius={18}
               interactive={false}
-              style={{ height: 34, paddingHorizontal: 14 }}
+              style={{
+                height: 34,
+                paddingHorizontal: 14,
+                backgroundColor:
+                  hasPhotoPoster && posterLoaded && !effectiveLowRes
+                    ? 'rgba(0, 0, 0, 0.36)'
+                    : undefined,
+              }}
               contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
             >
               <Text
                 style={[
                   styles.badgeText,
                   {
-                    color: posterControlInk,
+                    color: hasPhotoPoster && posterLoaded && !effectiveLowRes ? '#FFFFFF' : posterControlInk,
                     fontFamily: SF_FONT.semibold,
                   },
                 ]}
@@ -1116,7 +1149,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                 size={36}
                 onPress={() => setShowPhotoPicker(true)}
               >
-                <Ionicons name="camera-outline" size={18} color={posterControlInk} />
+                <SfMailIcon name="camera-outline" size={18} color={posterControlInk} />
               </AppleGlassCircleButton>
               <AppleGlassCircleButton
                 theme={theme}
@@ -1125,7 +1158,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                 size={36}
                 onPress={onClose}
               >
-                <Ionicons name="close" size={20} color={posterControlInk} />
+                <SfMailIcon name="close" size={20} color={posterControlInk} />
               </AppleGlassCircleButton>
             </View>
           </View>
@@ -1241,109 +1274,124 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                 ) : null}
               </View>
             </View>
-            <ScrollView overScrollMode="never" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 32 }}>
-              <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
-                {linkResults.length === 0 ? (
-                  <View style={{ padding: 16, gap: 10 }}>
-                    <Text style={{ color: theme.textPrimary, fontSize: 14.5, fontFamily: SF_FONT.medium }}>
-                      No matching contacts found ({contactsDiag.totalContacts} synced).
-                    </Text>
-                    <Text style={{ color: theme.textSecondary, fontSize: 12.5, lineHeight: 18 }}>
-                      Status: {contactsDiag.permissionStatus}
-                      {contactsDiag.lastError ? ` · Error: ${contactsDiag.lastError}` : ''}
-                      {contactsDiag.totalContacts === 0
-                        ? '\nOn Xiaomi / HyperOS: open App Permissions → Contacts and set to \"Always allow\" (not \"Return blank info\").'
-                        : ''}
-                    </Text>
-                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 2 }}>
-                      <Pressable
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          void syncDeviceContactsCache(true).then(() =>
-                            searchAllDeviceContactsForLinking(linkQuery, 30)
-                          ).then((rows) => {
-                            setLinkResults(rows);
-                            setCustomTick((t) => t + 1);
-                          });
-                        }}
-                        style={[styles.diagActionBtn, { backgroundColor: theme.accentBlue }]}
-                      >
-                        <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontFamily: SF_FONT.semibold }}>
-                          Retry Sync
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          void Linking.openSettings().catch(() => {});
-                        }}
-                        style={[styles.diagActionBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)' }]}
-                      >
-                        <Text style={{ color: theme.textPrimary, fontSize: 13.5, fontFamily: SF_FONT.semibold }}>
-                          App Permissions
-                        </Text>
-                      </Pressable>
-                    </View>
+            <FlatList
+              data={linkResults}
+              keyExtractor={(c, idx) => `${c.contactId || c.name}_${idx}`}
+              overScrollMode="never"
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={14}
+              maxToRenderPerBatch={12}
+              removeClippedSubviews={Platform.OS === 'android'}
+              contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 76 }}
+              ListEmptyComponent={
+                <View style={[styles.card, { backgroundColor: theme.sheetCard, padding: 16, gap: 10 }]}>
+                  <Text style={{ color: theme.textPrimary, fontSize: 14.5, fontFamily: SF_FONT.medium }}>
+                    No matching contacts found ({contactsDiag.totalContacts} synced).
+                  </Text>
+                  <Text style={{ color: theme.textSecondary, fontSize: 12.5, lineHeight: 18 }}>
+                    Status: {contactsDiag.permissionStatus}
+                    {contactsDiag.lastError ? ` · Error: ${contactsDiag.lastError}` : ''}
+                    {contactsDiag.totalContacts === 0
+                      ? '\nOn Xiaomi / HyperOS: open App Permissions → Contacts and set to "Always allow" (not "Return blank info").'
+                      : ''}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 2 }}>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void syncDeviceContactsCache(true).then(() =>
+                          searchAllDeviceContactsForLinking(linkQuery, 30)
+                        ).then((rows) => {
+                          setLinkResults(rows);
+                          setCustomTick((t) => t + 1);
+                        });
+                      }}
+                      style={[styles.diagActionBtn, { backgroundColor: theme.accentBlue }]}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontFamily: SF_FONT.semibold }}>
+                        Retry Sync
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void Linking.openSettings().catch(() => {});
+                      }}
+                      style={[styles.diagActionBtn, { backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)' }]}
+                    >
+                      <Text style={{ color: theme.textPrimary, fontSize: 13.5, fontFamily: SF_FONT.semibold }}>
+                        App Permissions
+                      </Text>
+                    </Pressable>
                   </View>
-                ) : (
-                  linkResults.map((c, idx) => (
-                    <View key={`${c.contactId || c.name}_${idx}`}>
-                      <Pressable
-                        onPress={() => {
-                          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                          setShowLinkPicker(false);
-                          void linkEmailToDeviceContact(email, c).then((full) => {
-                            setDeviceInfo(full);
-                            setCustomTick((t) => t + 1);
-                          });
+                </View>
+              }
+              renderItem={({ item: c, index: idx }) => (
+                <View
+                  style={{
+                    backgroundColor: theme.sheetCard,
+                    borderTopLeftRadius: idx === 0 ? 18 : 0,
+                    borderTopRightRadius: idx === 0 ? 18 : 0,
+                    borderBottomLeftRadius: idx === linkResults.length - 1 ? 18 : 0,
+                    borderBottomRightRadius: idx === linkResults.length - 1 ? 18 : 0,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                      setShowLinkPicker(false);
+                      void linkEmailToDeviceContact(email, c).then((full) => {
+                        setDeviceInfo(full);
+                        setCustomTick((t) => t + 1);
+                      });
+                    }}
+                    style={({ pressed }) => [
+                      styles.infoRow,
+                      pressed && { backgroundColor: theme.sheetCardPressed },
+                    ]}
+                  >
+                    {c.photoUri ? (
+                      <ExpoImage
+                        source={{ uri: c.photoUri }}
+                        cachePolicy="memory-disk"
+                        style={{ width: 38, height: 38, borderRadius: 19 }}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <View
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 19,
+                          backgroundColor: hashAvatarColor(c.name),
+                          alignItems: 'center',
+                          justifyContent: 'center',
                         }}
-                        style={({ pressed }) => [
-                          styles.infoRow,
-                          pressed && { backgroundColor: theme.sheetCardPressed },
-                        ]}
                       >
-                        {c.photoUri ? (
-                          <ExpoImage
-                            source={{ uri: c.photoUri }}
-                            style={{ width: 38, height: 38, borderRadius: 19 }}
-                            contentFit="cover"
-                          />
-                        ) : (
-                          <View
-                            style={{
-                              width: 38,
-                              height: 38,
-                              borderRadius: 19,
-                              backgroundColor: hashAvatarColor(c.name),
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
-                              {initialsOf(c.name)}
-                            </Text>
-                          </View>
-                        )}
-                        <View style={{ flex: 1 }}>
-                          <Text numberOfLines={1} style={[styles.fieldVal, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-                            {c.name}
-                          </Text>
-                          <Text numberOfLines={1} style={{ fontSize: 12.5, color: theme.textSecondary }}>
-                            {c.phones.length > 0
-                              ? `${c.phones[0]!.number}${c.phones.length > 1 ? ` · +${c.phones.length - 1} more` : ''}`
-                              : c.email || 'Saved Contact'}
-                          </Text>
-                        </View>
-                        <Ionicons name="link-outline" size={18} color={theme.accentBlue} />
-                      </Pressable>
-                      {idx < linkResults.length - 1 && (
-                        <View style={[styles.sep, { backgroundColor: theme.separator }]} />
-                      )}
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                          {initialsOf(c.name)}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={[styles.fieldVal, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
+                        {c.name}
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontSize: 12.5, color: theme.textSecondary }}>
+                        {c.phones.length > 0
+                          ? `${c.phones[0]!.number}${c.phones.length > 1 ? ` · +${c.phones.length - 1} more` : ''}`
+                          : c.email || 'Saved Contact'}
+                      </Text>
                     </View>
-                  ))
-                )}
-              </View>
-            </ScrollView>
+                    <SfMailIcon name="link-outline" size={18} color={theme.accentBlue} />
+                  </Pressable>
+                  {idx < linkResults.length - 1 && (
+                    <View style={[styles.sep, { backgroundColor: theme.separator }]} />
+                  )}
+                </View>
+              )}
+            />
             </View>
             </LiquidGlassBackdrop>
             <ProgressiveEdgeScrim
@@ -1360,7 +1408,7 @@ export const ContactCardSheetModal: React.FC<Props> = ({
                 size={34}
                 onPress={() => setShowLinkPicker(false)}
               >
-                <Ionicons name="close" size={18} color={theme.textPrimary} />
+                <SfMailIcon name="close" size={18} color={theme.textPrimary} />
               </AppleGlassCircleButton>
             </View>
           </View>
@@ -1369,6 +1417,8 @@ export const ContactCardSheetModal: React.FC<Props> = ({
     </IosCardSheet>
   );
 };
+
+export const ContactCardSheetModal = React.memo(ContactCardSheetModalInner);
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
@@ -1501,6 +1551,7 @@ const styles = StyleSheet.create({
   badgeText: {
     fontSize: 13,
     fontWeight: '600',
+    includeFontPadding: false,
   },
   bodyPad: {
     paddingHorizontal: 16,
@@ -1519,10 +1570,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 5,
   },
-  quickLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
+  quickLabel: { fontSize: 10.5, fontWeight: '600', letterSpacing: -0.2, textAlign: 'center', includeFontPadding: false },
   copiedPill: {
     alignSelf: 'center',
     flexDirection: 'row',
@@ -1593,4 +1641,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 });
+
 

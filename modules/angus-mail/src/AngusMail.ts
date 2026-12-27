@@ -163,6 +163,7 @@ interface NativeAngusMailModule {
     uids: number[]
   ): Promise<Array<{ uid: number; isSeen: boolean; isFlagged: boolean; isAnswered: boolean; isDeleted: boolean }>>;
   fetchMessageBody(config: MailAccountConfig, folderName: string, uid: number): Promise<MailBodyResult>;
+  fetchMessageBodies?(config: MailAccountConfig, folderName: string, uids: number[]): Promise<MailBodyResult[]>;
   downloadAttachment(
     config: MailAccountConfig,
     folderName: string,
@@ -252,3 +253,4 @@ export function addIdleStateListener(listener: (event: IdleStateEvent) => void):
   }
   return nativeAngusMail.addListener('onIdleState', listener);
 }
+

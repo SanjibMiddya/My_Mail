@@ -1,6 +1,9 @@
 package expo.modules.liquidglass
 
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioManager
@@ -43,6 +46,7 @@ import kotlin.math.min
 internal object LiquidGlassRegistry {
   private val backdrops = HashMap<String, WeakReference<LiquidGlassBackdropView>>()
   private val surfaces = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassSurfaceView>>>()
+  private val bridges = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassMorphBridgeView>>>()
 
   val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
   val lumaHandler: Handler by lazy {
@@ -83,11 +87,21 @@ internal object LiquidGlassRegistry {
     surfaces[groupId]?.removeAll { it.get() == null || it.get() === surface }
   }
 
+  @Synchronized
+  fun registerBridge(groupId: String, bridge: LiquidGlassMorphBridgeView) {
+    val list = bridges.getOrPut(groupId) { CopyOnWriteArrayList() }
+    list.removeAll { it.get() == null || it.get() === bridge }
+    list.add(WeakReference(bridge))
+  }
+
+  @Synchronized
+  fun unregisterBridge(groupId: String, bridge: LiquidGlassMorphBridgeView) {
+    bridges[groupId]?.removeAll { it.get() == null || it.get() === bridge }
+  }
+
   fun notifySurfaces(groupId: String) {
-    val list = surfaces[groupId] ?: return
-    for (ref in list) {
-      ref.get()?.notifyBackdropUpdated()
-    }
+    surfaces[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
+    bridges[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
   }
 }
 
@@ -176,45 +190,69 @@ half4 main(float2 fragCoord) {
     col = mix(col, reflCol, half(clamp(reflBand * 0.36, 0.0, 0.36)));
   }
 
-  // 4. Vibrancy saturation boost + crystal-clear frost
+  // 4. Vibrancy saturation boost + optical crystal body
   float luma = dot(float3(col), float3(0.2126, 0.7152, 0.0722));
   float3 vibrant = clamp(mix(float3(luma), float3(col), uVibrancy), 0.0, 1.0);
   col = half3(vibrant);
 
-  float3 frostBase = uDark > 0.5 ? float3(0.08, 0.10, 0.14) : float3(0.97, 0.98, 1.0);
-  // Keep pill pure crystal glass over white/light media (ZERO dark grey adaptBoost veil!)
-  float adaptBoost = 0.0;
-  float adaptFrost = clamp(uFrost + adaptBoost, 0.0, 0.68);
+  float3 frostBase = uDark > 0.5 ? float3(0.08, 0.10, 0.14) : float3(0.95, 0.965, 0.988);
+  float adaptFrost = clamp(uFrost, 0.0, 0.68);
   col = mix(col, half3(frostBase), half(adaptFrost));
 
-  // 5. Luminous bright colored glass tint
+  // 5. True 3D Chromatic vs Neutral Glass Tint (ZERO white-washout in Light Mode, RICH sapphire depth on Blue pills!)
+  float tintChroma = max(uTintColor.r, max(uTintColor.g, uTintColor.b)) - min(uTintColor.r, min(uTintColor.g, uTintColor.b));
   if (uTintColor.a > 0.001) {
-    float ta = clamp(uTintColor.a, 0.0, 0.92);
-    float3 tinted = mix(float3(col), uTintColor.rgb, ta) + uTintColor.rgb * (luma * 0.18);
-    col = half3(clamp(tinted, 0.0, 1.0));
+    float ta = clamp(uTintColor.a, 0.0, 0.94);
+    if (tintChroma > 0.18) {
+      // Chromatic glass (e.g. Apple Blue Done/Send/Filter): rich saturated 3D jewel core + glass luminance
+      float3 deepTint = uTintColor.rgb * (uDark > 0.5 ? 0.92 : 0.88);
+      float3 tinted = mix(float3(col) * 0.65, deepTint, ta) + uTintColor.rgb * (luma * 0.08);
+      col = half3(clamp(tinted, 0.0, 1.0));
+    } else {
+      // Neutral dark/light glass: NEVER add +white*luma washout over white canvas!
+      float3 tinted = mix(float3(col), uTintColor.rgb, ta);
+      col = half3(clamp(tinted, 0.0, 1.0));
+    }
   }
 
-  // 6. Uniform crisp iOS 26 360-deg glass rim + subtle balanced Fresnel luster
-  float2 lightDir = normalize(float2(-0.42, -0.91));
-  float ndl = dot(n, lightDir);
+  // 6. True 3D Elevated iOS 26/27 Convex Dome + Fresnel Bevel + Light-Mode Optical Depth (SKIPPED for edge blur scrims!)
+  if (uRefract > 0.001 || uReflect > 0.001) {
+    float2 lightDir = normalize(float2(-0.36, -0.93));
+    float ndl = dot(n, lightDir);
+    float2 uv = p / max(halfSize, float2(1.0));
 
-  float rimOutline = smoothstep(1.85, 0.0, distInside);
-  float rimBand = smoothstep(3.6, 0.0, distInside);
-  float topSpec = pow(max(ndl, 0.0), 1.8) * rimBand;
-  float botSpec = pow(max(-ndl, 0.0), 2.2) * rimBand * 0.48;
-  float evenRim = rimOutline * (uDark > 0.5 ? 0.30 : 0.54);
+    float rimOutline = smoothstep(2.0, 0.0, distInside);
+    float rimBand = smoothstep(5.2, 0.0, distInside);
+    float topSpec = pow(max(ndl, 0.0), 1.6) * rimBand;
+    float botSpec = pow(max(-ndl, 0.0), 2.1) * rimBand * 0.42;
 
-  float2 uv = p / max(halfSize, float2(1.0));
-  float diagSheen = smoothstep(0.65, -0.55, dot(uv, lightDir)) * (uDark > 0.5 ? 0.045 : 0.10);
+    // 3D Convex Dome gradient: subtle vertical glass thickness so pills visibly lift off pure #FFFFFF & #000000!
+    float domeGrad = clamp(-uv.y * 0.5 + 0.5, 0.0, 1.0);
+    if (uDark < 0.5 && tintChroma <= 0.18) {
+      // Light mode neutral crystal lens: whisper-cool bottom-to-top refraction shading so white-on-white pops in 3D!
+      float lightDepth = (1.0 - domeGrad) * 0.048 + smoothstep(6.5, 0.0, distInside) * 0.032;
+      col = half3(max(float3(col) - float3(lightDepth * 1.08, lightDepth * 1.02, lightDepth * 0.88), float3(0.0)));
+      // Micro cool-slate refractive edge contour around outer 1.4px so glass rim is crisp against white canvas
+      float outerContour = smoothstep(1.6, 0.0, distInside) * (0.14 + max(-ndl, 0.0) * 0.09);
+      col = half3(mix(float3(col), float3(0.55, 0.60, 0.70), outerContour));
+    }
 
-  float innerShadow = smoothstep(7.5, 0.0, distInside) * max(-ndl, 0.0) * (uDark > 0.5 ? 0.10 : 0.05);
-  col *= half(1.0 - innerShadow);
+    // 3D Bottom inner refraction shadow (gives tactile rounded pillow thickness)
+    float innerShadow = smoothstep(9.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.22 : (uDark > 0.5 ? 0.16 : 0.09));
+    col *= half(1.0 - innerShadow);
 
-  float spec = evenRim
-    + topSpec * (uDark > 0.5 ? 0.26 : 0.36)
-    + botSpec * (uDark > 0.5 ? 0.14 : 0.20)
-    + diagSheen;
-  col = clamp(col + half3(spec), half3(0.0), half3(1.0));
+    // Top-left luminous dome reflection + 360-deg Fresnel rim
+    float topDome = pow(domeGrad, 2.2) * (tintChroma > 0.18 ? 0.16 : (uDark > 0.5 ? 0.075 : 0.06));
+    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.42 : (uDark > 0.5 ? 0.36 : 0.44));
+    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.10 : (uDark > 0.5 ? 0.055 : 0.05));
+
+    float spec = evenRim
+      + topSpec * (tintChroma > 0.18 ? 0.38 : (uDark > 0.5 ? 0.30 : 0.38))
+      + botSpec * (tintChroma > 0.18 ? 0.16 : (uDark > 0.5 ? 0.16 : 0.14))
+      + topDome
+      + diagSheen;
+    col = clamp(col + half3(spec), half3(0.0), half3(1.0));
+  }
 
   return half4(col * half(alpha), half(alpha));
 }
@@ -338,7 +376,7 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
     rec.drawRenderNode(bg)
     node.endRecording()
     if (pillBlurEffect == null) {
-      val bPx = 1.75f * resources.displayMetrics.density
+      val bPx = 2.4f * resources.displayMetrics.density
       pillBlurEffect = RenderEffect.createBlurEffect(bPx, bPx, Shader.TileMode.CLAMP)
       node.setRenderEffect(pillBlurEffect)
     }
@@ -361,7 +399,7 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
     rec.drawRenderNode(bg)
     node.endRecording()
     if (cardBlurEffect == null) {
-      val bPx = 2.4f * resources.displayMetrics.density
+      val bPx = 6.0f * resources.displayMetrics.density
       cardBlurEffect = RenderEffect.createBlurEffect(bPx, bPx, Shader.TileMode.CLAMP)
       node.setRenderEffect(cardBlurEffect)
     }
@@ -990,6 +1028,16 @@ class LiquidGlassBackdropModule : Module() {
       AppUpdaterHelper.installApk(ctx, uriStr)
     }
 
+    AsyncFunction("listDevicePhotos") { limit: Int ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any>>()
+      DeviceMediaHelper.listDevicePhotos(ctx, limit)
+    }
+
+    AsyncFunction("listDeviceDocuments") { limit: Int ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any>>()
+      DeviceMediaHelper.listDeviceDocuments(ctx, limit)
+    }
+
     View(LiquidGlassBackdropView::class) {
       Prop("groupId") { view: LiquidGlassBackdropView, groupId: String ->
         view.groupId = groupId
@@ -1033,3 +1081,464 @@ class LiquidGlassSurfaceModule : Module() {
   }
 }
 
+/**
+ * iOS 27 Pure Liquid Glass Metaball Bridge AGSL Fragment Shader (120Hz):
+ * - Single-pass analytic SDF union of Pill A + Detaching Circle/Pill B using Cubic Smooth-Min (`sminCubic`).
+ * - As `uProgress` moves 0 -> 1, a genuine liquid meniscus neck stretches between Shape A & Shape B,
+ *   seamlessly transitioning from crystal glass (A) into translucent tinted glass (B, e.g. Apple Red)
+ *   right through the liquid neck, then pinching cleanly with surface tension!
+ * - Analytic finite-difference normals on the merged metaball field wrap optical refraction,
+ *   RGB chromatic dispersion, 360-deg Fresnel specular rim, AND high-floating elevation shadows
+ *   continuously around the entire liquid bridge!
+ */
+private const val LIQUID_GLASS_BRIDGE_AGSL = """
+uniform shader uBackdrop;
+uniform float2 uSize;
+uniform float4 uRectA;      // centerX, centerY, halfW, halfH (in px)
+uniform float uRadiusA;
+uniform float4 uRectB;      // centerX, centerY, halfW, halfH (in px)
+uniform float uRadiusB;
+uniform float uSmoothK;     // liquid metaball neck radius in px
+uniform float uDark;
+uniform float4 uTintA;      // r, g, b, alpha
+uniform float4 uTintB;      // r, g, b, alpha
+uniform float uRefract;
+uniform float uFrost;
+
+float sdRoundRect(float2 p, float2 b, float r) {
+  float2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+// Cubic polynomial smooth-minimum returning (distance, blendFactor h in [0..1] from A to B)
+float2 sminCubic(float a, float b, float k) {
+  if (k <= 0.001) {
+    return (a < b) ? float2(a, 0.0) : float2(b, 1.0);
+  }
+  float h = max(k - abs(a - b), 0.0) / k;
+  float m = h * h * h * 0.5;
+  float s = m * k * (1.0 / 3.0);
+  return (a < b) ? float2(a - s, m) : float2(b - s, 1.0 - m);
+}
+
+float2 evalField(float2 pos) {
+  float dA = sdRoundRect(pos - uRectA.xy, uRectA.zw, uRadiusA);
+  float dB = sdRoundRect(pos - uRectB.xy, uRectB.zw, uRadiusB);
+  return sminCubic(dA, dB, uSmoothK);
+}
+
+half4 main(float2 fragCoord) {
+  float2 safeSize = max(uSize, float2(2.0));
+  float2 maxCoord = safeSize - float2(1.0);
+
+  float2 res = evalField(fragCoord);
+  float d = res.x;
+  float h = clamp(res.y, 0.0, 1.0);
+
+  // High-floating iOS 27 elevated drop shadow + soft tinted ambient glow directly under merged metaball!
+  float2 shadowPos = fragCoord - float2(0.0, 10.0);
+  float2 shRes = evalField(shadowPos);
+  float shD = shRes.x;
+  float shH = clamp(shRes.y, 0.0, 1.0);
+
+  float outerShadow = smoothstep(26.0, -4.0, shD);
+  float shadowAlpha = outerShadow * outerShadow * (uDark > 0.5 ? 0.52 : 0.22);
+  float3 shadowRgb = mix(
+    float3(0.0, 0.0, 0.0),
+    uTintB.rgb * (uDark > 0.5 ? 0.45 : 0.55),
+    shH * clamp(uTintB.a * 1.4, 0.0, 0.72)
+  );
+
+  float glassAlpha = smoothstep(1.0, -0.85, d);
+  if (glassAlpha < 0.002) {
+    if (shadowAlpha < 0.002) return half4(0.0);
+    return half4(half3(shadowRgb * shadowAlpha), half(shadowAlpha));
+  }
+
+  float distInside = max(-d, 0.0);
+
+  // Analytic gradient normal across the unified metaball bridge
+  float eps = 1.15;
+  float gx = evalField(fragCoord + float2(eps, 0.0)).x - evalField(fragCoord - float2(eps, 0.0)).x;
+  float gy = evalField(fragCoord + float2(0.0, eps)).x - evalField(fragCoord - float2(0.0, eps)).x;
+  float2 grad = float2(gx, gy);
+  float gradLen = length(grad);
+  float2 n = gradLen > 0.001 ? (grad / gradLen) : float2(0.0, -1.0);
+
+  float rimWidth = 20.0;
+  float rimRamp = smoothstep(rimWidth, 0.0, distInside);
+  float edgeGuard = smoothstep(0.0, 3.0, distInside);
+
+  // Convex optical lens refraction + subtle center magnification
+  float bendPx = pow(rimRamp, 2.0) * rimWidth * 0.62 * uRefract * edgeGuard;
+  float2 sampleCoord = fragCoord - n * bendPx;
+
+  // RGB chromatic dispersion along liquid curved bevel
+  float dispPx = 0.052 * rimRamp * rimRamp * rimWidth * uRefract * edgeGuard;
+  float2 cG = clamp(sampleCoord, float2(1.0), maxCoord);
+  half3 col;
+  if (dispPx > 0.14) {
+    float2 cR = clamp(sampleCoord - n * dispPx, float2(1.0), maxCoord);
+    float2 cB = clamp(sampleCoord + n * dispPx, float2(1.0), maxCoord);
+    col = half3(
+      uBackdrop.eval(cR).r,
+      uBackdrop.eval(cG).g,
+      uBackdrop.eval(cB).b
+    );
+  } else {
+    col = uBackdrop.eval(cG).rgb;
+  }
+
+  // Vibrancy + high-floating crystal frost
+  float luma = dot(float3(col), float3(0.2126, 0.7152, 0.0722));
+  float3 vibrant = clamp(mix(float3(luma), float3(col), 1.32), 0.0, 1.0);
+  float3 frostBase = uDark > 0.5 ? float3(0.11, 0.12, 0.16) : float3(0.98, 0.99, 1.0);
+  float3 glassCol = mix(vibrant, frostBase, clamp(uFrost, 0.0, 0.62));
+
+  // Seamless color transfer across the liquid bridge (A tint -> B tint!)
+  float4 blendedTint = mix(uTintA, uTintB, smoothstep(0.08, 0.92, h));
+  float bChroma = max(blendedTint.r, max(blendedTint.g, blendedTint.b)) - min(blendedTint.r, min(blendedTint.g, blendedTint.b));
+  if (blendedTint.a > 0.001) {
+    float ta = clamp(blendedTint.a, 0.0, 0.94);
+    if (bChroma > 0.18) {
+      glassCol = clamp(mix(glassCol * 0.68, blendedTint.rgb * 0.90, ta) + blendedTint.rgb * (luma * 0.08), 0.0, 1.0);
+    } else {
+      glassCol = clamp(mix(glassCol, blendedTint.rgb, ta), 0.0, 1.0);
+    }
+  }
+
+  // 360-deg iOS 27 Fresnel specular bevel rim + top dome highlight + subtle bottom bounce
+  float2 lightDir = normalize(float2(-0.32, -0.94));
+  float ndl = dot(n, lightDir);
+  float rimOutline = smoothstep(2.1, 0.0, distInside);
+  float rimBand = smoothstep(4.6, 0.0, distInside);
+  float topSpec = pow(max(ndl, 0.0), 1.7) * rimBand;
+  float botSpec = pow(max(-ndl, 0.0), 2.0) * rimBand * 0.55;
+  float evenRim = rimOutline * (uDark > 0.5 ? 0.38 : 0.68);
+  float innerShadow = smoothstep(8.5, 0.0, distInside) * max(-ndl, 0.0) * (uDark > 0.5 ? 0.12 : 0.06);
+  glassCol *= (1.0 - innerShadow);
+
+  float spec = evenRim + topSpec * (uDark > 0.5 ? 0.34 : 0.48) + botSpec * (uDark > 0.5 ? 0.16 : 0.24);
+  glassCol = clamp(glassCol + float3(spec), 0.0, 1.0);
+
+  // Premultiplied alpha composite of glass over high-floating shadow
+  float outA = glassAlpha + shadowAlpha * (1.0 - glassAlpha);
+  float3 outRgb = glassCol * glassAlpha + shadowRgb * shadowAlpha * (1.0 - glassAlpha);
+  return half4(half3(outRgb), half(outA));
+}
+"""
+
+class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  var groupId: String = "mail_reader"
+    set(value) {
+      if (field == value) return
+      LiquidGlassRegistry.unregisterBridge(field, this)
+      field = value
+      effectDirty = true
+      lastBackdropVersion = -1L
+      if (isAttachedToWindow) {
+        LiquidGlassRegistry.registerBridge(field, this)
+        invalidate()
+      }
+    }
+
+  var isDark: Boolean = true
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  private var bridgeAnimator: ValueAnimator? = null
+
+  var expanded: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      animateTo(if (value) 1f else 0f)
+    }
+
+  var progress: Float = 0f
+    set(value) {
+      val c = value.coerceIn(0f, 1.15f)
+      if (abs(field - c) > 0.0005f) {
+        field = c
+        effectDirty = true
+        invalidate()
+      }
+    }
+
+  private fun animateTo(target: Float) {
+    bridgeAnimator?.cancel()
+    val start = progress
+    val anim = ValueAnimator.ofFloat(start, target).apply {
+      duration = if (target > start) 440L else 320L
+      interpolator = if (target > start) OvershootInterpolator(1.05f) else DecelerateInterpolator(1.6f)
+      addUpdateListener { va ->
+        progress = (va.animatedValue as Float)
+      }
+    }
+    bridgeAnimator = anim
+    anim.start()
+  }
+
+  var pillWidthDp: Float = 152f
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  var pillHeightDp: Float = 46f
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  var bubbleSizeDp: Float = 46f
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  var splitGapDp: Float = 14f
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  var tintColorA: String = ""
+    set(value) { if (field != value) { field = value; parseColor(value, tintA); effectDirty = true; invalidate() } }
+
+  var tintAlphaA: Float = 0.16f
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  var tintColorB: String = "#FF3B30"
+    set(value) { if (field != value) { field = value; parseColor(value, tintB); effectDirty = true; invalidate() } }
+
+  var tintAlphaB: Float = 0.62f
+    set(value) { if (field != value) { field = value; effectDirty = true; invalidate() } }
+
+  private val tintA = FloatArray(3)
+  private val tintB = floatArrayOf(1f, 0.23f, 0.19f)
+
+  private var runtimeShader: RuntimeShader? = null
+  private var effectNode: RenderNode? = null
+  private var hasEffectAttached = false
+  private var effectDirty = true
+  private var lastBackdropVersion = -1L
+  private var lastW = -1
+  private var lastH = -1
+  private var pendingInvalidation = false
+  private var isDrawing = false
+
+  private val mSurf = Matrix()
+  private val mSurfInv = Matrix()
+  private val mBg = Matrix()
+  private val mBgToSurf = Matrix()
+  private val surfVals = FloatArray(9)
+  private val lastSurfVals = FloatArray(9) { Float.NaN }
+
+  private val fbPaintA = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val fbPaintB = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val fbRect = RectF()
+
+  init {
+    setWillNotDraw(false)
+    clipToOutline = false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      try {
+        runtimeShader = RuntimeShader(LIQUID_GLASS_BRIDGE_AGSL)
+        effectNode = RenderNode("LiquidGlassMorphBridge")
+      } catch (_: Throwable) {
+        runtimeShader = null
+        effectNode = null
+      }
+    }
+  }
+
+  private fun parseColor(hex: String, out: FloatArray) {
+    if (hex.isBlank()) { out[0] = 0f; out[1] = 0f; out[2] = 0f; return }
+    try {
+      val c = Color.parseColor(hex)
+      out[0] = Color.red(c) / 255f
+      out[1] = Color.green(c) / 255f
+      out[2] = Color.blue(c) / 255f
+    } catch (_: Throwable) {}
+  }
+
+  fun notifyBackdropUpdated() {
+    if (!isAttachedToWindow || visibility != VISIBLE || pendingInvalidation) return
+    pendingInvalidation = true
+    postInvalidateOnAnimation()
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    effectDirty = true
+    lastBackdropVersion = -1L
+    lastSurfVals.fill(Float.NaN)
+    LiquidGlassRegistry.registerBridge(groupId, this)
+    invalidate()
+  }
+
+  override fun onDetachedFromWindow() {
+    bridgeAnimator?.cancel()
+    bridgeAnimator = null
+    LiquidGlassRegistry.unregisterBridge(groupId, this)
+    super.onDetachedFromWindow()
+  }
+
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun drawNativeBridge(canvas: Canvas, backdropView: LiquidGlassBackdropView) {
+    val shader = runtimeShader ?: return
+    val node = effectNode ?: return
+    val srcNode = backdropView.getOrUpdatePillBlurNode()
+    if (srcNode == null || !srcNode.hasDisplayList() || width <= 2 || height <= 2) {
+      drawFallbackBridge(canvas)
+      return
+    }
+
+    mSurf.reset()
+    transformMatrixToGlobal(mSurf)
+    if (!mSurf.invert(mSurfInv)) return
+    mBg.reset()
+    backdropView.transformMatrixToGlobal(mBg)
+    mBgToSurf.set(mSurfInv)
+    mBgToSurf.preConcat(mBg)
+    mBgToSurf.getValues(surfVals)
+
+    var matrixChanged = width != lastW || height != lastH
+    if (!matrixChanged) {
+      for (i in 0 until 9) {
+        if (abs(surfVals[i] - lastSurfVals[i]) > 0.0008f) { matrixChanged = true; break }
+      }
+    }
+    val bgVer = backdropView.backdropVersion
+    val backdropChanged = bgVer != lastBackdropVersion
+
+    if (!matrixChanged && !backdropChanged && !effectDirty && hasEffectAttached && node.hasDisplayList()) {
+      canvas.drawRenderNode(node)
+      return
+    }
+
+    if (matrixChanged || backdropChanged || !node.hasDisplayList()) {
+      node.setPosition(0, 0, width, height)
+      node.setClipToBounds(false)
+      val rec = node.beginRecording(width, height)
+      rec.drawColor(if (isDark) Color.rgb(10, 12, 16) else Color.rgb(245, 245, 248))
+      rec.concat(mBgToSurf)
+      rec.scale(2.0f, 2.0f)
+      rec.drawRenderNode(srcNode)
+      node.endRecording()
+      lastW = width
+      lastH = height
+      System.arraycopy(surfVals, 0, lastSurfVals, 0, 9)
+      lastBackdropVersion = bgVer
+    }
+
+    val dens = resources.displayMetrics.density
+    val padLeft = 18f * dens
+    val p = progress.coerceIn(0f, 1.15f)
+    val pClamped = p.coerceIn(0f, 1f)
+
+    // Left main capsule A stays anchored cleanly; Bubble B emerges out the right edge through a liquid bridge!
+    val pillH = pillHeightDp * dens
+    val bubD = bubbleSizeDp * dens
+    val halfH = pillH * 0.5f
+    val cy = halfH + 6f * dens
+
+    // Capsule A smoothly contracts slightly as Bubble B detaches (classic Apple surface-volume conservation!)
+    val baseW = pillWidthDp * dens
+    val currW = baseW - (bubD * 0.24f * pClamped)
+    val cxA = padLeft + currW * 0.5f
+    val halfWA = currW * 0.5f
+
+    // Bubble B starts tucked inside the right end of Capsule A and slides right across `splitGapDp`
+    val startCxB = padLeft + baseW - halfH
+    val endCxB = padLeft + currW + splitGapDp * dens + bubD * 0.5f
+    val cxB = startCxB + (endCxB - startCxB) * p
+    val halfB = bubD * 0.5f
+
+    // Liquid metaball meniscus radius K peaks smoothly mid-split and pinches cleanly at p ~ 0.84!
+    val kNorm = if (pClamped < 0.85f) {
+      val t = pClamped / 0.85f
+      kotlin.math.sin(t * Math.PI).toFloat().coerceAtLeast(0f)
+    } else {
+      0f
+    }
+    val smoothK = (24f * dens) * kNorm
+
+    // Color of Bubble B transitions smoothly from clear glass (A) -> luminous translucent tintB as it separates!
+    val bAlpha = tintAlphaB * (pClamped * pClamped * (3f - 2f * pClamped))
+
+    shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
+    shader.setFloatUniform("uRectA", cxA, cy, halfWA, halfH)
+    shader.setFloatUniform("uRadiusA", halfH)
+    shader.setFloatUniform("uRectB", cxB, cy, halfB, halfB)
+    shader.setFloatUniform("uRadiusB", halfB)
+    shader.setFloatUniform("uSmoothK", smoothK)
+    shader.setFloatUniform("uDark", if (isDark) 1f else 0f)
+    shader.setFloatUniform("uTintA", tintA[0], tintA[1], tintA[2], tintAlphaA)
+    shader.setFloatUniform("uTintB", tintB[0], tintB[1], tintB[2], bAlpha)
+    shader.setFloatUniform("uRefract", 1.15f)
+    shader.setFloatUniform("uFrost", if (isDark) 0.14f else 0.34f)
+
+    node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop"))
+    hasEffectAttached = true
+    effectDirty = false
+    canvas.drawRenderNode(node)
+  }
+
+  private fun drawFallbackBridge(canvas: Canvas) {
+    val dens = resources.displayMetrics.density
+    val padLeft = 18f * dens
+    val p = progress.coerceIn(0f, 1f)
+    val pillH = pillHeightDp * dens
+    val bubD = bubbleSizeDp * dens
+    val halfH = pillH * 0.5f
+    val top = 6f * dens
+    val baseW = pillWidthDp * dens
+    val currW = baseW - (bubD * 0.24f * p)
+
+    fbPaintA.color = if (isDark) Color.argb(220, 36, 36, 42) else Color.argb(238, 255, 255, 255)
+    fbRect.set(padLeft, top, padLeft + currW, top + pillH)
+    canvas.drawRoundRect(fbRect, halfH, halfH, fbPaintA)
+
+    if (p > 0.05f) {
+      val startCxB = padLeft + baseW - halfH
+      val endCxB = padLeft + currW + splitGapDp * dens + bubD * 0.5f
+      val cxB = startCxB + (endCxB - startCxB) * p
+      val r = bubD * 0.5f
+      fbPaintB.color = Color.argb(
+        (p * 225f).toInt().coerceIn(30, 235),
+        (tintB[0] * 255f).toInt(),
+        (tintB[1] * 255f).toInt(),
+        (tintB[2] * 255f).toInt()
+      )
+      canvas.drawCircle(cxB, top + halfH, r, fbPaintB)
+    }
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    pendingInvalidation = false
+    if (!isDrawing && width > 2 && height > 2) {
+      isDrawing = true
+      try {
+        val backdrop = LiquidGlassRegistry.getBackdrop(groupId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && canvas.isHardwareAccelerated && runtimeShader != null && effectNode != null) {
+          drawNativeBridge(canvas, backdrop)
+        } else {
+          drawFallbackBridge(canvas)
+        }
+      } finally {
+        isDrawing = false
+      }
+    }
+    super.dispatchDraw(canvas)
+  }
+}
+
+class LiquidGlassMorphBridgeModule : Module() {
+  override fun definition() = ModuleDefinition {
+    Name("LiquidGlassMorphBridge")
+    Constant("isSupported") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU }
+    View(LiquidGlassMorphBridgeView::class) {
+      Prop("groupId") { view: LiquidGlassMorphBridgeView, v: String -> view.groupId = v }
+      Prop("isDark") { view: LiquidGlassMorphBridgeView, v: Boolean -> view.isDark = v }
+      Prop("expanded") { view: LiquidGlassMorphBridgeView, v: Boolean -> view.expanded = v }
+      Prop("progress") { view: LiquidGlassMorphBridgeView, v: Float -> view.progress = v }
+      Prop("pillWidth") { view: LiquidGlassMorphBridgeView, v: Float -> view.pillWidthDp = v }
+      Prop("pillHeight") { view: LiquidGlassMorphBridgeView, v: Float -> view.pillHeightDp = v }
+      Prop("bubbleSize") { view: LiquidGlassMorphBridgeView, v: Float -> view.bubbleSizeDp = v }
+      Prop("splitGap") { view: LiquidGlassMorphBridgeView, v: Float -> view.splitGapDp = v }
+      Prop("tintColorA") { view: LiquidGlassMorphBridgeView, v: String -> view.tintColorA = v }
+      Prop("tintAlphaA") { view: LiquidGlassMorphBridgeView, v: Float -> view.tintAlphaA = v }
+      Prop("tintColorB") { view: LiquidGlassMorphBridgeView, v: String -> view.tintColorB = v }
+      Prop("tintAlphaB") { view: LiquidGlassMorphBridgeView, v: Float -> view.tintAlphaB = v }
+    }
+  }
+}

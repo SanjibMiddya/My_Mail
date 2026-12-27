@@ -5,19 +5,23 @@ import { Image as ExpoImage } from 'expo-image';
 import { Platform } from 'react-native';
 import {
   loadAvatarDiskCacheDb,
+  loadAiBrandIdentityCacheDb,
   loadBrandIconCacheDb,
   loadCustomSenderAvatars,
   loadFailedAvatarUrisDb,
   loadLinkedContactsDb,
   loadSenderAvatarWinnersDb,
+  saveAiBrandIdentityCacheDb,
   saveAvatarDiskCacheDb,
   saveFailedAvatarUrisDb,
   saveLinkedContactsDb,
   saveBrandIconCacheDb,
   saveCustomSenderAvatar,
   saveSenderAvatarWinnersDb,
+  type SavedAiBrandIdentity,
   type SavedAvatarWinner,
 } from '../db/database';
+import { runAiJsonPrompt } from './aiSummaryService';
 import { bytesToBase64 } from '../utils/base64';
 import { getCacheRootUri, writeBase64ToFile } from '../utils/fsBridge';
 import { stripQuotedEmailReply } from '../utils/mailTextFormat';
@@ -93,9 +97,29 @@ const MAIL_RELAY_DOMAINS = new Set([
   'hubspot.com',
   'zohocampaigns.com',
   'netcorecloud.net',
+  'netcoresmartech.com',
+  'smartechmail.com',
   'gupshup.io',
   'clevertap.com',
   'moengage.com',
+  'webengage.com',
+  'exacttarget.com',
+  'salesforce.com',
+  'sfmc-content.com',
+  'pepipost.com',
+  'falconide.com',
+  'mailjet.com',
+  'postmarkapp.com',
+  'sparkpostmail.com',
+  'elasticemail.com',
+  'kaleyra.io',
+  'mcsv.net',
+  'rsgsv.net',
+  'cmail19.com',
+  'cmail20.com',
+  'campaign-view.com',
+  'constantcontact.com',
+  'sendgrid.com',
 ]);
 
 const MULTI_PART_TLDS = new Set([
@@ -104,12 +128,84 @@ const MULTI_PART_TLDS = new Set([
   'net.in',
   'gov.in',
   'ac.in',
+  'bank.in',
+  'fin.in',
+  'edu.in',
+  'res.in',
+  'nic.in',
+  'mil.in',
+  'com.in',
+  'ind.in',
+  'firm.in',
+  'gen.in',
   'co.uk',
   'org.uk',
+  'ac.uk',
+  'gov.uk',
+  'me.uk',
   'com.au',
   'co.jp',
   'com.sg',
   'com.br',
+  'com.hk',
+  'co.nz',
+  'co.za',
+  'com.mx',
+  'com.my',
+  'com.ph',
+  'com.tr',
+  'com.tw',
+  'com.vn',
+  'co.id',
+  'co.kr',
+]);
+
+// Generic words that MUST NEVER trigger blind Play/App Store searches!
+const GENERIC_BRAND_STEMS = new Set([
+  'bank',
+  'banking',
+  'finance',
+  'financial',
+  'mail',
+  'email',
+  'info',
+  'alert',
+  'alerts',
+  'notify',
+  'support',
+  'service',
+  'services',
+  'care',
+  'help',
+  'noreply',
+  'online',
+  'secure',
+  'account',
+  'accounts',
+  'billing',
+  'invoice',
+  'news',
+  'updates',
+  'promo',
+  'offers',
+  'credit',
+  'card',
+  'cards',
+  'loan',
+  'loans',
+  'pay',
+  'payment',
+  'payments',
+  'india',
+  'fin',
+  'gov',
+  'nic',
+  'org',
+  'net',
+  'com',
+  'app',
+  'web',
+  'portal',
 ]);
 
 const MAIL_SUBDOMAIN_PREFIXES = new Set([
@@ -147,12 +243,29 @@ const MAIL_SUBDOMAIN_PREFIXES = new Set([
 ]);
 
 const BRAND_LOGO_DOMAIN_ALIASES: Record<string, string> = {
+  slice: 'slice.bank.in',
+  sliceit: 'slice.bank.in',
   kotak: 'kotak.com',
   kotak811: 'kotak.com',
   axisbank: 'axisbank.com',
   axis: 'axisbank.com',
   hdfcbank: 'hdfcbank.com',
+  hdfc: 'hdfcbank.com',
   icicibank: 'icicibank.com',
+  icici: 'icicibank.com',
+  federal: 'federalbank.co.in',
+  federalbank: 'federalbank.co.in',
+  indusind: 'indusind.com',
+  yesbank: 'yesbank.in',
+  idfc: 'idfcfirstbank.com',
+  idfcfirstbank: 'idfcfirstbank.com',
+  rbl: 'rblbank.com',
+  rblbank: 'rblbank.com',
+  aubank: 'aubank.in',
+  bandhan: 'bandhanbank.com',
+  bandhanbank: 'bandhanbank.com',
+  pnb: 'pnbindia.in',
+  canarabank: 'canarabank.com',
   sbi: 'sbi.co.in',
   onlinesbi: 'sbi.co.in',
   shriramfinance: 'shriramfinance.in',
@@ -202,7 +315,39 @@ const BRAND_LOGO_DOMAIN_ALIASES: Record<string, string> = {
   whatsapp: 'whatsapp.com',
   telegram: 'telegram.org',
   canva: 'canva.com',
+  axisb: 'axisbank.com',
+  axisbankin: 'axisbank.com',
+  axisbankoffers: 'axisbank.com',
+  axisbankltd: 'axisbank.com',
+  sbicard: 'sbicard.com',
+  kotakbank: 'kotak.com',
+  supercell: 'supercell.com',
+  scapia: 'scapia.cards',
+  kbnbfc: 'kreditbee.in',
+  kreditbee: 'kreditbee.in',
 };
+
+// Corporate publishers, game studios & developer platforms whose official corporate logo lives
+// on their website — NEVER replace them with a single child game/app from Play Store (e.g. Supercell != Clash of Clans)!
+const WEB_LOGO_FIRST_DOMAINS = new Set<string>([
+  'supercell.com',
+  'riotgames.com',
+  'rockstargames.com',
+  'ea.com',
+  'ubisoft.com',
+  'epicgames.com',
+  'valvesoftware.com',
+  'steampowered.com',
+  'blizzard.com',
+  'nintendo.com',
+  'playstation.com',
+  'github.com',
+  'vercel.com',
+  'cloudflare.com',
+  'openai.com',
+  'anthropic.com',
+  'stripe.com',
+]);
 
 // Direct verified Google Play Store package IDs (Kotak intentionally uses live Play Store search for Kotak811!)
 const BRAND_PLAY_STORE_PACKAGES: Record<string, string[]> = {
@@ -229,10 +374,12 @@ const BRAND_PLAY_STORE_PACKAGES: Record<string, string[]> = {
   'zerodha.com': ['com.zerodha.kite3'],
   'groww.in': ['com.nextbillion.groww'],
   'cred.club': ['com.dreamplug.androidapp'],
+  'kreditbee.in': ['com.kreditbee.android'],
 };
 
 // Multi-store search terms (Play Store + App Store)
 const BRAND_APP_SEARCH_HINTS: Record<string, string[]> = {
+  'slice.bank.in': ['slice: UPI, credit, bank', 'slice bank'],
   'kotak.com': ['Kotak811', 'Kotak811 Mobile Banking'],
   'shriramfinance.in': ['Shriram HRMS', 'MyShriram'],
   'shriramgi.com': ['Shriram General Insurance', 'Shriram HRMS'],
@@ -249,6 +396,7 @@ const BRAND_APP_SEARCH_HINTS: Record<string, string[]> = {
   'irctc.co.in': ['IRCTC Rail Connect'],
   'bajajfinserv.in': ['Bajaj Finserv'],
   'cred.club': ['CRED'],
+  'kreditbee.in': ['KreditBee'],
   'zerodha.com': ['Zerodha Kite'],
   'groww.in': ['Groww'],
   'google.com': ['Google'],
@@ -391,8 +539,11 @@ const failedAvatarUris = new Set<string>();
 const verifiedLoadedUris = new Set<string>();
 const gravatarHashCache = new Map<string, string>();
 const customAvatarsByEmail = new Map<string, string>();
-const storeIconByKey = new Map<string, string>(); // brandKey -> remote 512px Play/App Store URL OR ''
+const storeIconByKey = new Map<string, string>(); // brandKey -> remote/official HD logo URL OR ''
 const storeIconInFlight = new Map<string, Promise<string | null>>();
+const aiBrandIdentityByKey = new Map<string, SavedAiBrandIdentity>(); // email/domain key -> AI brand resolution
+const aiBrandIdentityInFlight = new Map<string, Promise<SavedAiBrandIdentity | null>>();
+let aiBrandCacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Permanent local binary file cache (`remoteUrl` -> `file:///.../my_mail_avatars/<hash>.img`)
 const diskUriByRemoteUrl = new Map<string, string>();
@@ -491,17 +642,30 @@ export function clearFailedAvatarCache(): void {
 
 export async function refreshAllBrandLogoCaches(): Promise<void> {
   storeIconByKey.clear();
+  aiBrandIdentityByKey.clear();
   diskUriByRemoteUrl.clear();
   winnerByEmail.clear();
   failedAvatarUris.clear();
   verifiedLoadedUris.clear();
   await Promise.all([
     saveBrandIconCacheDb({}).catch(() => {}),
+    saveAiBrandIdentityCacheDb({}).catch(() => {}),
     saveAvatarDiskCacheDb({}).catch(() => {}),
     saveSenderAvatarWinnersDb({}).catch(() => {}),
     saveFailedAvatarUrisDb([]).catch(() => {}),
   ]);
   notifyGlobalListeners();
+}
+
+function scheduleAiBrandCachePersist(): void {
+  if (aiBrandCacheSaveTimer) clearTimeout(aiBrandCacheSaveTimer);
+  aiBrandCacheSaveTimer = setTimeout(() => {
+    const obj: Record<string, SavedAiBrandIdentity> = {};
+    for (const [k, v] of aiBrandIdentityByKey.entries()) {
+      obj[k] = v;
+    }
+    void saveAiBrandIdentityCacheDb(obj).catch(() => {});
+  }, 500);
 }
 
 function scheduleBrandIconCachePersist(): void {
@@ -759,14 +923,20 @@ export async function hydrateAvatarCachesFromDb(): Promise<void> {
 
   dbHydrationPromise = (async () => {
     try {
-      const [customs, brandMap, diskMap, winnersMap, linkedMap, failedList] = await Promise.all([
+      const [customs, brandMap, aiBrandMap, diskMap, winnersMap, linkedMap, failedList] = await Promise.all([
         loadCustomSenderAvatars(),
         loadBrandIconCacheDb(),
+        loadAiBrandIdentityCacheDb(),
         loadAvatarDiskCacheDb(),
         loadSenderAvatarWinnersDb(),
         loadLinkedContactsDb(),
         loadFailedAvatarUrisDb(),
       ]);
+      for (const [k, v] of Object.entries(aiBrandMap)) {
+        if (v && typeof v.isBrand === 'boolean') {
+          aiBrandIdentityByKey.set(k.toLowerCase(), v);
+        }
+      }
       for (const u of failedList) {
         if (u) failedAvatarUris.add(u);
       }
@@ -934,13 +1104,13 @@ async function fetchPlayStoreIconByPackage(
   }
 
   if (verifyTokens && !verifyTokens.isDirectHint) {
-    const matchesStem =
-      verifyTokens.compactStem.length >= 4 &&
-      (titleCompact.includes(verifyTokens.compactStem) || pkgCompact.includes(verifyTokens.compactStem));
-    const matchesRoot =
-      verifyTokens.compactRoot.length >= 4 &&
-      (titleCompact.includes(verifyTokens.compactRoot) || pkgCompact.includes(verifyTokens.compactRoot));
-    if (!matchesStem && !matchesRoot) {
+    // STRICT TITLE MATCH: NEVER let a publisher's package namespace (e.g. `com.supercell.clashofclans`)
+    // hijack a company logo when the app's own title ("Clash of Clans") does NOT contain the brand ("Supercell")!
+    const titleMatchesStem =
+      verifyTokens.compactStem.length >= 3 && titleCompact.includes(verifyTokens.compactStem);
+    const titleMatchesRoot =
+      verifyTokens.compactRoot.length >= 3 && titleCompact.includes(verifyTokens.compactRoot);
+    if (!titleMatchesStem && !titleMatchesRoot) {
       return null;
     }
   }
@@ -1009,25 +1179,25 @@ async function resolveFromGooglePlayStore(
       return bScore - aScore;
     });
 
-    // Pass A: try matching with preferredToken (`811` / `hrms`) first
+    // Pass A: try matching with preferredToken (`811`) first — ALWAYS verify stem/root on search results!
     if (preferredToken) {
       for (const pkg of candidates.slice(0, 5)) {
         const icon = await fetchPlayStoreIconByPackage(pkg, {
           compactStem,
           compactRoot,
-          isDirectHint: Boolean(BRAND_APP_SEARCH_HINTS[brandKey]),
+          isDirectHint: false,
           mustContainToken: preferredToken,
         });
         if (icon) return icon;
       }
     }
 
-    // Pass B: fallback to top clean match on Play Store
-    for (const pkg of candidates.slice(0, 3)) {
+    // Pass B: fallback to top verified match on Play Store (MUST match brand stem/root!)
+    for (const pkg of candidates.slice(0, 5)) {
       const icon = await fetchPlayStoreIconByPackage(pkg, {
         compactStem,
         compactRoot,
-        isDirectHint: Boolean(BRAND_APP_SEARCH_HINTS[brandKey]),
+        isDirectHint: false,
       });
       if (icon) return icon;
     }
@@ -1159,67 +1329,353 @@ async function resolveFromAppleAppStore(
   return overallBest?.url ?? null;
 }
 
+async function probeValidImageUrl(url: string, timeoutMs = 5500): Promise<string | null> {
+  if (!url || failedAvatarUris.has(url)) return null;
+  const resp = await fetchWithTimeout(url, timeoutMs);
+  if (!resp || !resp.ok) return null;
+  const ct = (resp.headers.get('content-type') || '').toLowerCase();
+  if (!ct.startsWith('image/')) return null;
+  const cl = Number(resp.headers.get('content-length') || '0');
+  if (cl > 0 && cl < 350) return null; // Reject tiny 16px blank favicons
+  return resp.url || url;
+}
+
+/**
+ * Fetches the official corporate website logo (apple-touch-icon -> unavatar -> icon.horse -> Google FaviconV2 256px)
+ * for publishers/studios/companies like Supercell, Riot Games, GitHub, Vercel so they ALWAYS get their own logo!
+ */
+async function resolveOfficialWebLogoAsync(domain: string): Promise<string | null> {
+  const cleanDom = domain.trim().toLowerCase().replace(/^www\./, '');
+  if (!cleanDom || !cleanDom.includes('.')) return null;
+
+  // 1) Check official website HTML for crisp high-res apple-touch-icon first
+  try {
+    const pageResp = await fetchWithTimeout(`https://${cleanDom}/`, 4500);
+    if (pageResp && pageResp.ok) {
+      const html = (await pageResp.text()).slice(0, 32_000);
+      const touchMatches = Array.from(
+        html.matchAll(/<link[^>]+rel=["'][^"']*apple-touch-icon[^"']*["'][^>]*>/gi)
+      );
+      for (const tm of touchMatches) {
+        const hrefM = tm[0].match(/href=["']([^"']+)["']/i);
+        const rawHref = hrefM?.[1]?.trim();
+        if (!rawHref) continue;
+        const absUrl = rawHref.startsWith('http')
+          ? rawHref
+          : rawHref.startsWith('//')
+            ? `https:${rawHref}`
+            : `https://${cleanDom}${rawHref.startsWith('/') ? '' : '/'}${rawHref}`;
+        const ok = await probeValidImageUrl(absUrl, 4500);
+        if (ok) return ok;
+      }
+    }
+  } catch {
+    // Non-fatal; proceed to fast logo CDN fallbacks
+  }
+
+  const cdnCandidates = [
+    `https://unavatar.io/${encodeURIComponent(cleanDom)}?fallback=false`,
+    `https://icon.horse/icon/${encodeURIComponent(cleanDom)}`,
+    `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(`https://www.${cleanDom}`)}&size=256`,
+    `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(`https://${cleanDom}`)}&size=256`,
+  ];
+
+  for (const url of cdnCandidates) {
+    const ok = await probeValidImageUrl(url, 4500);
+    if (ok) return ok;
+  }
+  return null;
+}
+
+function makeAiIdentityCacheKey(cleanEmail: string, nameHint?: string): string {
+  const host = extractActualEmailDomain(cleanEmail) ?? '';
+  const normName = normalizeLookupName(nameHint || '').replace(/\s+/g, ' ').trim();
+  if (!host || PERSONAL_EMAIL_DOMAINS.has(host) || MAIL_RELAY_DOMAINS.has(host)) {
+    return `sender:${cleanEmail}|${normName}`;
+  }
+  // Share 1 single permanent AI lookup across the entire corporate domain (e.g. alerts@axisbank.com & offers@axisbank.com)!
+  return `dom:${host}`;
+}
+
+function lookupCachedAiIdentity(cleanEmail: string, nameHint?: string): SavedAiBrandIdentity | null {
+  const host = extractActualEmailDomain(cleanEmail) ?? '';
+  const normName = normalizeLookupName(nameHint || '').replace(/\s+/g, ' ').trim();
+  return (
+    aiBrandIdentityByKey.get(`email:${cleanEmail}`) ??
+    aiBrandIdentityByKey.get(makeAiIdentityCacheKey(cleanEmail, nameHint)) ??
+    (host ? aiBrandIdentityByKey.get(`dom:${host}|${normName}`) : undefined) ??
+    null
+  );
+}
+
+/**
+ * Real AI Brand & Avatar Classifier (powered by the user's configured Gemini / Groq / OpenAI key).
+ * Cached permanently in SQLite `ai_brand_identity_v1` so every sender/domain is resolved by AI only ONCE!
+ * Accurately distinguishes:
+ *  - Bank/App brands sent from obscure mailer domains (e.g. "Axis Bank" -> axisbank.com + app_store "Axis Mobile")
+ *  - Studios/Publishers with their own corporate logo (e.g. "Supercell" -> supercell.com + web_logo, NOT Clash of Clans!)
+ *  - Real human contacts (isBrand: false -> keeps initials/contact photo)
+ */
+async function resolveBrandIdentityWithAi(
+  cleanEmail: string,
+  nameHint?: string
+): Promise<SavedAiBrandIdentity | null> {
+  const cacheKey = makeAiIdentityCacheKey(cleanEmail, nameHint);
+  const cached = lookupCachedAiIdentity(cleanEmail, nameHint);
+  if (cached) return cached;
+
+  const inFlight = aiBrandIdentityInFlight.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const task = (async (): Promise<SavedAiBrandIdentity | null> => {
+    const prompt = `Identify the email sender for avatar/logo lookup and return ONLY valid JSON:
+{"isBrand":true,"brandName":"Supercell","officialDomain":"supercell.com","logoMode":"web_logo","appSearchQuery":""}
+Rules:
+- Sender Name: ${JSON.stringify(nameHint || '')}
+- Sender Email: ${JSON.stringify(cleanEmail)}
+- Set isBrand=false if this looks like a personal/human individual (e.g. colleague, friend, individual name).
+- Set isBrand=true for companies, banks, services, apps, stores, airlines, game studios, or automated brand senders.
+- officialDomain MUST be the brand's primary consumer website domain (e.g. "axisbank.com" for Axis Bank / Axis Alert, "supercell.com" for Supercell, "hdfcbank.com" for HDFC Bank, "scapia.cards" for Scapia).
+- Set logoMode="web_logo" for game studios/publishers (Supercell, Riot Games, Rockstar, EA, Ubisoft), developer/SaaS/media/corporate sites whose own company logo is on their website (NEVER a single game or child app).
+- Set logoMode="app_store" for consumer mobile apps & Indian banks/fintechs/e-commerce (Axis Bank, HDFC, Kotak811, Swiggy, Zomato, Paytm, Flipkart, Amazon, Scapia) and provide exact official Android app name in appSearchQuery (e.g. "Axis Mobile").`;
+
+    const res = await runAiJsonPrompt(prompt, 9_000, 'low');
+    if (!res?.text) return null;
+    const raw = res.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const first = raw.indexOf('{');
+    const last = raw.lastIndexOf('}');
+    if (first < 0 || last <= first) return null;
+    try {
+      const parsed = JSON.parse(raw.slice(first, last + 1)) as Partial<SavedAiBrandIdentity>;
+      const officialDomain = String(parsed.officialDomain ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/^www\./, '')
+        .split('/')[0] ?? '';
+      const entry: SavedAiBrandIdentity = {
+        isBrand: Boolean(parsed.isBrand),
+        brandName: String(parsed.brandName ?? '').trim(),
+        officialDomain: officialDomain.includes('.') ? officialDomain : '',
+        logoMode: parsed.logoMode === 'web_logo' ? 'web_logo' : 'app_store',
+        appSearchQuery: String(parsed.appSearchQuery ?? '').trim(),
+        updatedAt: Date.now(),
+      };
+      aiBrandIdentityByKey.set(cacheKey, entry);
+      if (cleanEmail) {
+        aiBrandIdentityByKey.set(`email:${cleanEmail}`, entry);
+      }
+      scheduleAiBrandCachePersist();
+      return entry;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    aiBrandIdentityInFlight.delete(cacheKey);
+  });
+
+  aiBrandIdentityInFlight.set(cacheKey, task);
+  return task;
+}
+
 export async function resolveBrandIconAsync(
   email: string,
   nameHint?: string
 ): Promise<string | null> {
   const cleanEmail = (email || '').trim().toLowerCase();
-  const brandKey = extractBrandLookupKey(cleanEmail, nameHint);
-  if (!brandKey) return null;
+  if (!cleanEmail) return null;
 
-  const existing = storeIconByKey.get(brandKey);
-  if (existing !== undefined) {
-    if (existing && !diskUriByRemoteUrl.has(existing)) {
-      void cacheRemoteAvatarToDisk(existing, `brand:${brandKey}`);
-    }
-    return existing || null;
+  // Guard 0: User custom avatar or saved device contact photo -> ZERO AI, ZERO network!
+  if (customAvatarsByEmail.has(cleanEmail)) return customAvatarsByEmail.get(cleanEmail) ?? null;
+  const matchedContact = lookupSyncedContact(cleanEmail, nameHint);
+  if (matchedContact && matchedContact.photoUris.length > 0) {
+    return matchedContact.photoUris[0] ?? null;
   }
 
-  const running = storeIconInFlight.get(brandKey);
+  const initialBrandKey = extractBrandLookupKey(cleanEmail, nameHint);
+  const aiCached = lookupCachedAiIdentity(cleanEmail, nameHint);
+
+  // Guard 1: Already resolved & persisted winning avatar on local disk/cache -> NEVER call AI again!
+  const savedWin = winnerByEmail.get(cleanEmail);
+  if (savedWin?.uri && !failedAvatarUris.has(savedWin.uri)) {
+    const alreadyOnDisk = savedWin.uri.startsWith('file://') || savedWin.uri.startsWith('content://');
+    const cachedBrandUrl = initialBrandKey ? storeIconByKey.get(initialBrandKey) : undefined;
+    const needsUpgradeToApp = Boolean(cachedBrandUrl && savedWin.kind === 'brand_web');
+    const isFinalBrandKind =
+      savedWin.kind === 'custom' ||
+      savedWin.kind === 'contact' ||
+      savedWin.kind === 'brand_app' ||
+      (savedWin.kind === 'brand_web' &&
+        (Boolean(initialBrandKey && WEB_LOGO_FIRST_DOMAINS.has(initialBrandKey)) ||
+          Boolean(aiCached)));
+    if (isFinalBrandKind && !needsUpgradeToApp) {
+      if (!alreadyOnDisk && savedWin.uri.startsWith('http') && !diskUriByRemoteUrl.has(savedWin.uri)) {
+        void cacheRemoteAvatarToDisk(savedWin.uri, `email:${cleanEmail}`);
+      }
+      return savedWin.uri;
+    }
+  }
+
+  // Guard 2: Brand key already resolved (hit OR negative miss) in SQLite/RAM -> ZERO AI!
+  if (initialBrandKey) {
+    const existing = storeIconByKey.get(initialBrandKey);
+    if (existing !== undefined) {
+      if (existing) {
+        const localDisk =
+          diskUriByRemoteUrl.get(existing) ??
+          (await cacheRemoteAvatarToDisk(existing, `brand:${initialBrandKey}`)) ??
+          existing;
+        const kind: AvatarCandidate['kind'] = WEB_LOGO_FIRST_DOMAINS.has(initialBrandKey)
+          ? 'brand_web'
+          : 'brand_app';
+        rememberWinningAvatar(cleanEmail, localDisk, kind);
+        return existing;
+      }
+      // Negative cache hit (already checked & has no icon) -> skip repeat AI/network!
+      return null;
+    }
+  }
+
+  // Guard 3: AI already classified this sender as a human (not a brand) -> NEVER call AI again!
+  if (aiCached && !aiCached.isBrand) {
+    return null;
+  }
+
+  const flightKey = initialBrandKey || `ai:${cleanEmail}`;
+  const running = storeIconInFlight.get(flightKey);
   if (running) return running;
 
   const task = (async (): Promise<string | null> => {
-    const isNameKey = brandKey.startsWith('brand:');
-    const rawStem = isNameKey
-      ? brandKey.slice(6)
-      : (brandKey.split('.')[0] ?? '').toLowerCase();
-    const { phrase: splitPhrase, rootWord } = splitOrgStemWords(rawStem);
-    const searchTerms = BRAND_APP_SEARCH_HINTS[brandKey] ?? [
-      isNameKey ? rawStem.replace(/-/g, ' ') : (splitPhrase || rawStem),
-      ...(rootWord && rootWord !== splitPhrase ? [rootWord] : []),
-    ];
-    if (searchTerms.length === 0 || !rawStem) {
-      storeIconByKey.set(brandKey, '');
+    let brandKey = initialBrandKey;
+    let aiInfo: SavedAiBrandIdentity | null = aiCached;
+
+    const hasHardcodedPackage = Boolean(brandKey && BRAND_PLAY_STORE_PACKAGES[brandKey]);
+    const isKnownWebFirst = Boolean(brandKey && WEB_LOGO_FIRST_DOMAINS.has(brandKey));
+
+    // Only invoke AI ONCE ever for truly unknown brands/domains not covered by built-in rules or saved cache!
+    if (!hasHardcodedPackage && !isKnownWebFirst && !aiInfo) {
+      const host = extractActualEmailDomain(cleanEmail) ?? '';
+      const maybeBrand =
+        isLikelyAutomatedOrBrandSender(cleanEmail, nameHint) ||
+        (Boolean(host) && !PERSONAL_EMAIL_DOMAINS.has(host));
+      if (maybeBrand) {
+        aiInfo = await resolveBrandIdentityWithAi(cleanEmail, nameHint);
+      }
+    }
+
+    if (aiInfo && !aiInfo.isBrand) {
+      if (brandKey) storeIconByKey.set(brandKey, '');
       return null;
     }
 
-    const compactStem = rawStem.replace(/[^a-z0-9]/g, '');
-    const compactRoot = rootWord.replace(/[^a-z0-9]/g, '');
+    if (aiInfo?.officialDomain) {
+      const mappedFromAi =
+        BRAND_LOGO_DOMAIN_ALIASES[aiInfo.officialDomain.split('.')[0] ?? ''] ?? aiInfo.officialDomain;
+      brandKey = mappedFromAi;
+      const aiExisting = storeIconByKey.get(brandKey);
+      if (aiExisting) {
+        if (initialBrandKey && initialBrandKey !== brandKey) {
+          storeIconByKey.set(initialBrandKey, aiExisting);
+          scheduleBrandIconCachePersist();
+        }
+        const localDisk = (await cacheRemoteAvatarToDisk(aiExisting)) ?? aiExisting;
+        const winKind: AvatarCandidate['kind'] =
+          WEB_LOGO_FIRST_DOMAINS.has(brandKey) || aiInfo.logoMode === 'web_logo'
+            ? 'brand_web'
+            : 'brand_app';
+        rememberWinningAvatar(cleanEmail, localDisk, winKind);
+        notifyKeyedListeners(`brand:${brandKey}`);
+        if (initialBrandKey) notifyKeyedListeners(`brand:${initialBrandKey}`);
+        notifyKeyedListeners(`email:${cleanEmail}`);
+        return aiExisting;
+      }
+    }
 
-    // 1) Google Play Store (`=s512` latest Android India icons!)
-    let resolvedUrl = await resolveFromGooglePlayStore(brandKey, searchTerms, compactStem, compactRoot);
+    if (!brandKey) return null;
 
-    // 2) Apple App Store (`512x512bb` fallback!)
-    if (!resolvedUrl) {
-      resolvedUrl = await resolveFromAppleAppStore(brandKey, searchTerms, compactStem, compactRoot);
+    const preferWebLogo =
+      WEB_LOGO_FIRST_DOMAINS.has(brandKey) || aiInfo?.logoMode === 'web_logo';
+
+    let resolvedUrl: string | null = null;
+    let resolvedKind: AvatarCandidate['kind'] = preferWebLogo ? 'brand_web' : 'brand_app';
+
+    // Path A: Official Corporate / Studio / Publisher Website Logo FIRST (e.g. Supercell -> supercell.com logo, NEVER Clash of Clans!)
+    if (preferWebLogo && !brandKey.startsWith('brand:')) {
+      resolvedUrl = await resolveOfficialWebLogoAsync(brandKey);
+      resolvedKind = 'brand_web';
+    }
+
+    // Path B: Google Play Store -> Apple App Store (with strict App Title verification!)
+    if (!resolvedUrl && !preferWebLogo) {
+      const isNameKey = brandKey.startsWith('brand:');
+      const rawStem = isNameKey
+        ? brandKey.slice(6)
+        : (brandKey.split('.')[0] ?? '').toLowerCase();
+      const { phrase: splitPhrase, rootWord } = splitOrgStemWords(rawStem);
+      const aiTerms = [
+        ...(aiInfo?.appSearchQuery ? [aiInfo.appSearchQuery] : []),
+        ...(aiInfo?.brandName ? [aiInfo.brandName] : []),
+      ];
+      const searchTerms = Array.from(
+        new Set(
+          [
+            ...(BRAND_APP_SEARCH_HINTS[brandKey] ?? []),
+            ...aiTerms,
+            isNameKey ? rawStem.replace(/-/g, ' ') : splitPhrase || rawStem,
+            ...(rootWord && rootWord !== splitPhrase ? [rootWord] : []),
+          ].filter(Boolean)
+        )
+      );
+      const compactStem = (aiInfo?.brandName || rawStem).toLowerCase().replace(/[^a-z0-9]/g, '');
+      const compactRoot = rootWord.replace(/[^a-z0-9]/g, '');
+      const isGenericStem =
+        GENERIC_BRAND_STEMS.has(compactStem) ||
+        (compactStem.length < 3 && !BRAND_PLAY_STORE_PACKAGES[brandKey]);
+
+      if (searchTerms.length > 0 && rawStem && !isGenericStem) {
+        resolvedUrl = await resolveFromGooglePlayStore(brandKey, searchTerms, compactStem, compactRoot);
+        if (!resolvedUrl) {
+          resolvedUrl = await resolveFromAppleAppStore(brandKey, searchTerms, compactStem, compactRoot);
+        }
+        if (resolvedUrl) resolvedKind = 'brand_app';
+      }
+    }
+
+    // Path C: Official Website Logo fallback if Play/App Store didn't have an exact title-verified app!
+    if (!resolvedUrl && !brandKey.startsWith('brand:')) {
+      resolvedUrl = await resolveOfficialWebLogoAsync(brandKey);
+      if (resolvedUrl) resolvedKind = 'brand_web';
     }
 
     if (resolvedUrl) {
       storeIconByKey.set(brandKey, resolvedUrl);
+      if (initialBrandKey && initialBrandKey !== brandKey) {
+        storeIconByKey.set(initialBrandKey, resolvedUrl);
+      }
       scheduleBrandIconCachePersist();
-      // Download binary to permanent local disk BEFORE notifying so UI swaps directly to crisp local file!
-      await cacheRemoteAvatarToDisk(resolvedUrl);
+
+      // Permanently download binary image to local disk (`documentDirectory/my_mail_avatars/`) AND save as winner
+      // so future launches load in 0ms offline with ZERO AI and ZERO network calls!
+      const localDisk = (await cacheRemoteAvatarToDisk(resolvedUrl)) ?? resolvedUrl;
+      rememberWinningAvatar(cleanEmail, localDisk, resolvedKind);
+
       notifyKeyedListeners(`brand:${brandKey}`);
+      if (initialBrandKey && initialBrandKey !== brandKey) {
+        notifyKeyedListeners(`brand:${initialBrandKey}`);
+      }
+      notifyKeyedListeners(`email:${cleanEmail}`);
       return resolvedUrl;
     }
 
-    storeIconByKey.set(brandKey, '');
+    if (aiInfo || hasHardcodedPackage) {
+      storeIconByKey.set(brandKey, '');
+    }
     return null;
   })().finally(() => {
-    storeIconInFlight.delete(brandKey);
+    storeIconInFlight.delete(flightKey);
   });
 
-  storeIconInFlight.set(brandKey, task);
+  storeIconInFlight.set(flightKey, task);
   return task;
 }
 
@@ -2076,6 +2532,10 @@ export function extractActualEmailDomain(email: string): string | null {
 
 export function isLikelyAutomatedOrBrandSender(email: string, nameHint?: string): boolean {
   const clean = (email || '').trim().toLowerCase();
+  const aiHit =
+    aiBrandIdentityByKey.get(makeAiIdentityCacheKey(clean, nameHint)) ??
+    aiBrandIdentityByKey.get(`email:${clean}`);
+  if (aiHit) return aiHit.isBrand;
   const local = clean.split('@')[0] ?? '';
   if (AUTOMATED_LOCAL_PARTS.test(local)) return true;
   if (nameHint && AUTOMATED_BRAND_WORDS.test(nameHint)) return true;
@@ -2090,6 +2550,37 @@ export function isLikelyAutomatedOrBrandSender(email: string, nameHint?: string)
 
 export function extractBrandDomain(email: string, nameHint?: string): string | null {
   const clean = (email || '').trim().toLowerCase();
+
+  // 0) Instant Frame-0 hit from persisted AI Brand Identity cache!
+  const aiHit =
+    aiBrandIdentityByKey.get(makeAiIdentityCacheKey(clean, nameHint)) ??
+    aiBrandIdentityByKey.get(`email:${clean}`);
+  if (aiHit) {
+    if (!aiHit.isBrand) return null;
+    if (aiHit.officialDomain) {
+      const stem = aiHit.officialDomain.split('.')[0] ?? '';
+      return BRAND_LOGO_DOMAIN_ALIASES[stem] ?? aiHit.officialDomain;
+    }
+  }
+
+  // 1) Check display name against verified brand aliases when sender is a known brand/automated entity
+  //    (fixes "Axis Bank" sending from third-party/obscure marketing domains like `axisb.com` or `netcoresmartech.com`!)
+  const isAutomated = isLikelyAutomatedOrBrandSender(clean, nameHint);
+  if (nameHint && isAutomated) {
+    const normNameCompact = normalizeLookupName(nameHint).replace(/\s+/g, '');
+    const nameWords = normalizeLookupName(nameHint).split(' ').filter(Boolean);
+    // Exact word/compact match first (longest alias wins so `axisbank` beats `axis`)
+    const aliasEntries = Object.entries(BRAND_LOGO_DOMAIN_ALIASES).sort(
+      (a, b) => b[0].length - a[0].length
+    );
+    for (const [key, dom] of aliasEntries) {
+      if (key.length >= 4 && (normNameCompact.includes(key) || nameWords.includes(key))) {
+        return dom;
+      }
+    }
+  }
+
+  // 2) Domain extraction + fuzzy brand token alias normalization
   const atIdx = clean.lastIndexOf('@');
   if (atIdx >= 0) {
     const host = clean.slice(atIdx + 1).replace(/[^a-z0-9.-]/g, '');
@@ -2100,31 +2591,30 @@ export function extractBrandDomain(email: string, nameHint?: string): string | n
       }
       if (parts.length >= 2) {
         const lastTwo = parts.slice(-2).join('.');
-        let root = lastTwo;
-        if (MULTI_PART_TLDS.has(lastTwo) && parts.length >= 3) {
-          root = parts.slice(-3).join('.');
-        }
+        const isMultiPartTld = MULTI_PART_TLDS.has(lastTwo) && parts.length >= 3;
+        const root = isMultiPartTld ? parts.slice(-3).join('.') : lastTwo;
+        const nonTldParts = parts.slice(0, parts.length - (isMultiPartTld ? 2 : 1));
         if (
           !PERSONAL_EMAIL_DOMAINS.has(host) &&
           !PERSONAL_EMAIL_DOMAINS.has(root) &&
           !MAIL_RELAY_DOMAINS.has(host) &&
           !MAIL_RELAY_DOMAINS.has(root)
         ) {
-          for (const token of parts) {
-            const mapped = BRAND_LOGO_DOMAIN_ALIASES[token];
-            if (mapped) return mapped;
+          for (const token of nonTldParts) {
+            const exact = BRAND_LOGO_DOMAIN_ALIASES[token];
+            if (exact) return exact;
+          }
+          const joinedTokens = nonTldParts.join('');
+          const aliasEntries = Object.entries(BRAND_LOGO_DOMAIN_ALIASES).sort(
+            (a, b) => b[0].length - a[0].length
+          );
+          for (const [key, dom] of aliasEntries) {
+            if (key.length >= 5 && joinedTokens.includes(key)) {
+              return dom;
+            }
           }
           return root;
         }
-      }
-    }
-  }
-
-  if (nameHint && isLikelyAutomatedOrBrandSender(email, nameHint)) {
-    const norm = normalizeLookupName(nameHint).replace(/\s+/g, '');
-    for (const [key, dom] of Object.entries(BRAND_LOGO_DOMAIN_ALIASES)) {
-      if (key.length >= 4 && norm.includes(key)) {
-        return dom;
       }
     }
   }
@@ -2190,7 +2680,8 @@ export function buildAvatarCandidates(
     const staleGhostContact = contactsLoaded && savedWin.kind === 'contact' && !contact;
     const staleBrandOnHuman = !isAutomated && (savedWin.kind === 'brand_app' || savedWin.kind === 'brand_web');
     const upgradedToPlayStore = Boolean(storeUrl && savedWin.kind === 'brand_web');
-    if (!staleGhostContact && !staleBrandOnHuman && !upgradedToPlayStore) {
+    const wrongBrandApp = Boolean(storeUrl && savedWin.kind === 'brand_app' && savedWin.uri !== storeUrl && savedWin.uri !== diskUriByRemoteUrl.get(storeUrl));
+    if (!staleGhostContact && !staleBrandOnHuman && !upgradedToPlayStore && !wrongBrandApp) {
       pushUnique(savedWin.uri, savedWin.kind);
     }
   }

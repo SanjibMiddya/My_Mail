@@ -26,11 +26,14 @@ function hexToRgbTriplet(hex: string, fallback: string): string {
   return `${r},${g},${b}`;
 }
 
-// 4 silky optical blur bands (outer 2 use 5.5dp pillBlurNode, inner 2 use 12dp cardBlurNode).
-// Subtle counter-tint cancels AGSL `diagSheen` white lift so dark surfaces NEVER turn milky/cloudy!
-const FEATHER_BANDS: ReadonlyArray<{ frac: number; blur: number; op: number }> = [
+// Optical progressive blur bands (outer uses 5.5dp pillBlurNode, inner uses 12dp cardBlurNode).
+const LIGHT_FEATHER_BANDS: ReadonlyArray<{ frac: number; blur: number; op: number }> = [
   { frac: 0.78, blur: 5.5, op: 0.28 },
   { frac: 0.44, blur: 12.0, op: 0.48 },
+];
+const DARK_FEATHER_BANDS: ReadonlyArray<{ frac: number; blur: number; op: number }> = [
+  { frac: 0.72, blur: 5.5, op: 0.16 },
+  { frac: 0.40, blur: 12.0, op: 0.30 },
 ];
 
 interface Props {
@@ -49,7 +52,11 @@ export const ProgressiveEdgeScrim: React.FC<Props> = React.memo(
     const resolvedHex = surfaceColor ?? (grouped ? theme.canvasGrouped : theme.canvas);
     const fallbackRgb = isDark ? '0,0,0' : grouped ? '242,242,247' : '255,255,255';
     const rgb = hexToRgbTriplet(resolvedHex, fallbackRgb);
-    const showNativeBlur = HAS_NATIVE_GLASS && Boolean(groupId);
+    // Elevated dark 3D card sheets (`#1C1C1E`) use pure color-matched gradient so the top
+    // edge NEVER gets a grey sheen band mismatched against the rest of the sheet!
+    const isElevatedDarkSheet = isDark && resolvedHex.trim().toLowerCase() !== '#000000';
+    const showNativeBlur = HAS_NATIVE_GLASS && Boolean(groupId) && !isElevatedDarkSheet;
+    const featherBands = isDark ? DARK_FEATHER_BANDS : LIGHT_FEATHER_BANDS;
 
     const colors: [string, string, string, string, string, string, string, string] =
       edge === 'top'
@@ -106,7 +113,7 @@ export const ProgressiveEdgeScrim: React.FC<Props> = React.memo(
         ]}
       >
         {showNativeBlur &&
-          FEATHER_BANDS.map((band, idx) => (
+          featherBands.map((band, idx) => (
             <View
               key={idx}
               style={[
@@ -126,7 +133,7 @@ export const ProgressiveEdgeScrim: React.FC<Props> = React.memo(
                 vibrancy={1.0}
                 frost={0}
                 tintColor={counterTintHex}
-                tintAlpha={isDark ? 0.16 : 0.06}
+                tintAlpha={isDark ? 0.32 : 0.06}
                 interactive={false}
                 liveTrack={false}
                 adaptiveContrast={false}

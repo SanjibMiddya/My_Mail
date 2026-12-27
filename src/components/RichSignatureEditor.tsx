@@ -7,13 +7,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
 import { readFileAsBase64 } from '../utils/fsBridge';
 import { MailAttachmentPickerSheet } from './MailAttachmentPickerSheet';
 import { WebView } from 'react-native-webview';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import { IosGlassPopover } from './IosGlassPopover';
+import { SmoothAccordion } from './SmoothAccordion';
 
 interface Props {
   valueHtml: string;
@@ -223,7 +224,7 @@ function buildSigEditorHtml(initialHtml: string, isDark: boolean): string {
 </html>`;
 }
 
-export const RichSignatureEditor: React.FC<Props> = ({
+const RichSignatureEditorInner: React.FC<Props> = ({
   valueHtml,
   theme,
   onChangeHtml,
@@ -231,6 +232,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
   const webRef = useRef<ComponentRef<typeof WebView> | null>(null);
   const lastEmittedRef = useRef<string>(normalizeSignatureToHtml(valueHtml));
   const [editorHeight, setEditorHeight] = useState(148);
+  const [sigPainted, setSigPainted] = useState(false);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [showLogoPicker, setShowLogoPicker] = useState(false);
   const [linkText, setLinkText] = useState('');
@@ -238,6 +240,11 @@ export const RichSignatureEditor: React.FC<Props> = ({
   const [notice, setNotice] = useState<{ title: string; subtitle: string } | null>(null);
 
   const isDark = theme.mode === 'dark';
+  useEffect(() => {
+    setSigPainted(false);
+    const t = setTimeout(() => setSigPainted(true), 180);
+    return () => clearTimeout(t);
+  }, [isDark]);
 
   const initialSourceHtml = useMemo(
     () => buildSigEditorHtml(valueHtml, isDark),
@@ -319,14 +326,17 @@ export const RichSignatureEditor: React.FC<Props> = ({
         ref={webRef}
         originWhitelist={['*']}
         source={{ html: initialSourceHtml }}
+        androidLayerType="hardware"
         scrollEnabled={false}
         nestedScrollEnabled={false}
         javaScriptEnabled
         hideKeyboardAccessoryView
+        onLoadEnd={() => setSigPainted(true)}
         style={{
           width: '100%',
           height: Math.min(Math.max(editorHeight, 136), 460),
           backgroundColor: theme.sheetCard,
+          opacity: sigPainted ? 1 : 0.01,
         }}
         onMessage={(ev) => {
           try {
@@ -350,7 +360,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
         }}
       />
 
-      {showLinkInput && (
+      <SmoothAccordion expanded={showLinkInput}>
         <View style={[styles.linkBar, { borderTopColor: theme.separator }]}>
           <TextInput
             value={linkText}
@@ -377,7 +387,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
             </Text>
           </Pressable>
         </View>
-      )}
+      </SmoothAccordion>
 
       {/* Rich Signature Formatting Toolbar BELOW Editor (always 1-tap reachable!) */}
       <ScrollView
@@ -421,7 +431,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
           }}
           style={[styles.toolPill, { backgroundColor: chipBg }]}
         >
-          <Ionicons name="link-outline" size={15} color={theme.accentBlue} />
+          <SfMailIcon name="link-outline" size={15} color={theme.accentBlue} />
           <Text style={[styles.toolPillText, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
             Link
           </Text>
@@ -431,7 +441,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
           onPress={handleInsertLogoImage}
           style={[styles.toolPill, { backgroundColor: 'rgba(10,132,255,0.14)' }]}
         >
-          <Ionicons name="image-outline" size={15} color={theme.accentBlue} />
+          <SfMailIcon name="image-outline" size={15} color={theme.accentBlue} />
           <Text style={[styles.toolPillText, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
             Add Logo
           </Text>
@@ -444,7 +454,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
           }}
           style={[styles.toolPill, { backgroundColor: chipBg }]}
         >
-          <Ionicons name="sparkles-outline" size={14} color={theme.textSecondary} />
+          <SfMailIcon name="sparkles-outline" size={14} color={theme.textSecondary} />
           <Text style={[styles.toolPillText, { color: theme.textSecondary, fontFamily: SF_FONT.medium }]}>
             Clean
           </Text>
@@ -457,7 +467,7 @@ export const RichSignatureEditor: React.FC<Props> = ({
           }}
           style={[styles.toolBtn, { backgroundColor: chipBg }]}
         >
-          <Ionicons name="trash-outline" size={15} color={theme.destructiveRed} />
+          <SfMailIcon name="trash-outline" size={15} color={theme.destructiveRed} />
         </Pressable>
       </ScrollView>
 
@@ -488,6 +498,8 @@ export const RichSignatureEditor: React.FC<Props> = ({
   );
 };
 
+export const RichSignatureEditor = React.memo(RichSignatureEditorInner);
+
 const styles = StyleSheet.create({
   wrap: {
     borderRadius: 18,
@@ -508,7 +520,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  toolText: { fontSize: 14.5 },
+  toolText: { fontSize: 14.5, includeFontPadding: false },
   vDiv: { width: StyleSheet.hairlineWidth, height: 18, marginHorizontal: 2 },
   colorDot: {
     width: 22,
@@ -524,7 +536,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  toolPillText: { fontSize: 12.5, fontWeight: '600' },
+  toolPillText: { fontSize: 12.5, fontWeight: '600', includeFontPadding: false },
   linkBar: {
     padding: 10,
     gap: 8,
@@ -543,3 +555,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 });
+

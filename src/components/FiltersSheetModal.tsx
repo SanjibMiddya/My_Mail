@@ -1,10 +1,13 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
+import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
+import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { IosCardSheet } from './IosCardSheet';
 import { IosSwitch } from './IosSwitch';
+import Animated, { ZoomIn, ZoomOut } from 'react-native-reanimated';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 
 export interface InboxFilterState {
@@ -47,7 +50,7 @@ interface Props {
   onClose: () => void;
 }
 
-export const FiltersSheetModal: React.FC<Props> = ({
+const FiltersSheetModalInner: React.FC<Props> = ({
   visible,
   filters,
   theme,
@@ -68,37 +71,11 @@ export const FiltersSheetModal: React.FC<Props> = ({
       onDismiss={onClose}
     >
       <View style={[styles.root, { backgroundColor: theme.sheetGrouped }]}>
-        <View style={styles.header}>
-          {summarizeActiveFilters(filters).length > 0 ? (
-            <AppleGlassCapsule
-              theme={theme}
-              useNativeBackdrop={false}
-              borderRadius={18}
-              interactive
-              onPress={() => onChange({ ...DEFAULT_INBOX_FILTERS })}
-              style={{ height: 36, paddingHorizontal: 14 }}
-              contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Text style={{ fontSize: 14.5, fontWeight: '600', color: theme.accentBlue, fontFamily: SF_FONT.semibold }}>
-                Clear
-              </Text>
-            </AppleGlassCapsule>
-          ) : (
-            <View style={{ width: 58 }} />
-          )}
-          <Text style={[styles.title, { color: theme.textPrimary }]}>Filters</Text>
-          <AppleGlassCircleButton
-            theme={theme}
-            useNativeBackdrop={false}
-            size={36}
-            active
-            onPress={onClose}
-          >
-            <Ionicons name="checkmark" size={20} color="#FFFFFF" />
-          </AppleGlassCircleButton>
-        </View>
-
-        <ScrollView overScrollMode="never" contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <LiquidGlassBackdrop
+          groupId="mail_filters"
+          style={[styles.root, { backgroundColor: theme.sheetGrouped }]}
+        >
+        <ScrollView overScrollMode="never" contentContainerStyle={[styles.body, { paddingTop: 64 }]} showsVerticalScrollIndicator={false}>
           <Text style={[styles.secLabel, { color: theme.textSecondary }]}>Include</Text>
           <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
             <CheckRow
@@ -170,6 +147,40 @@ export const FiltersSheetModal: React.FC<Props> = ({
             />
           </View>
         </ScrollView>
+        </LiquidGlassBackdrop>
+        <ProgressiveEdgeScrim theme={theme} edge="top" height={68} surfaceColor={theme.sheetGrouped} groupId="mail_filters" />
+        <ProgressiveEdgeScrim theme={theme} edge="bottom" height={48} surfaceColor={theme.sheetGrouped} groupId="mail_filters" />
+        <View pointerEvents="box-none" style={styles.header}>
+          {summarizeActiveFilters(filters).length > 0 ? (
+            <AppleGlassCapsule
+              theme={theme}
+              groupId="mail_filters"
+              borderRadius={18}
+              interactive
+              onPress={() => onChange({ ...DEFAULT_INBOX_FILTERS })}
+              style={{ height: 36, paddingHorizontal: 14 }}
+              contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Text style={{ fontSize: 14.5, fontWeight: '600', color: theme.accentBlue, fontFamily: SF_FONT.semibold, includeFontPadding: false }}>
+                Clear
+              </Text>
+            </AppleGlassCapsule>
+          ) : (
+            <View style={{ width: 58 }} />
+          )}
+          <View pointerEvents="none" style={styles.titleAbs}>
+            <Text style={[styles.title, { color: theme.textPrimary }]}>Filters</Text>
+          </View>
+          <AppleGlassCircleButton
+            theme={theme}
+            groupId="mail_filters"
+            size={36}
+            active
+            onPress={onClose}
+          >
+            <SfMailIcon name="checkmark" size={20} color="#FFFFFF" />
+          </AppleGlassCircleButton>
+        </View>
       </View>
     </IosCardSheet>
   );
@@ -177,7 +188,7 @@ export const FiltersSheetModal: React.FC<Props> = ({
 
 const CheckRow: React.FC<{
   theme: MailThemeTokens;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: SfMailIconName;
   iconColor: string;
   label: string;
   checked: boolean;
@@ -188,16 +199,20 @@ const CheckRow: React.FC<{
     style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.sheetCardPressed }]}
   >
     <View style={styles.iconBox}>
-      <Ionicons name={icon} size={19} color={iconColor} />
+      <SfMailIcon name={icon} size={19} color={iconColor} />
     </View>
     <Text style={[styles.rowText, { color: theme.textPrimary }]}>{label}</Text>
-    {checked && <Ionicons name="checkmark" size={20} color={theme.accentBlue} />}
+    {checked && (
+      <Animated.View entering={ZoomIn.springify().damping(18).stiffness(380)} exiting={ZoomOut.duration(120)}>
+        <SfMailIcon name="checkmark" size={20} color={theme.accentBlue} />
+      </Animated.View>
+    )}
   </Pressable>
 );
 
 const ToggleRow: React.FC<{
   theme: MailThemeTokens;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: SfMailIconName;
   iconColor: string;
   label: string;
   value: boolean;
@@ -205,7 +220,7 @@ const ToggleRow: React.FC<{
 }> = ({ theme, icon, iconColor, label, value, onValueChange }) => (
   <View style={styles.row}>
     <View style={styles.iconBox}>
-      <Ionicons name={icon} size={19} color={iconColor} />
+      <SfMailIcon name={icon} size={19} color={iconColor} />
     </View>
     <Text style={[styles.rowText, { color: theme.textPrimary }]}>{label}</Text>
     <IosSwitch
@@ -216,16 +231,32 @@ const ToggleRow: React.FC<{
   </View>
 );
 
+export const FiltersSheetModal = React.memo(FiltersSheetModalInner);
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
-    height: 56,
+    position: 'absolute',
+    top: 4,
+    left: 0,
+    right: 0,
+    height: 52,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    zIndex: 30,
   },
-  title: { fontSize: 17, fontWeight: '600', fontFamily: SF_FONT.semibold },
+  titleAbs: {
+    position: 'absolute',
+    left: 82,
+    right: 82,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { fontSize: 17, fontWeight: '600', fontFamily: SF_FONT.semibold, includeFontPadding: false },
   doneCircle: {
     width: 36,
     height: 36,
@@ -240,6 +271,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     marginBottom: 8,
     marginLeft: 12,
+    includeFontPadding: false,
   },
   card: { borderRadius: 16, overflow: 'hidden' },
   row: {
@@ -253,5 +285,6 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, fontSize: 16 },
   sep: { height: StyleSheet.hairlineWidth, marginLeft: 48 },
 });
+
 
 

@@ -314,11 +314,18 @@ export async function flushDueOutboxQueue(): Promise<number> {
   return sentCount;
 }
 
-export async function downloadAttachmentFile(att: MailAttachment): Promise<string> {
+export async function downloadAttachmentFile(
+  att: MailAttachment,
+  opts?: { markUserOpened?: boolean }
+): Promise<string> {
+  const userOpened = opts?.markUserOpened ?? true;
   if (att.downloaded && att.localPath) {
     try {
       const info = await FileSystem.getInfoAsync(att.localPath);
       if (info.exists && (info.size ?? 0) > 0) {
+        if (userOpened) {
+          await markAttachmentDownloaded(att.id, att.localPath, true).catch(() => {});
+        }
         return att.localPath;
       }
     } catch {
@@ -373,10 +380,17 @@ export async function downloadAttachmentFile(att: MailAttachment): Promise<strin
   } else if (account.protocol === 'gmail_api') {
     const token = await resolveActiveSecret(account);
     const msgRemoteId = att.messageId.split('::')[2] ?? '';
-    const res = await fetch(
-      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgRemoteId)}/attachments/${encodeURIComponent(att.remoteId)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30_000);
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgRemoteId)}/attachments/${encodeURIComponent(att.remoteId)}`,
+        { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal }
+      );
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) throw new Error(`Gmail attachment download failed (${res.status})`);
     const json = (await res.json()) as { data?: string };
     const stdB64 = (json.data ?? '').replace(/-/g, '+').replace(/_/g, '/');
@@ -384,10 +398,17 @@ export async function downloadAttachmentFile(att: MailAttachment): Promise<strin
   } else if (account.protocol === 'ms_graph') {
     const token = await resolveActiveSecret(account);
     const msgRemoteId = att.messageId.split('::')[2] ?? '';
-    const res = await fetch(
-      `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(msgRemoteId)}/attachments/${encodeURIComponent(att.remoteId)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30_000);
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(msgRemoteId)}/attachments/${encodeURIComponent(att.remoteId)}`,
+        { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal }
+      );
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) throw new Error(`Microsoft Graph attachment download failed (${res.status})`);
     const json = (await res.json()) as { contentBytes?: string };
     finalPath = await writeBase64ToFile(destUri, json.contentBytes ?? '');
@@ -395,7 +416,7 @@ export async function downloadAttachmentFile(att: MailAttachment): Promise<strin
     throw new Error('Attachment download is unavailable for this account.');
   }
 
-  await markAttachmentDownloaded(att.id, finalPath);
+  await markAttachmentDownloaded(att.id, finalPath, userOpened);
   return finalPath;
 }
 

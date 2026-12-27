@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { base64ToBytes, bytesToBase64 } from './base64';
 import type { ImageResizePreset } from '../types/mail';
@@ -58,7 +59,7 @@ export function getCacheRootUri(): string {
     legacy?.cacheDirectory ??
     modern?.Paths?.document?.uri ??
     legacy?.documentDirectory ??
-    (Platform.OS === 'android' ? 'file:///data/user/0/com.mail.my/cache/' : 'file:///tmp/');
+    (Platform.OS === 'android' ? `file:///data/user/0/${Constants.expoConfig?.android?.package ?? 'com.mail.my'}/cache/` : 'file:///tmp/');
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
@@ -226,3 +227,4 @@ export async function resizeImageForAttachment(
   const fallbackSize = await getLocalFileSize(uri);
   return { uri, sizeBytes: fallbackSize };
 }
+
