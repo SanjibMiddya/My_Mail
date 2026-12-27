@@ -65,23 +65,23 @@ export const ProgressiveEdgeScrim: React.FC<Props> = React.memo(
         ? showNativeBlur
           ? isDark
             ? [
-                `rgba(${rgb}, 0.90)`,
-                `rgba(${rgb}, 0.76)`,
-                `rgba(${rgb}, 0.56)`,
-                `rgba(${rgb}, 0.36)`,
-                `rgba(${rgb}, 0.18)`,
-                `rgba(${rgb}, 0.07)`,
-                `rgba(${rgb}, 0.015)`,
+                `rgba(${rgb}, 0.98)`,
+                `rgba(${rgb}, 0.94)`,
+                `rgba(${rgb}, 0.86)`,
+                `rgba(${rgb}, 0.72)`,
+                `rgba(${rgb}, 0.50)`,
+                `rgba(${rgb}, 0.26)`,
+                `rgba(${rgb}, 0.08)`,
                 `rgba(${rgb}, 0.0)`,
               ]
             : [
-                `rgba(${rgb}, 0.88)`,
-                `rgba(${rgb}, 0.72)`,
-                `rgba(${rgb}, 0.52)`,
-                `rgba(${rgb}, 0.32)`,
-                `rgba(${rgb}, 0.16)`,
+                `rgba(${rgb}, 0.96)`,
+                `rgba(${rgb}, 0.90)`,
+                `rgba(${rgb}, 0.80)`,
+                `rgba(${rgb}, 0.64)`,
+                `rgba(${rgb}, 0.42)`,
+                `rgba(${rgb}, 0.20)`,
                 `rgba(${rgb}, 0.06)`,
-                `rgba(${rgb}, 0.01)`,
                 `rgba(${rgb}, 0.0)`,
               ]
           : [

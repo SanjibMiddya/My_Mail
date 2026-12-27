@@ -248,13 +248,13 @@ half4 main(float2 fragCoord) {
     float innerShadow = smoothstep(8.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.20 : (uDark > 0.5 ? 0.14 : 0.035));
     col *= half(1.0 - innerShadow);
 
-    float topDome = pow(domeGrad, 2.4) * (tintChroma > 0.18 ? 0.10 : 0.0);
-    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.36 : (uDark > 0.5 ? 0.28 : 0.22));
-    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.07 : (uDark > 0.5 ? 0.025 : 0.02));
+    float topDome = pow(domeGrad, 2.3) * (tintChroma > 0.18 ? 0.12 : (uDark > 0.5 ? 0.045 : 0.03));
+    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.40 : (uDark > 0.5 ? 0.36 : 0.26));
+    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.08 : (uDark > 0.5 ? 0.042 : 0.025));
 
     float spec = evenRim
-      + topSpec * (tintChroma > 0.18 ? 0.36 : (uDark > 0.5 ? 0.28 : 0.26))
-      + botSpec * (tintChroma > 0.18 ? 0.15 : (uDark > 0.5 ? 0.15 : 0.09))
+      + topSpec * (tintChroma > 0.18 ? 0.38 : (uDark > 0.5 ? 0.36 : 0.30))
+      + botSpec * (tintChroma > 0.18 ? 0.16 : (uDark > 0.5 ? 0.18 : 0.12))
       + topDome
       + diagSheen;
     col = clamp(col + half3(spec), half3(0.0), half3(1.0));
@@ -1498,14 +1498,16 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     val cxA = padLeft + currW * 0.5f
     val halfWA = currW * 0.5f
 
-    // Bubble B starts tucked inside the right end of Capsule A and slides right across `splitGapDp`
+    // Bubble B starts strictly inside Capsule A when collapsed (`p < 0.005`) so ZERO seam/wedge appears,
+    // then glides smoothly out the right edge through a liquid bridge!
+    val pSmooth = pClamped * pClamped * (3f - 2f * pClamped)
     val startCxB = padLeft + baseW - halfH
     val endCxB = padLeft + currW + splitGapDp * dens + bubD * 0.5f
-    val cxB = startCxB + (endCxB - startCxB) * p
-    val halfB = bubD * 0.5f
+    val cxB = if (pClamped < 0.005f) cxA else startCxB + (endCxB - startCxB) * p
+    val halfB = if (pClamped < 0.005f) halfH * 0.45f else bubD * 0.5f
 
     // Liquid metaball meniscus radius K peaks smoothly mid-split and pinches cleanly at p ~ 0.84!
-    val kNorm = if (pClamped < 0.85f) {
+    val kNorm = if (pClamped > 0.005f && pClamped < 0.85f) {
       val t = pClamped / 0.85f
       kotlin.math.sin(t * Math.PI).toFloat().coerceAtLeast(0f)
     } else {
@@ -1513,8 +1515,11 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     }
     val smoothK = (24f * dens) * kNorm
 
-    // Color of Bubble B transitions smoothly from clear glass (A) -> luminous translucent tintB as it separates!
-    val bAlpha = tintAlphaB * (pClamped * pClamped * (3f - 2f * pClamped))
+    // Interpolate BOTH RGB & alpha of Bubble B from TintA -> TintB so collapsed pill is 100% uniform glass!
+    val bR = tintA[0] + (tintB[0] - tintA[0]) * pSmooth
+    val bG = tintA[1] + (tintB[1] - tintA[1]) * pSmooth
+    val bB = tintA[2] + (tintB[2] - tintA[2]) * pSmooth
+    val bAlpha = tintAlphaA + (tintAlphaB - tintAlphaA) * pSmooth
 
     shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
     shader.setFloatUniform("uRectA", cxA, cy, halfWA, halfH)
@@ -1524,9 +1529,9 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     shader.setFloatUniform("uSmoothK", smoothK)
     shader.setFloatUniform("uDark", if (isDark) 1f else 0f)
     shader.setFloatUniform("uTintA", tintA[0], tintA[1], tintA[2], tintAlphaA)
-    shader.setFloatUniform("uTintB", tintB[0], tintB[1], tintB[2], bAlpha)
+    shader.setFloatUniform("uTintB", bR, bG, bB, bAlpha)
     shader.setFloatUniform("uRefract", 1.15f)
-    shader.setFloatUniform("uFrost", if (isDark) 0.14f else 0.34f)
+    shader.setFloatUniform("uFrost", if (isDark) 0.10f else 0.12f)
 
     node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop"))
     hasEffectAttached = true

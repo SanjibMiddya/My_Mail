@@ -172,8 +172,8 @@ const IosGlassPopoverInner: React.FC<PopoverProps> = ({
           cardPositionStyle,
           {
             boxShadow: isDark
-              ? '0px 18px 40px -4px rgba(0, 0, 0, 0.72), 0px 4px 14px -2px rgba(0, 0, 0, 0.45)'
-              : '0px 16px 36px -4px rgba(15, 23, 42, 0.24), 0px 4px 12px -1px rgba(15, 23, 42, 0.12)',
+              ? '0px 22px 50px -4px rgba(0, 0, 0, 0.90), 0px 6px 18px -2px rgba(0, 0, 0, 0.68)'
+              : '0px 20px 44px -4px rgba(15, 23, 42, 0.26), 0px 6px 16px -2px rgba(15, 23, 42, 0.14)',
           } as any,
           animCardStyle,
         ]}
@@ -188,8 +188,8 @@ const IosGlassPopoverInner: React.FC<PopoverProps> = ({
                 ? 'rgba(38, 38, 44, 0.94)'
                 : 'rgba(255, 255, 255, 0.96)',
             borderColor: isDark
-              ? 'rgba(255, 255, 255, 0.18)'
-              : 'rgba(15, 23, 42, 0.14)',
+              ? 'rgba(255, 255, 255, 0.24)'
+              : 'rgba(15, 23, 42, 0.15)',
           },
         ]}
       >

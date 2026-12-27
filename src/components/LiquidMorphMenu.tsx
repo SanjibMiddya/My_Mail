@@ -246,11 +246,11 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
             {
               boxShadow: open
                 ? isDark
-                  ? '0px 14px 34px -4px rgba(0, 0, 0, 0.78), 0px 4px 12px -1px rgba(0, 0, 0, 0.52)'
-                  : '0px 12px 28px -4px rgba(15, 23, 42, 0.18), 0px 3px 10px -1px rgba(15, 23, 42, 0.10)'
+                  ? '0px 20px 48px -4px rgba(0, 0, 0, 0.90), 0px 6px 18px -2px rgba(0, 0, 0, 0.70)'
+                  : '0px 18px 42px -4px rgba(15, 23, 42, 0.24), 0px 6px 16px -2px rgba(15, 23, 42, 0.14)'
                 : isDark
-                  ? '0px 6px 18px -3px rgba(0, 0, 0, 0.62), 0px 2px 6px -1px rgba(0, 0, 0, 0.40)'
-                  : '0px 3px 10px -2px rgba(15, 23, 42, 0.10), 0px 1px 3px 0px rgba(15, 23, 42, 0.06)',
+                  ? '0px 10px 26px -3px rgba(0, 0, 0, 0.80), 0px 3px 10px -1px rgba(0, 0, 0, 0.55)'
+                  : '0px 10px 24px -3px rgba(15, 23, 42, 0.20), 0px 3px 8px -1px rgba(15, 23, 42, 0.11)',
             } as any,
             morphOuterStyle,
           ]}
@@ -263,11 +263,11 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
                 borderRadius: open ? 24 : 20,
                 borderColor: open
                   ? isDark
-                    ? 'rgba(255, 255, 255, 0.18)'
-                    : 'rgba(15, 23, 42, 0.10)'
+                    ? 'rgba(255, 255, 255, 0.24)'
+                    : 'rgba(15, 23, 42, 0.14)'
                   : isDark
-                    ? 'rgba(255, 255, 255, 0.11)'
-                    : 'rgba(15, 23, 42, 0.10)',
+                    ? 'rgba(255, 255, 255, 0.19)'
+                    : 'rgba(15, 23, 42, 0.12)',
                 backgroundColor: HAS_NATIVE_GLASS
                   ? 'transparent'
                   : isDark
@@ -303,7 +303,7 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
                 {
                   borderRadius: open ? 23.5 : 19.5,
                   borderTopColor: isDark
-                    ? 'rgba(255, 255, 255, 0.28)'
+                    ? 'rgba(255, 255, 255, 0.38)'
                     : 'rgba(255, 255, 255, 0.55)',
                   borderLeftColor: isDark
                     ? 'rgba(255, 255, 255, 0.10)'

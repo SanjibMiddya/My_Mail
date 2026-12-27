@@ -208,8 +208,8 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
           ? 'rgba(255, 255, 255, 0.26)'
           : 'rgba(15, 23, 42, 0.14)'
         : isDark
-          ? 'rgba(255, 255, 255, 0.10)'
-          : 'rgba(15, 23, 42, 0.09)';
+          ? 'rgba(255, 255, 255, 0.19)'
+          : 'rgba(15, 23, 42, 0.12)';
 
     // High-floating iOS 26/27 3D optical elevation shadows (clearly lifts pills off BOTH #000000 and #FFFFFF!)
     const boxShadowValue = posterSurface
@@ -220,7 +220,7 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
           : '0px 10px 24px -3px rgba(0, 122, 255, 0.44), 0px 3px 9px -1px rgba(0, 80, 200, 0.22)'
         : isDark
           ? '0px 12px 28px -3px rgba(0, 0, 0, 0.86), 0px 4px 12px -1px rgba(0, 0, 0, 0.60)'
-          : '0px 8px 20px -4px rgba(15, 23, 42, 0.13), 0px 2px 6px -1px rgba(15, 23, 42, 0.07)';
+          : '0px 10px 26px -3px rgba(15, 23, 42, 0.22), 0px 3px 9px -1px rgba(15, 23, 42, 0.12)';
 
     const rimGradId = `lgRim_${uid}`;
 

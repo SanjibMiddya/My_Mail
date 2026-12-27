@@ -137,6 +137,15 @@ const MessagePeekModalInner: React.FC<Props> = ({
   if (!visible || !message) return null;
 
   const isDark = theme.mode === 'dark';
+  const isAlreadyInTrash = Boolean(
+    message &&
+      (accountFolders.some(
+        (f) => f.fullName.toLowerCase() === message.folderName.toLowerCase() && f.specialUse === 'trash'
+      ) ||
+        /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+          message.folderName.trim()
+        ))
+  );
   const menuOptics = getMenuGlassOptics(isDark);
 
   const handleClose = () => {
@@ -378,7 +387,7 @@ const MessagePeekModalInner: React.FC<Props> = ({
                 <MenuRow
                   theme={theme}
                   icon="trash-outline"
-                  label="Move to Trash"
+                  label={isAlreadyInTrash ? 'Delete Permanently' : 'Move to Trash'}
                   destructive
                   isLast
                   onPress={() => {

@@ -208,7 +208,7 @@ async function upsertOtpRecordDb(rec: OtpRecord): Promise<void> {
   otpMemoryMap.set(rec.messageId, rec);
   try {
     const db = await getDatabase();
-    await db.runAsync(
+    try { await db.runAsync(
       `INSERT INTO otp_records (
         message_id, otp_code, validity_minutes, expires_at, source, detected_at
       ) VALUES (?, ?, ?, ?, ?, ?)
@@ -226,7 +226,7 @@ async function upsertOtpRecordDb(rec: OtpRecord): Promise<void> {
         rec.source,
         rec.detectedAt,
       ]
-    );
+    ); } catch { /* Message may have been moved/deleted concurrently */ }
   } catch {
     // Non-fatal
   }

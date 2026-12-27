@@ -1898,15 +1898,35 @@ export const ThreadReaderModal: React.FC<Props> = ({
         visible={confirmTrashMsg !== null}
         theme={theme}
         groupId="mail_reader"
-        title="Trash Message?"
-        subtitle="Moved messages can be recovered from Trash."
+        title={
+          confirmTrashMsg &&
+          /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+            confirmTrashMsg.folderName.trim()
+          )
+            ? 'Delete Permanently?'
+            : 'Trash Message?'
+        }
+        subtitle={
+          confirmTrashMsg &&
+          /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+            confirmTrashMsg.folderName.trim()
+          )
+            ? 'This action cannot be undone.'
+            : 'Moved messages can be recovered from Trash.'
+        }
         centered
         pillLayout
         onClose={() => setConfirmTrashMsg(null)}
         items={[
           {
             id: 'confirm_trash',
-            label: 'Trash Message',
+            label:
+              confirmTrashMsg &&
+              /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+                confirmTrashMsg.folderName.trim()
+              )
+                ? 'Delete Permanently'
+                : 'Trash Message',
             destructive: true,
             onPress: () => {
               if (confirmTrashMsg) {

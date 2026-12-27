@@ -1674,18 +1674,39 @@ export const InboxScreen: React.FC<Props> = ({
         visible={pendingDeleteMsgs !== null}
         theme={theme}
         groupId="mail_inbox"
-        title={
-          pendingDeleteMsgs && pendingDeleteMsgs.length > 1
-            ? `Trash ${pendingDeleteMsgs.length} Messages?`
-            : 'Trash Message?'
+        title={(() => {
+          const inTrash =
+            pendingDeleteMsgs?.[0] &&
+            /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+              pendingDeleteMsgs[0].folderName.trim()
+            );
+          if (pendingDeleteMsgs && pendingDeleteMsgs.length > 1) {
+            return inTrash
+              ? `Delete ${pendingDeleteMsgs.length} Messages Permanently?`
+              : `Trash ${pendingDeleteMsgs.length} Messages?`;
+          }
+          return inTrash ? 'Delete Permanently?' : 'Trash Message?';
+        })()}
+        subtitle={
+          pendingDeleteMsgs?.[0] &&
+          /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+            pendingDeleteMsgs[0].folderName.trim()
+          )
+            ? 'This action cannot be undone.'
+            : 'Moved messages can be recovered from Trash.'
         }
-        subtitle="Moved messages can be recovered from Trash."
         centered
         onClose={() => setPendingDeleteMsgs(null)}
         items={[
           {
             id: 'confirm_trash',
-            label: 'Trash Message',
+            label:
+              pendingDeleteMsgs?.[0] &&
+              /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
+                pendingDeleteMsgs[0].folderName.trim()
+              )
+                ? 'Delete Permanently'
+                : 'Trash Message',
             destructive: true,
             onPress: () => {
               if (pendingDeleteMsgs) {

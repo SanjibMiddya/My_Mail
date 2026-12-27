@@ -877,7 +877,7 @@ export async function saveMessageBodyCache(
       );
     }
 
-    for (const att of body.attachments) {
+    if (existing) for (const att of body.attachments) {
       const attId = `${rowId}::part_${att.partIndex}`;
       await db.runAsync(
         `INSERT INTO attachments (
@@ -1442,12 +1442,51 @@ export async function moveMessageLocal(
        VALUES (?, ?, ?, ?, ?, '/', 'custom', 1);`,
       [targetFolderId, msg.accountId, targetFolderFullName, targetFolderFullName, targetFolderFullName]
     );
+    if (newRowId === messageId) {
+      await db.runAsync(
+        'UPDATE messages SET folder_id = ?, folder_name = ? WHERE id = ?;',
+        [targetFolderId, targetFolderFullName, messageId]
+      );
+      return;
+    }
     await db.runAsync('DELETE FROM messages_fts WHERE message_row_id = ?;', [messageId]);
+    await db.runAsync('DELETE FROM messages_fts WHERE message_row_id = ?;', [newRowId]);
     await db.runAsync('DELETE FROM messages WHERE id = ?;', [newRowId]);
+    // Insert copied parent row FIRST so child rows in `attachments` & `otp_records` can migrate with PRAGMA foreign_keys=ON!
     await db.runAsync(
-      'UPDATE messages SET id = ?, folder_id = ?, folder_name = ? WHERE id = ?;',
+      `INSERT OR REPLACE INTO messages (
+        id, account_id, folder_id, folder_name, remote_id, uid, thread_key,
+        message_id, in_reply_to, references_hdr, subject,
+        from_name, from_email, to_json, cc_json, reply_to_json,
+        snippet, text_plain, text_html, body_loaded,
+        sent_at, received_at, size_bytes,
+        is_seen, is_flagged, flag_color, is_answered, is_draft,
+        has_attachments, category, list_unsubscribe, list_unsubscribe_post,
+        snoozed_until, is_muted, is_watched, headers_json, inline_images_json
+      )
+      SELECT
+        ?, account_id, ?, ?, remote_id, uid, thread_key,
+        message_id, in_reply_to, references_hdr, subject,
+        from_name, from_email, to_json, cc_json, reply_to_json,
+        snippet, text_plain, text_html, body_loaded,
+        sent_at, received_at, size_bytes,
+        is_seen, is_flagged, flag_color, is_answered, is_draft,
+        has_attachments, category, list_unsubscribe, list_unsubscribe_post,
+        snoozed_until, is_muted, is_watched, headers_json, inline_images_json
+      FROM messages WHERE id = ?;`,
       [newRowId, targetFolderId, targetFolderFullName, messageId]
     );
+    await db.runAsync(
+      `UPDATE OR REPLACE attachments
+       SET id = ? || '::part_' || part_index, message_id = ?, folder_name = ?
+       WHERE message_id = ?;`,
+      [newRowId, newRowId, targetFolderFullName, messageId]
+    );
+    await db.runAsync(
+      'UPDATE OR IGNORE otp_records SET message_id = ? WHERE message_id = ?;',
+      [newRowId, messageId]
+    );
+    await db.runAsync('DELETE FROM messages WHERE id = ?;', [messageId]);
     await db.runAsync(
       `INSERT INTO messages_fts (message_row_id, subject, from_name, from_email, snippet, text_plain)
        VALUES (?, ?, ?, ?, ?, ?);`,
