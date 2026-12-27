@@ -239,6 +239,7 @@ export const InboxScreen: React.FC<Props> = ({
     isNavigationBarTranslucentAndroid: true,
   });
   const fallbackKbHeightSV = useSharedValue(0);
+  const rootHeightSV = useSharedValue(winDims.height);
   const searchMorph = useSharedValue(0);
   const listSlideX = useSharedValue(0);
   const pullOffsetY = useSharedValue(0);
@@ -382,22 +383,27 @@ export const InboxScreen: React.FC<Props> = ({
 
   const searchBarAnimStyle = useAnimatedStyle(() => {
     const liveKb = Math.max(animatedKeyboard.height.value, fallbackKbHeightSV.value);
-    const restingBottom = Math.max(insets.bottom, 10) + 12;
+    // Avoid double-lifting on Android when `adjustResize` already shrank our root container!
+    const shrunk = Math.max(0, winDims.height - rootHeightSV.value);
+    const extraKb = liveKb > 0 ? Math.max(0, liveKb - shrunk) : 0;
+    const restingBottom = hasMinimizedDrafts ? 12 : Math.max(insets.bottom, 10) + 12;
     return {
-      bottom: liveKb > 0 ? liveKb + 14 : restingBottom,
+      bottom: liveKb > 0 ? extraKb + 12 : restingBottom,
       opacity: interpolate(searchMorph.value, [0, 1], [0.4, 1], Extrapolation.CLAMP),
       transform: [
         { scale: interpolate(searchMorph.value, [0, 1], [0.94, 1], Extrapolation.CLAMP) },
       ],
     };
-  }, [insets.bottom]);
+  }, [insets.bottom, winDims.height, hasMinimizedDrafts]);
 
   const searchBottomScrimStyle = useAnimatedStyle(() => {
     const liveKb = Math.max(animatedKeyboard.height.value, fallbackKbHeightSV.value);
+    const shrunk = Math.max(0, winDims.height - rootHeightSV.value);
+    const extraKb = liveKb > 0 ? Math.max(0, liveKb - shrunk) : 0;
     return {
-      bottom: liveKb > 0 ? liveKb : 0,
+      bottom: liveKb > 0 ? extraKb : 0,
     };
-  });
+  }, [winDims.height]);
 
   useEffect(() => {
     if (isSyncing && !wasSyncingRef.current) {
@@ -1074,7 +1080,13 @@ export const InboxScreen: React.FC<Props> = ({
   );
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.canvas }]}>
+    <View
+      onLayout={(ev) => {
+        const h = ev.nativeEvent.layout.height;
+        if (h > 100) rootHeightSV.value = h;
+      }}
+      style={[styles.root, { backgroundColor: theme.canvas }]}
+    >
       <LiquidGlassBackdrop
         groupId="mail_inbox"
         style={[styles.root, { backgroundColor: theme.canvas }]}
@@ -1309,6 +1321,8 @@ export const InboxScreen: React.FC<Props> = ({
             onPress={() => {
               if (searchOpen) {
                 Keyboard.dismiss();
+                fallbackKbHeightSV.value = 0;
+                setKeyboardHeight(0);
                 setSearchOpen(false);
                 clearSearch();
               } else if (editMode) {
@@ -1437,8 +1451,7 @@ export const InboxScreen: React.FC<Props> = ({
           </AppleGlassCapsule>
         </Animated.View>
       ) : (
-        <Animated.View
-          layout={LinearTransition.springify().damping(24).stiffness(320)}
+        <View
           pointerEvents="box-none"
           style={[styles.floatingBottomDock, { paddingBottom: bottomDockOffset }]}
         >
@@ -1534,7 +1547,7 @@ export const InboxScreen: React.FC<Props> = ({
           >
             <SfMailIcon name="compose" size={22.5} color={glassInk} />
           </AppleGlassCircleButton>
-        </Animated.View>
+        </View>
       )}
 
       {/* Ultra-Compact iOS 26/27 Liquid Morph Menu for Top-Right `•••` */}

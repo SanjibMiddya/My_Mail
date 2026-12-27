@@ -150,8 +150,8 @@ half4 main(float2 fragCoord) {
       ? clamp(1.0 - (fragCoord.y / safeSize.y), 0.0, 1.0)
       : clamp(fragCoord.y / safeSize.y, 0.0, 1.0);
     // Double-smooth cubic S-curve so edge blur fades organically to 0.00 with ZERO straight cutoff line!
-    float f = smoothstep(0.04, 0.96, t);
-    float edgeAlpha = f * f * (3.0 - 2.0 * f);
+    float f = smoothstep(0.08, 0.96, t);
+    float edgeAlpha = pow(f, 1.85);
     return half4(eCol * half(edgeAlpha), half(edgeAlpha));
   }
 
@@ -248,9 +248,9 @@ half4 main(float2 fragCoord) {
     float innerShadow = smoothstep(8.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.20 : (uDark > 0.5 ? 0.14 : 0.035));
     col *= half(1.0 - innerShadow);
 
-    float topDome = pow(domeGrad, 2.2) * (tintChroma > 0.18 ? 0.15 : (uDark > 0.5 ? 0.07 : 0.04));
-    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.40 : (uDark > 0.5 ? 0.34 : 0.24));
-    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.09 : (uDark > 0.5 ? 0.05 : 0.03));
+    float topDome = pow(domeGrad, 2.4) * (tintChroma > 0.18 ? 0.10 : 0.0);
+    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.36 : (uDark > 0.5 ? 0.28 : 0.22));
+    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.07 : (uDark > 0.5 ? 0.025 : 0.02));
 
     float spec = evenRim
       + topSpec * (tintChroma > 0.18 ? 0.36 : (uDark > 0.5 ? 0.28 : 0.26))
@@ -428,7 +428,8 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
   override fun dispatchDraw(canvas: Canvas) {
     val node = backdropNode
     val isVisibleOnScreen = visibility == VISIBLE && alpha > 0.01f && getGlobalVisibleRect(visRect)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && node != null && canvas.isHardwareAccelerated && !isRecording && width > 0 && height > 0 && isVisibleOnScreen) {
+    val shouldRecord = isVisibleOnScreen || (node != null && !node.hasDisplayList())
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && node != null && canvas.isHardwareAccelerated && !isRecording && width > 0 && height > 0 && shouldRecord) {
       isRecording = true
       var recorded = false
       try {
@@ -994,6 +995,7 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
   }
 
   private fun drawFallbackGlass(canvas: Canvas) {
+    if (edgeFade > 0.5f) return
     val density = resources.displayMetrics.density
     val rPx = min(cornerRadiusDp * density, min(width, height) * 0.5f)
     fallbackRect.set(0f, 0f, width.toFloat(), height.toFloat())

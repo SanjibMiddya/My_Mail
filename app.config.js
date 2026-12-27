@@ -1,12 +1,20 @@
-module.exports = ({ config }) => {
-  const isDev = process.env.APP_ENV === 'development';
+const baseConfig = require('./app.json');
+
+module.exports = () => {
+  const isDev =
+    process.env.APP_ENV === 'development' ||
+    process.env.APP_VARIANT === 'development' ||
+    process.env.EAS_BUILD_PROFILE === 'development';
+  const expo = baseConfig.expo || {};
+  const android = expo.android || {};
+
   return {
-    ...config,
-    name: isDev ? 'My Mail Dev' : config.name,
-    scheme: isDev ? 'mymail-dev' : config.scheme,
+    ...expo,
+    name: isDev ? 'My Mail Dev' : expo.name || 'My Mail',
+    scheme: isDev ? 'mymail-dev' : expo.scheme || 'mymail',
     android: {
-      ...config.android,
-      package: isDev ? 'com.mail.my.dev' : config.android.package,
+      ...android,
+      package: isDev ? 'com.mail.my.dev' : android.package || 'com.mail.my',
     },
   };
 };

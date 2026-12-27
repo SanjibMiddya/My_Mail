@@ -44,9 +44,9 @@ export function getPillGlassOptics(
       edgeReflection: isDark ? 0.038 : 0.055,
       vibrancy: isDark ? 1.22 : 1.24,
       // Light Mode: clean luminous crystal glass over #FFFFFF (no dark mud, no opaque white slab!)
-      frost: isDark ? 0.04 : 0.08,
-      tintColor: isDark ? '#06080D' : '#FFFFFF',
-      tintAlpha: isDark ? 0.54 : 0.22,
+      frost: isDark ? 0.04 : 0.02,
+      tintColor: isDark ? '#06080D' : '#EDF2FA',
+      tintAlpha: isDark ? 0.52 : 0.14,
     };
   }
 
@@ -134,12 +134,13 @@ export function getMenuGlassOptics(isDark: boolean): PillGlassOptics {
   //               NO opaque white overlay! Underlying colors softly glow through while text stays razor-sharp!
   return {
     blurRadius: isDark ? 11.0 : 11.5,
-    refraction: isDark ? 1.04 : 1.24,
-    chromatic: isDark ? 0.042 : 0.042,
-    edgeReflection: isDark ? 0.045 : 0.055,
-    vibrancy: isDark ? 1.2 : 1.18,
-    frost: isDark ? 0.08 : 0.24,
-    tintColor: isDark ? '#0A0B0F' : '#FFFFFF',
-    tintAlpha: isDark ? 0.56 : 0.34,
+    refraction: isDark ? 1.04 : 1.40,
+    chromatic: isDark ? 0.042 : 0.052,
+    edgeReflection: isDark ? 0.045 : 0.062,
+    vibrancy: isDark ? 1.2 : 1.28,
+    // Light Mode menus: low frost + light cool crystal tint so colors & blur visibly shine through!
+    frost: isDark ? 0.08 : 0.05,
+    tintColor: isDark ? '#0A0B0F' : '#F2F6FC',
+    tintAlpha: isDark ? 0.56 : 0.14,
   };
 }

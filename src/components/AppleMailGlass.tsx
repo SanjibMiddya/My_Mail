@@ -208,8 +208,8 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
           ? 'rgba(255, 255, 255, 0.26)'
           : 'rgba(15, 23, 42, 0.14)'
         : isDark
-          ? 'rgba(255, 255, 255, 0.16)'
-          : 'rgba(0, 0, 0, 0.075)';
+          ? 'rgba(255, 255, 255, 0.10)'
+          : 'rgba(15, 23, 42, 0.09)';
 
     // High-floating iOS 26/27 3D optical elevation shadows (clearly lifts pills off BOTH #000000 and #FFFFFF!)
     const boxShadowValue = posterSurface
@@ -318,22 +318,6 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
               )}
             </>
           )}
-
-          {/* Crisp 3D Top-Dome Specular Highlight Rim (works on Light, Dark & Tinted Blue!) */}
-          <LinearGradient
-            pointerEvents="none"
-            colors={
-              isTinted
-                ? ['rgba(255,255,255,0.30)', 'rgba(255,255,255,0.03)', 'rgba(0,0,0,0.12)']
-                : isDark
-                  ? ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.0)', 'rgba(0,0,0,0.16)']
-                  : ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.0)', 'rgba(15,23,42,0.08)']
-            }
-            locations={[0, 0.48, 1]}
-            start={{ x: 0.2, y: 0 }}
-            end={{ x: 0.8, y: 1 }}
-            style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
-          />
 
           {/* Luminous Internal Touch Glow */}
           <Animated.View

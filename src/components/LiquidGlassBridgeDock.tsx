@@ -18,7 +18,7 @@ import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
 import { SfMailIcon } from './SfMailIcons';
 
 const HAS_BRIDGE = isLiquidGlassBridgeAvailable();
-const BRIDGE_SPRING = { damping: 16, stiffness: 210, mass: 0.92 } as const;
+const BRIDGE_SPRING = { damping: 20, stiffness: 300, mass: 0.72 } as const;
 
 interface ReaderBridgeDockProps {
   theme: MailThemeTokens;
@@ -78,7 +78,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
   }));
 
   const cancelBadgeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progressSV.value, [0.35, 0.9], [0, 1]),
+    opacity: interpolate(progressSV.value, [0.25, 0.75], [0, 1]),
     transform: [{ scale: interpolate(progressSV.value, [0.35, 1], [0.6, 1]) }],
   }));
 

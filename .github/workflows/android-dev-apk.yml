@@ -18,12 +18,16 @@ on:
       - 'modules/**'
       - 'plugins/**'
       - 'app.json'
+      - 'app.config.js'
       - 'package.json'
       - '.github/workflows/android-dev-apk.yml'
 
 concurrency:
   group: android-apk-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  APP_ENV: development
 
 jobs:
   build-android:
@@ -58,7 +62,15 @@ jobs:
       - name: Expo Prebuild (Android)
         env:
           EXPO_NO_TELEMETRY: '1'
-        run: npx expo prebuild --platform android --clean --no-install
+        run: APP_ENV=development npx expo prebuild --platform android --clean --no-install
+
+      - name: Verify Dev Package ID and App Name
+        run: |
+          echo "--- Checking generated Android applicationId & app_name ---"
+          grep -n "applicationId" android/app/build.gradle || true
+          grep -n "app_name" android/app/src/main/res/values/strings.xml || true
+          grep -q 'com.mail.my.dev' android/app/build.gradle || (echo 'ERROR: Expected com.mail.my.dev!' && exit 1)
+          grep -q 'My Mail Dev' android/app/src/main/res/values/strings.xml || (echo 'ERROR: Expected My Mail Dev!' && exit 1)
 
       - name: Build Android APK
         working-directory: android
@@ -80,7 +92,7 @@ jobs:
           if [ "$VARIANT" = "release" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk artifacts/MyMail-release.apk
           else
-            cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/MyMail-DevClient-debug.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk "artifacts/My Mail Dev.apk"
           fi
           ls -lh artifacts/
 

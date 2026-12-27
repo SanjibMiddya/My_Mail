@@ -4,6 +4,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  useWindowDimensions,
   Platform,
   Pressable,
   ScrollView,
@@ -422,7 +423,15 @@ export const ComposeSheetModal: React.FC<Props> = ({
   const [writingUndoSnapshot, setWritingUndoSnapshot] = useState<{ subject: string; bodyHtml: string; bodyText: string } | null>(null);
   const [showColorPalette, setShowColorPalette] = useState(false);
   const [showFontMenu, setShowFontMenu] = useState(false);
+  const { height: winHeight } = useWindowDimensions();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [composeKbHeight, setComposeKbHeight] = useState(0);
+  const [composeLayoutH, setComposeLayoutH] = useState(0);
+  const baselineComposeHRef = useRef(0);
+  const [localSubject, setLocalSubject] = useState(draft?.subject ?? '');
+  const localSubjectRef = useRef(draft?.subject ?? '');
+  const subjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [composeWebReady, setComposeWebReady] = useState(false);
   const [recipientNames, setRecipientNames] = useState<Record<string, string>>({});
 
   // Live formatting toolbar active indicators (per selection!)
@@ -462,12 +471,20 @@ export const ComposeSheetModal: React.FC<Props> = ({
       setPickerSheetTab(null);
       return;
     }
+    const nextSubj = draft?.subject ?? '';
+    setLocalSubject(nextSubj);
+    localSubjectRef.current = nextSubj;
+    setComposeWebReady(false);
+    const webMountTimer = setTimeout(() => setComposeWebReady(true), 90);
     setEditorPainted(false);
-    const paintFailsafe = setTimeout(() => setEditorPainted(true), 180);
+    const paintFailsafe = setTimeout(() => setEditorPainted(true), 240);
     if (draft && (draft.cc.length > 0 || draft.bcc.length > 0)) {
       setShowCcBcc(true);
     }
-    return () => clearTimeout(paintFailsafe);
+    return () => {
+      clearTimeout(paintFailsafe);
+      clearTimeout(webMountTimer);
+    };
   }, [visible, draft?.id]);
 
   // Live-update signature inside Compose WebView whenever account or saved signature changes!
@@ -480,13 +497,47 @@ export const ComposeSheetModal: React.FC<Props> = ({
   }, [visible, activeAccount?.id, activeAccount?.signatureHtml]);
 
   useEffect(() => {
-    const s1 = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
-    const s2 = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    const s1 = Keyboard.addListener('keyboardDidShow', (e) => {
+      const kh = e.endCoordinates?.height ?? 0;
+      setKeyboardVisible(true);
+      setComposeKbHeight(kh);
+    });
+    const s2 = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardVisible(false);
+      setComposeKbHeight(0);
+    });
     return () => {
       s1.remove();
       s2.remove();
+      if (subjectTimerRef.current) clearTimeout(subjectTimerRef.current);
     };
   }, []);
+
+  const handleSubjectChange = (nextVal: string) => {
+    setLocalSubject(nextVal);
+    localSubjectRef.current = nextVal;
+    if (subjectTimerRef.current) clearTimeout(subjectTimerRef.current);
+    subjectTimerRef.current = setTimeout(() => {
+      subjectTimerRef.current = null;
+      if (draft) {
+        onChangeDraft({ ...draft, subject: localSubjectRef.current, updatedAt: Date.now() });
+      }
+    }, 300);
+  };
+
+  const flushLocalSubjectNow = (): ComposeDraft | null => {
+    if (!draft) return null;
+    if (subjectTimerRef.current) {
+      clearTimeout(subjectTimerRef.current);
+      subjectTimerRef.current = null;
+    }
+    if (localSubjectRef.current !== draft.subject) {
+      const synced = { ...draft, subject: localSubjectRef.current, updatedAt: Date.now() };
+      onChangeDraft(synced);
+      return synced;
+    }
+    return draft;
+  };
 
   // Sync device contacts (names + emails + contact photos) cleanly via shared cache
   useEffect(() => {
@@ -721,7 +772,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
     );
     onChangeDraft({
       ...draft,
-      subject: nextSubject && !draft.subject.trim() ? nextSubject : draft.subject,
+      subject: (() => { const sVal = nextSubject && !localSubjectRef.current.trim() ? nextSubject : localSubjectRef.current; setLocalSubject(sVal); localSubjectRef.current = sVal; return sVal; })(),
       bodyHtml: html,
       bodyText: plainText,
       updatedAt: Date.now(),
@@ -784,6 +835,8 @@ export const ComposeSheetModal: React.FC<Props> = ({
       bodyText: writingUndoSnapshot.bodyText,
       updatedAt: Date.now(),
     });
+    setLocalSubject(writingUndoSnapshot.subject);
+    localSubjectRef.current = writingUndoSnapshot.subject;
     setWritingUndoSnapshot(null);
   };
 
@@ -802,8 +855,13 @@ export const ComposeSheetModal: React.FC<Props> = ({
       return null;
     }
 
+    if (subjectTimerRef.current) {
+      clearTimeout(subjectTimerRef.current);
+      subjectTimerRef.current = null;
+    }
     return {
       ...draft,
+      subject: localSubjectRef.current,
       to: finalTo,
       cc: finalCc,
       bcc: finalBcc,
@@ -815,7 +873,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
     const hasContent =
       draft.to.length > 0 ||
       toInput.trim().length > 0 ||
-      draft.subject.trim().length > 0 ||
+      localSubjectRef.current.trim().length > 0 ||
       draft.bodyText.trim().length > 0 ||
       draft.attachments.length > 0;
 
@@ -837,12 +895,38 @@ export const ComposeSheetModal: React.FC<Props> = ({
       theme={theme}
       backgroundColor={theme.sheetSurface}
       parentRecession={parentRecession}
-      onDismiss={onMinimize}
+      onDismiss={() => { flushLocalSubjectNow(); onMinimize(); }}
     >
       <KeyboardAvoidingView
-        style={[styles.root, { backgroundColor: theme.sheetSurface }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'android' ? 24 : 0}
+        onLayout={(ev) => {
+          const h = ev.nativeEvent.layout.height;
+          if (h > 120) {
+            setComposeLayoutH(h);
+            if (composeKbHeight === 0 && h > baselineComposeHRef.current) {
+              baselineComposeHRef.current = h;
+            }
+          }
+        }}
+        style={[
+          styles.root,
+          {
+            backgroundColor: theme.sheetSurface,
+            paddingBottom:
+              Platform.OS === 'android' && composeKbHeight > 0
+                ? Math.max(
+                    0,
+                    composeKbHeight -
+                      Math.max(
+                        0,
+                        (baselineComposeHRef.current || winHeight) -
+                          (composeLayoutH || baselineComposeHRef.current || winHeight)
+                      )
+                  )
+                : 0,
+          },
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={0}
       >
         <LiquidGlassBackdrop
           groupId="mail_compose"
@@ -868,7 +952,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               { color: theme.textPrimary, fontFamily: SF_FONT.displayBold },
             ]}
           >
-            {draft.subject.trim() || 'New Message'}
+            {localSubject.trim() || 'New Message'}
           </Text>
 
           <AppleGlassCircleButton
@@ -1121,11 +1205,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
               Subject:
             </Text>
             <TextInput
-              value={draft.subject}
+              value={localSubject}
               onFocus={() => setActiveField(null)}
-              onChangeText={(subject) =>
-                onChangeDraft({ ...draft, subject, updatedAt: Date.now() })
-              }
+              onChangeText={handleSubjectChange}
               placeholder=""
               placeholderTextColor={theme.textTertiary}
               style={[styles.subjectInput, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}
@@ -1180,6 +1262,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
         {/* True WYSIWYG Rich HTML Body + Live Corporate Signature (with Logo!) + Quoted Reply/Forward */}
         <View style={styles.editorFlex}>
+          {composeWebReady && (
           <WebView
             ref={webRef}
             originWhitelist={['*']}
@@ -1220,6 +1303,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               }
             }}
           />
+          )}
         </View>
 
         </View>
@@ -1761,8 +1845,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
         <IosGlassPopover
           visible={showDraftClosePopover}
           theme={theme}
-          anchorTop={104}
-          anchorLeft={16}
+          groupId="mail_compose"
+          anchorTop={54}
+          anchorLeft={14}
           onClose={() => setShowDraftClosePopover(false)}
           items={[
             {
@@ -1774,12 +1859,12 @@ export const ComposeSheetModal: React.FC<Props> = ({
             {
               id: 'save',
               label: 'Save Draft',
-              onPress: () => onSaveDraftAndClose(draft),
+              onPress: () => { const latest = flushLocalSubjectNow() ?? draft; onSaveDraftAndClose(latest); },
             },
             {
               id: 'minimize',
               label: 'Minimize Draft',
-              onPress: onMinimize,
+              onPress: () => { flushLocalSubjectNow(); onMinimize(); },
             },
           ]}
         />
