@@ -28,6 +28,10 @@ export function isLiquidGlassV4Available(): boolean {
   return Boolean(isLiquidGlassNativeAvailable() && (nativeModule?.engineVersion ?? 0) >= 4);
 }
 
+export function isLiquidGlassV5Available(): boolean {
+  return Boolean(isLiquidGlassNativeAvailable() && (nativeModule?.engineVersion ?? 0) >= 5);
+}
+
 export interface LiquidGlassBackdropProps extends ViewProps {
   groupId?: string;
   children?: React.ReactNode;
@@ -72,6 +76,7 @@ export interface LiquidGlassSurfaceProps extends ViewProps {
   frost?: number;
   tintColor?: string;
   tintAlpha?: number;
+  edgeFade?: number;
   interactive?: boolean;
   liveTrack?: boolean;
   adaptiveContrast?: boolean;
@@ -96,6 +101,7 @@ export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
   frost = 0.14,
   tintColor = '',
   tintAlpha = 0,
+  edgeFade = 0,
   interactive = false,
   liveTrack = false,
   adaptiveContrast = false,
@@ -124,6 +130,7 @@ export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
         frost={frost}
         tintColor={tintColor}
         tintAlpha={tintAlpha}
+        edgeFade={edgeFade}
         interactive={interactive}
         {...v4Props}
         style={style}

@@ -360,6 +360,7 @@ const MailAttachmentPickerSheetInner: React.FC<Props> = ({
           </View>
 
           <AppleGlassCapsule
+            useNativeBackdrop={false}
             theme={theme}
             groupId="mail_picker"
             borderRadius={18}

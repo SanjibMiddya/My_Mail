@@ -1,6 +1,7 @@
 export {
   isLiquidGlassNativeAvailable,
   isLiquidGlassV4Available,
+  isLiquidGlassV5Available,
   isLiquidGlassBridgeAvailable,
   LiquidGlassBackdrop,
   LiquidGlassMorphBridge,

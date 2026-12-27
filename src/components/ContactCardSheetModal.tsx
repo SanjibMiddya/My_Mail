@@ -1281,7 +1281,6 @@ const ContactCardSheetModalInner: React.FC<Props> = ({
               keyboardShouldPersistTaps="handled"
               initialNumToRender={14}
               maxToRenderPerBatch={12}
-              removeClippedSubviews={Platform.OS === 'android'}
               contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 76 }}
               ListEmptyComponent={
                 <View style={[styles.card, { backgroundColor: theme.sheetCard, padding: 16, gap: 10 }]}>

@@ -295,18 +295,7 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
                 style={StyleSheet.absoluteFill}
               />
             )}
-
-            {open && !isDark && (
-              <View
-                pointerEvents="none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  { backgroundColor: 'rgba(255, 255, 255, 0.72)' },
-                ]}
-              />
-            )}
-
-            {/* Exact `IosGlassPopover` 0.75px specular rim (ZERO milky gradient wash!) */}
+{/* Exact `IosGlassPopover` 0.75px specular rim (ZERO milky gradient wash!) */}
             {renderedOpen && <View
               pointerEvents="none"
               style={[

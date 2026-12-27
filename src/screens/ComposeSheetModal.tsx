@@ -854,6 +854,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
           <AppleGlassCircleButton
             theme={theme}
             groupId="mail_compose"
+            useNativeBackdrop={false}
             size={36}
             onPress={handleCloseAction}
           >
@@ -873,6 +874,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
           <AppleGlassCircleButton
             theme={theme}
             groupId="mail_compose"
+            useNativeBackdrop={false}
             size={36}
             active={canSend}
             onPress={() => {
@@ -931,7 +933,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
           </View>
 
           {suggestions.length > 0 && activeField === 'to' && (
-            <Animated.ScrollView entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}
+            <Animated.ScrollView entering={FadeIn.duration(150)}
               overScrollMode="never"
               keyboardShouldPersistTaps="always"
               style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
@@ -1007,7 +1009,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               </View>
 
               {suggestions.length > 0 && activeField === 'cc' && (
-                <Animated.ScrollView entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}
+                <Animated.ScrollView entering={FadeIn.duration(150)}
                   overScrollMode="never"
                   keyboardShouldPersistTaps="always"
                   style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
@@ -1063,7 +1065,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               </View>
 
               {suggestions.length > 0 && activeField === 'bcc' && (
-                <Animated.ScrollView entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}
+                <Animated.ScrollView entering={FadeIn.duration(150)}
                   overScrollMode="never"
                   keyboardShouldPersistTaps="always"
                   style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
@@ -1132,7 +1134,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
           {/* Compact Staged Attachments Strip */}
           {draft.attachments.length > 0 && (
-            <Animated.ScrollView entering={FadeIn.duration(160)} exiting={FadeOut.duration(130)}
+            <Animated.ScrollView entering={FadeIn.duration(160)}
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.attachRow}
@@ -1336,8 +1338,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
         {showWritingTools && (
           <Animated.View
             entering={FadeInDown.springify().damping(24).stiffness(340)}
-            exiting={FadeOutDown.duration(150)}
-            style={[
+                style={[
               styles.formatDrawer,
               {
                 backgroundColor: theme.sheetGrouped,
@@ -1453,8 +1454,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
         {showFormatBar && (
           <Animated.View
             entering={FadeInDown.springify().damping(24).stiffness(320)}
-            exiting={FadeOutDown.duration(160)}
-            layout={LinearTransition.springify().damping(24).stiffness(300)}
+                layout={LinearTransition.springify().damping(24).stiffness(300)}
             style={[
               styles.formatDrawer,
               {

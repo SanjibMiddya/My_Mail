@@ -209,7 +209,7 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
           : 'rgba(15, 23, 42, 0.14)'
         : isDark
           ? 'rgba(255, 255, 255, 0.16)'
-          : 'rgba(15, 23, 42, 0.10)';
+          : 'rgba(0, 0, 0, 0.075)';
 
     // High-floating iOS 26/27 3D optical elevation shadows (clearly lifts pills off BOTH #000000 and #FFFFFF!)
     const boxShadowValue = posterSurface

@@ -158,6 +158,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
           <View style={styles.root}>
             <View style={[styles.topBar, { borderBottomColor: theme.separator }]}>
               <AppleGlassCapsule
+            useNativeBackdrop={false}
                 theme={theme}
                 groupId={ATT_VIEWER_GROUP}
                 borderRadius={18}
@@ -183,6 +184,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
 
               <View style={styles.topRight}>
                 <AppleGlassCircleButton
+            useNativeBackdrop={false}
                   theme={theme}
                   groupId={ATT_VIEWER_GROUP}
                   size={36}
@@ -191,6 +193,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
                   <SfMailIcon name="open-outline" size={17} color={theme.accentBlue} />
                 </AppleGlassCircleButton>
                 <AppleGlassCircleButton
+            useNativeBackdrop={false}
                   theme={theme}
                   groupId={ATT_VIEWER_GROUP}
                   size={36}

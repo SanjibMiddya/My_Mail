@@ -86,6 +86,7 @@ interface MailStoreState {
   selectedMessage: MailMessage | null;
   selectedAttachments: MailAttachment[];
   loadingBody: boolean;
+  loadingFolder: boolean;
   isSyncing: boolean;
   lastSyncLabel: string;
   syncError: string | null;
@@ -163,6 +164,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
   selectedMessage: null,
   selectedAttachments: [],
   loadingBody: false,
+  loadingFolder: false,
   isSyncing: false,
   lastSyncLabel: 'Updated Just Now',
   syncError: null,
@@ -315,6 +317,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
 
     set({
       activeFilter: filter,
+      loadingFolder: instantMessages === null,
       ...(instantMessages !== null
         ? { messages: instantMessages }
         : filterChanged
@@ -326,6 +329,10 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
       searchResults: [],
     });
 
+    // Let Mailboxes -> Inbox 120Hz push spring glide first before hitting SQLite!
+    await new Promise((r) => setTimeout(r, instantMessages !== null ? 220 : 40));
+    if (buildFilterCacheKey(get().activeFilter, true) !== cacheKey) return;
+
     const allFolderRows = await queryMessages(filter, {
       category: 'all',
       unreadOnly: false,
@@ -335,7 +342,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
     // Guard against stale async completion if user switched folders rapidly
     if (buildFilterCacheKey(get().activeFilter, true) === cacheKey) {
       const slice = freshBuckets[get().activeCategory] ?? freshBuckets.all;
-      set({ messages: get().unreadOnly ? slice.filter((m) => !m.isSeen) : slice });
+      set({ messages: get().unreadOnly ? slice.filter((m) => !m.isSeen) : slice, loadingFolder: false });
     }
   },
 
@@ -500,6 +507,12 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
       preview = await getMessageById(messageId).catch(() => null);
     }
     set({ selectedMessage: preview, selectedAttachments: [], loadingBody: !preview?.bodyLoaded });
+
+    // Brief yield so Frame-1 slide animation starts smoothly before SQLite/IMAP body hydration!
+    if (preview) {
+      await new Promise((r) => setTimeout(r, 80));
+      if (get().selectedMessage?.id !== messageId) return;
+    }
 
     try {
       const wasUnread = preview ? !preview.isSeen : true;

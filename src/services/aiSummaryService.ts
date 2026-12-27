@@ -26,7 +26,7 @@ export interface CachedMailSummary {
 
 const KEY_AI_API_SECRET = 'mymail_ai_api_key_v1';
 const SETTING_AI_CONFIG = 'ai_summary_config_v1';
-const SETTING_AI_CACHE = 'ai_summary_cache_v4';
+const SETTING_AI_CACHE = 'ai_summary_cache_v5';
 
 export const DEFAULT_AI_CONFIG: AiSummaryConfig = {
   enabled: true,
@@ -408,17 +408,18 @@ function buildBatchPrompt(
     i: it.idx,
     from: it.sender,
     vip: it.isVip,
-    subject: it.subject.slice(0, 120),
-    body: stripEmailNoiseForDigest(it.preview).slice(0, 480),
+    subject: it.subject.slice(0, 140),
+    body: stripEmailNoiseForDigest(it.preview).slice(0, 620),
   }));
-  return `You are Apple Intelligence Mail Summarizer. For EVERY email below, write a genuine, human, ultra-crisp 1-sentence digest and return ONLY valid JSON:
-{"items":[{"i":0,"priority":true,"score":8,"summary":"Zero-forex Axis Scapia credit card offer for New Year travel."}]}
+  return `You are Apple Intelligence Mail Summarizer. Summarize EVERY email below into ONE fresh, ultra-clear sentence (max 90 characters) so the reader instantly knows what is inside without opening it.
+Return ONLY valid JSON matching this schema:
+{"items":[{"i":0,"priority":true,"score":8,"summary":"Rs. 25 debited via UPI from your Kotak Bank account."},{"i":1,"priority":false,"score":5,"summary":"Zero-forex Scapia Axis credit card invite with no annual fee."}]}
 Strict rules:
-- Write a fresh, natural 8-to-15 word summary (under 88 chars) explaining the actual point/action/amount/deadline.
-- NEVER copy the subject verbatim with a dash, NEVER output raw HTML/image names like "Frame 411245588", URLs, or "View in browser".
-- Do NOT prefix the summary with the sender name (the app displays sender name separately in bold).
-- Set priority=true (score 7-10) for personal emails, work approvals, loan/sanction/KYC/policy updates, OTP/security alerts, travel, bills, or VIP senders.
-- Set priority=false (score 1-5) for marketing offers, newsletters, and generic promotional digests.
+- Summarize ALL email types naturally: bank transactions, loan approvals/closures, credit card offers, security/login alerts, OTPs, work/office requests, deliveries, bills, newsletters, and personal messages.
+- Extract the core takeaway (amount, offer, status, deadline, or action) in plain natural English.
+- NEVER copy greetings ("Dear Customer", "Hi 811 Customer"), boilerplate ("unable to view", "click here"), raw labels ("Frame 411245588"), URLs, or truncated raw snippets.
+- NEVER prefix the summary with the sender name (the app renders sender name separately in bold).
+- Return one entry in "items" for EVERY input index i from 0 to ${items.length - 1}.
 Emails:
 ${JSON.stringify(payload)}`;
 }
@@ -426,15 +427,73 @@ ${JSON.stringify(payload)}`;
 function extractJsonObject(
   raw: string
 ): { items?: Array<{ i: number; priority?: boolean; score?: number; summary?: string }> } | null {
-  const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first < 0 || last <= first) return null;
-  try {
-    return JSON.parse(trimmed.slice(first, last + 1));
-  } catch {
-    return null;
+  const trimmed = (raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!trimmed) return null;
+
+  const normalizeArray = (arr: unknown[]) =>
+    arr
+      .map((row, fallbackIdx) => {
+        if (!row || typeof row !== 'object') return null;
+        const r = row as Record<string, unknown>;
+        const idxVal = r.i ?? r.index ?? r.id ?? fallbackIdx;
+        const sumVal = r.summary ?? r.digest ?? r.text ?? '';
+        return {
+          i: Number(idxVal),
+          priority: r.priority !== undefined ? Boolean(r.priority) : undefined,
+          score: r.score !== undefined ? Number(r.score) : undefined,
+          summary: typeof sumVal === 'string' ? sumVal : String(sumVal ?? ''),
+        };
+      })
+      .filter((x): x is { i: number; priority: boolean | undefined; score: number | undefined; summary: string } =>
+        Boolean(x && !Number.isNaN(x.i) && x.summary.trim().length > 0)
+      );
+
+  // 1) Try standard JSON object parse
+  const firstObj = trimmed.indexOf('{');
+  const lastObj = trimmed.lastIndexOf('}');
+  if (firstObj >= 0 && lastObj > firstObj) {
+    try {
+      const obj = JSON.parse(trimmed.slice(firstObj, lastObj + 1)) as Record<string, unknown>;
+      const list = obj.items ?? obj.summaries ?? obj.results ?? obj.emails;
+      if (Array.isArray(list)) {
+        return { items: normalizeArray(list) };
+      }
+    } catch {
+      // Fall through to array / partial regex recovery
+    }
   }
+
+  // 2) Try top-level JSON array `[...]`
+  const firstArr = trimmed.indexOf('[');
+  const lastArr = trimmed.lastIndexOf(']');
+  if (firstArr >= 0 && lastArr > firstArr) {
+    try {
+      const arr = JSON.parse(trimmed.slice(firstArr, lastArr + 1));
+      if (Array.isArray(arr)) {
+        return { items: normalizeArray(arr) };
+      }
+    } catch {
+      // Fall through to regex recovery
+    }
+  }
+
+  // 3) Partial JSON recovery if output was truncated mid-object
+  const recovered: Array<{ i: number; priority?: boolean; score?: number; summary?: string }> = [];
+  const itemRe = /"i"\s*:\s*(\d+)[\s\S]*?"summary"\s*:\s*"((?:[^"\\]|\\.)+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = itemRe.exec(trimmed)) !== null) {
+    try {
+      const sum = JSON.parse(`"${m[2]}"`) as string;
+      recovered.push({ i: Number(m[1]), priority: true, score: 7, summary: sum });
+    } catch {
+      // Skip malformed entry
+    }
+  }
+  return recovered.length > 0 ? { items: recovered } : null;
 }
 
 async function callSingleGeminiModel(
@@ -631,6 +690,7 @@ export async function summarizeUnreadMessagesBatch(
     const { text: raw } = await enqueueAiTask('high', () => callAiProviderBatch(cfg, apiKey, buildBatchPrompt(promptItems)));
     const parsed = extractJsonObject(raw);
     const now = Date.now();
+    let aiHits = 0;
     if (parsed?.items && Array.isArray(parsed.items)) {
       for (const row of parsed.items) {
         const msg = missing[row.i];
@@ -646,7 +706,11 @@ export async function summarizeUnreadMessagesBatch(
           source: 'ai',
           updatedAt: now,
         };
+        aiHits += 1;
       }
+    }
+    if (aiHits === 0) {
+      throw new Error('AI returned an unexpected summary format — tap Retry AI.');
     }
     for (const m of missing) {
       if (!cache[m.id] || (opts?.forceRefresh && cache[m.id]!.updatedAt < now)) {

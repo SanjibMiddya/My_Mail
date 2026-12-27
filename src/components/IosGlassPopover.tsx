@@ -212,18 +212,7 @@ const IosGlassPopoverInner: React.FC<PopoverProps> = ({
             style={StyleSheet.absoluteFill}
           />
         )}
-
-        {useInlineNativeGlass && !isDark && (
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: 'rgba(255, 255, 255, 0.72)' },
-            ]}
-          />
-        )}
-
-        {/* Specular top rim glint */}
+{/* Specular top rim glint */}
         <View
           pointerEvents="none"
           style={[

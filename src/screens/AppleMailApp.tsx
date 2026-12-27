@@ -90,7 +90,8 @@ export const AppleMailApp: React.FC = () => {
   const screenW = winDims.width;
   const systemScheme = useColorScheme();
   const [overrideMode, setOverrideMode] = useState<MailThemeMode | null>(null);
-  const [inboxMounted, setInboxMounted] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxEverMounted, setInboxEverMounted] = useState(false);
   const [bootResolved, setBootResolved] = useState(false);
   const [avatarCacheReady, setAvatarCacheReady] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
@@ -186,16 +187,14 @@ export const AppleMailApp: React.FC = () => {
   );
 
   const popToMailboxes = useCallback(() => {
-    navProgress.value = withSpring(0, IOS_NAV_SPRING, (finished) => {
-      if (finished) {
-        runOnJS(setInboxMounted)(false);
-      }
-    });
+    setInboxOpen(false);
+    navProgress.value = withSpring(0, IOS_NAV_SPRING);
   }, [navProgress]);
 
   const pushToInbox = useCallback(
     (filter: MailboxFilter) => {
-      setInboxMounted(true);
+      setInboxEverMounted(true);
+      setInboxOpen(true);
       navProgress.value = withSpring(1, IOS_NAV_SPRING);
       void setActiveFilter(filter);
     },
@@ -203,18 +202,23 @@ export const AppleMailApp: React.FC = () => {
   );
 
   // Drive true iOS right-to-left horizontal parallax push/pop whenever a message is opened/closed
+  const prevSelectedIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (selectedMessage) {
       setRenderedReaderMsg(selectedMessage);
-      readerProgress.value = withSpring(1, IOS_NAV_SPRING);
-    } else if (renderedReaderMsg) {
+      if (prevSelectedIdRef.current !== selectedMessage.id) {
+        prevSelectedIdRef.current = selectedMessage.id;
+        readerProgress.value = withSpring(1, IOS_NAV_SPRING);
+      }
+    } else if (prevSelectedIdRef.current !== null) {
+      prevSelectedIdRef.current = null;
       readerProgress.value = withSpring(0, IOS_NAV_SPRING, (finished) => {
         if (finished) {
           runOnJS(setRenderedReaderMsg)(null);
         }
       });
     }
-  }, [selectedMessage, renderedReaderMsg, readerProgress]);
+  }, [selectedMessage, readerProgress]);
 
   const dismissReaderAnimated = useCallback(() => {
     readerProgress.value = withSpring(0, IOS_NAV_SPRING, (finished) => {
@@ -232,18 +236,18 @@ export const AppleMailApp: React.FC = () => {
         dismissReaderAnimated();
         return true;
       }
-      if (inboxMounted) {
+      if (inboxOpen) {
         popToMailboxes();
         return true;
       }
       return false;
     });
     return () => sub.remove();
-  }, [selectedMessage, renderedReaderMsg, dismissReaderAnimated, inboxMounted, popToMailboxes]);
+  }, [selectedMessage, renderedReaderMsg, dismissReaderAnimated, inboxOpen, popToMailboxes]);
 
   // Dedicated 22px left-edge swipe-back gesture (NEVER interferes with SwipeableMailRow!)
   const edgeSwipeBack = Gesture.Pan()
-    .enabled(inboxMounted && renderedReaderMsg === null)
+    .enabled(inboxOpen && renderedReaderMsg === null)
     .activeOffsetX([18, 999])
     .failOffsetY([-14, 14])
     .onUpdate((ev) => {
@@ -253,7 +257,7 @@ export const AppleMailApp: React.FC = () => {
     .onEnd((ev) => {
       if (navProgress.value < 0.68 || ev.velocityX > 600) {
         navProgress.value = withSpring(0, IOS_NAV_SPRING, (finished) => {
-          if (finished) runOnJS(setInboxMounted)(false);
+          if (finished) runOnJS(setInboxOpen)(false);
         });
       } else {
         navProgress.value = withSpring(1, IOS_NAV_SPRING);
@@ -389,7 +393,8 @@ export const AppleMailApp: React.FC = () => {
     if (initialized && avatarCacheReady && !bootResolved) {
       if (accounts.length > 0) {
         navProgress.value = 1;
-        setInboxMounted(true);
+        setInboxEverMounted(true);
+        setInboxOpen(true);
       }
       setBootResolved(true);
     }
@@ -903,7 +908,7 @@ export const AppleMailApp: React.FC = () => {
   }
 
   const minimizedDrafts = activeDraftId === null ? openDrafts : [];
-  const activeGlassGroup = inboxMounted ? 'mail_inbox' : 'mail_boxes';
+  const activeGlassGroup = inboxOpen ? 'mail_inbox' : 'mail_boxes';
 
   return (
     <View style={[styles.root, { backgroundColor: '#000000' }]}>
@@ -932,8 +937,11 @@ export const AppleMailApp: React.FC = () => {
       </Animated.View>
 
       {/* Layer 2: Inbox Screen (NO outer Pan wrapper — SwipeableMailRow works 100% freely!) */}
-      {inboxMounted && (
-        <Animated.View style={[styles.inboxOverlay, inboxSlideStyle]}>
+      {inboxEverMounted && (
+        <Animated.View
+          pointerEvents={inboxOpen ? 'auto' : 'none'}
+          style={[styles.inboxOverlay, inboxSlideStyle]}
+        >
           <InboxScreen
             theme={theme}
             swipeRightAction={settings.swipeRightAction}
@@ -951,6 +959,16 @@ export const AppleMailApp: React.FC = () => {
             onCancelUndoSend={handleCancelUndoSend}
             onBackToMailboxes={popToMailboxes}
             onOpenMessage={(id, orderedIds) => {
+              const storeNow = useMailStore.getState();
+              const instantHit =
+                storeNow.messages.find((m) => m.id === id) ??
+                storeNow.searchResults.find((m) => m.id === id) ??
+                null;
+              if (instantHit) {
+                prevSelectedIdRef.current = id;
+                setRenderedReaderMsg(instantHit);
+              }
+              readerProgress.value = withSpring(1, IOS_NAV_SPRING);
               setReaderListIds(orderedIds);
               void openMessage(id).catch(() => {});
             }}
@@ -1103,23 +1121,27 @@ export const AppleMailApp: React.FC = () => {
       />
 
       {/* Authentic iOS 26 Card Sheet for Add Account */}
-      <IosCardSheet
-        visible={showAddAccount}
-        theme={theme}
-        backgroundColor={theme.sheetGrouped}
-        parentRecession={sheetRecession}
-        onDismiss={() => setShowAddAccount(false)}
-      >
-        <AccountOnboardingScreen
+      {showAddAccount && (
+        <IosCardSheet
+          visible={showAddAccount}
           theme={theme}
-          existingAccountCount={accounts.length}
-          onCancel={() => setShowAddAccount(false)}
-          onSuccess={() => {
-            setShowAddAccount(false);
-            void bootstrap().catch(() => {});
-          }}
-        />
-      </IosCardSheet>
+          backgroundColor={theme.sheetGrouped}
+          parentRecession={sheetRecession}
+          onDismiss={() => setShowAddAccount(false)}
+        >
+          <AccountOnboardingScreen
+            theme={theme}
+            existingAccountCount={accounts.length}
+            onCancel={() => setShowAddAccount(false)}
+            onSuccess={() => {
+              void (async () => {
+                await bootstrap().catch(() => {});
+                setShowAddAccount(false);
+              })();
+            }}
+          />
+        </IosCardSheet>
+      )}
 
       {/* iOS 26 Glass Dialog: Forward With or Without Attachments */}
       <IosGlassPopover
@@ -1150,17 +1172,19 @@ export const AppleMailApp: React.FC = () => {
       />
 
       {/* iOS 26 Option C Liquid Glass In-App Update Popup */}
-      <AppUpdateGlassModal
-        visible={showUpdatePopup}
-        release={availableRelease}
-        autoStartDownload={autoStartUpdateDownload}
-        theme={theme}
-        groupId={activeGlassGroup}
-        onClose={() => {
-          setShowUpdatePopup(false);
-          setAutoStartUpdateDownload(false);
-        }}
-      />
+      {showUpdatePopup && (
+        <AppUpdateGlassModal
+          visible={showUpdatePopup}
+          release={availableRelease}
+          autoStartDownload={autoStartUpdateDownload}
+          theme={theme}
+          groupId={activeGlassGroup}
+          onClose={() => {
+            setShowUpdatePopup(false);
+            setAutoStartUpdateDownload(false);
+          }}
+        />
+      )}
 
       {/* iOS 26 Glass Notice Popover */}
       <IosGlassPopover
@@ -1176,46 +1200,52 @@ export const AppleMailApp: React.FC = () => {
       />
 
       {/* Full Minimizable Apple Mail Compose Sheet */}
-      <ComposeSheetModal
-        visible={activeDraft !== null}
-        parentRecession={sheetRecession}
-        draft={activeDraft}
-        accounts={accounts}
-        theme={theme}
-        onChangeDraft={handleUpdateDraft}
-        onMinimize={() => setActiveDraftId(null)}
-        onDiscard={handleDiscardDraft}
-        onSaveDraftAndClose={handleSaveDraftAndClose}
-        onSend={handleSendWithUndo}
-      />
+      {activeDraft !== null && (
+        <ComposeSheetModal
+          visible={activeDraft !== null}
+          parentRecession={sheetRecession}
+          draft={activeDraft}
+          accounts={accounts}
+          theme={theme}
+          onChangeDraft={handleUpdateDraft}
+          onMinimize={() => setActiveDraftId(null)}
+          onDiscard={handleDiscardDraft}
+          onSaveDraftAndClose={handleSaveDraftAndClose}
+          onSend={handleSendWithUndo}
+        />
+      )}
 
       {/* Settings Screen (Next pass will sculpt its options & UI separately) */}
-      <SettingsScreen
-        visible={showSettings}
-        initialRoute={settingsRoute}
-        focusAccountId={settingsAccountId}
-        parentRecession={sheetRecession}
-        theme={theme}
-        settings={settings}
-        onUpdateSettings={handleUpdateSettings}
-        onChangeSyncWindow={handleChangeSyncWindow}
-        onAddAccount={() => setShowAddAccount(true)}
-        appVersion={appVersion}
-        updateAvailableVersion={availableRelease?.version ?? null}
-        checkingUpdate={checkingUpdate}
-        onCheckUpdates={() => void handleManualCheckUpdates()}
-        onClose={() => setShowSettings(false)}
-      />
+      {showSettings && (
+        <SettingsScreen
+          visible={showSettings}
+          initialRoute={settingsRoute}
+          focusAccountId={settingsAccountId}
+          parentRecession={sheetRecession}
+          theme={theme}
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          onChangeSyncWindow={handleChangeSyncWindow}
+          onAddAccount={() => setShowAddAccount(true)}
+          appVersion={appVersion}
+          updateAvailableVersion={availableRelease?.version ?? null}
+          checkingUpdate={checkingUpdate}
+          onCheckUpdates={() => void handleManualCheckUpdates()}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
       {/* Biometric / PIN Lock Overlay */}
-      <AppLockOverlay
-        visible={isLocked}
-        theme={theme}
-        groupId={activeGlassGroup}
-        biometricEnabled={settings.biometricLockEnabled}
-        pinEnabled={settings.pinLockEnabled}
-        onUnlock={() => setIsLocked(false)}
-      />
+      {isLocked && (
+        <AppLockOverlay
+          visible={isLocked}
+          theme={theme}
+          groupId={activeGlassGroup}
+          biometricEnabled={settings.biometricLockEnabled}
+          pinEnabled={settings.pinLockEnabled}
+          onUnlock={() => setIsLocked(false)}
+        />
+      )}
     </View>
   );
 };

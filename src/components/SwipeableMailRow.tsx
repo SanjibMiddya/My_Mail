@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 import * as Clipboard from 'expo-clipboard';
@@ -227,12 +227,15 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     };
 
+    const openRowIdRef = useRef(openRowId);
+    openRowIdRef.current = openRowId;
+
     const notifyOpened = () => {
       onSwipeOpen(message.id);
     };
 
     const notifyClosed = () => {
-      if (openRowId === message.id) onSwipeOpen(null);
+      if (openRowIdRef.current === message.id) onSwipeOpen(null);
     };
 
     const closeRow = () => {
@@ -611,7 +614,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                 )}
 
                 {otpCode ? (
-                  <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(140)} layout={LinearTransition.springify().damping(24).stiffness(300)} style={styles.otpPillRow}>
+                  <View style={styles.otpPillRow}>
                     <Pressable
                       onPress={(ev) => {
                         ev.stopPropagation();
@@ -654,7 +657,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                         {otpCopied ? `Copied: ${otpCode}` : `OTP: ${otpCode}`}
                       </Text>
                     </Pressable>
-                  </Animated.View>
+                  </View>
                 ) : null}
               </View>
             </Pressable>

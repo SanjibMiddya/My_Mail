@@ -1335,6 +1335,7 @@ export const SettingsScreen: React.FC<Props> = ({
               />
 
               <AppleGlassCapsule
+            useNativeBackdrop={false}
                 theme={theme}
                 groupId="mail_settings"
                 borderRadius={24}

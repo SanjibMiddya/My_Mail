@@ -338,7 +338,14 @@ export async function downloadAttachmentFile(
     throw new Error('Account not found for attachment.');
   }
 
-  const safeName = sanitizeFileName(att.fileName);
+  const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+  if (typeof att.sizeBytes === 'number' && att.sizeBytes > MAX_ATTACHMENT_BYTES) {
+    throw new Error('Attachment exceeds the 50 MB safety limit.');
+  }
+  const safeName = sanitizeFileName(att.fileName)
+    .replace(/\.{2,}/g, '.')
+    .replace(/[\x00-\x1f\\/:*?"<>|]/g, '_')
+    .slice(0, 120) || 'attachment.bin';
   const rootBase = FileSystem.documentDirectory || getCacheRootUri();
   const baseSlash = rootBase.endsWith('/') ? rootBase : `${rootBase}/`;
   const dirUri = `${baseSlash}attachments/`;

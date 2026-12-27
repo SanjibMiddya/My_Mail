@@ -25,6 +25,7 @@ import Animated, {
   useAnimatedStyle,
   Easing,
   useSharedValue,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -240,6 +241,8 @@ export const InboxScreen: React.FC<Props> = ({
   const fallbackKbHeightSV = useSharedValue(0);
   const searchMorph = useSharedValue(0);
   const listSlideX = useSharedValue(0);
+  const pullOffsetY = useSharedValue(0);
+  const wasSyncingRef = useRef(false);
   const listOpacity = useSharedValue(1);
   const hydratedMsgIdsRef = useRef<Set<string>>(new Set());
 
@@ -285,6 +288,7 @@ export const InboxScreen: React.FC<Props> = ({
     searchTokens,
     searchResults,
     isSyncing,
+    loadingFolder,
     lastSyncLabel,
     syncError,
     refreshLocalState,
@@ -315,6 +319,7 @@ export const InboxScreen: React.FC<Props> = ({
       searchTokens: s.searchTokens,
       searchResults: s.searchResults,
       isSyncing: s.isSyncing,
+      loadingFolder: s.loadingFolder,
       lastSyncLabel: s.lastSyncLabel,
       syncError: s.syncError,
       refreshLocalState: s.refreshLocalState,
@@ -394,9 +399,19 @@ export const InboxScreen: React.FC<Props> = ({
     };
   });
 
+  useEffect(() => {
+    if (isSyncing && !wasSyncingRef.current) {
+      pullOffsetY.value = withSequence(
+        withTiming(18, { duration: 150, easing: Easing.out(Easing.cubic) }),
+        withSpring(0, { damping: 18, stiffness: 260, mass: 0.85 })
+      );
+    }
+    wasSyncingRef.current = isSyncing;
+  }, [isSyncing, pullOffsetY]);
+
   const listTransitionStyle = useAnimatedStyle(() => ({
     opacity: listOpacity.value,
-    transform: [{ translateX: listSlideX.value }],
+    transform: [{ translateX: listSlideX.value }, { translateY: pullOffsetY.value }],
   }));
 
   // Track keyboard height cleanly for bottom-floating iOS 26 Search pill (`077`)
@@ -885,7 +900,7 @@ export const InboxScreen: React.FC<Props> = ({
           </View>
 
           {undoRemainingSec > 0 && (
-            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)}>
+            <Animated.View entering={FadeIn.duration(180)}>
             <Pressable onPress={onCancelUndoSend} style={styles.undoInlineBtn}>
               <SfMailIcon name="arrow-undo" size={14} color={theme.accentBlue} />
               <Text
@@ -954,7 +969,7 @@ export const InboxScreen: React.FC<Props> = ({
 
       {/* Search Mode Top Scope Switcher ONLY (`All Mailboxes | Current Mailbox`, while input pill floats at BOTTOM above keyboard!) */}
       {searchOpen && (
-        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={styles.searchTopScope}>
+        <Animated.View entering={FadeIn.duration(180)} style={styles.searchTopScope}>
           <SmoothSegmentedControl
             options={[
               { id: 'all', label: 'All Mailboxes' },
@@ -984,7 +999,7 @@ export const InboxScreen: React.FC<Props> = ({
       )}
 
       {syncError && (
-        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} style={[styles.errorBanner, { backgroundColor: 'rgba(255,69,58,0.14)' }]}>
+        <Animated.View entering={FadeIn.duration(180)} style={[styles.errorBanner, { backgroundColor: 'rgba(255,69,58,0.14)' }]}>
           <SfMailIcon name="alert-circle" size={15} color={theme.destructiveRed} />
           <Text numberOfLines={2} style={[styles.errorText, { color: theme.destructiveRed }]}>
             {syncError}
@@ -1078,11 +1093,10 @@ export const InboxScreen: React.FC<Props> = ({
               progressViewOffset={-320}
             />
           }
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
-          windowSize={7}
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
           updateCellsBatchingPeriod={32}
-          removeClippedSubviews={Platform.OS === 'android'}
           keyboardShouldPersistTaps="handled"
           overScrollMode="never"
           bounces
@@ -1148,7 +1162,7 @@ export const InboxScreen: React.FC<Props> = ({
                     </Text>
                   </Pressable>
                 </Animated.View>
-              ) : !searchOpen && !filterOn && isSyncing ? (
+              ) : !searchOpen && !filterOn && (isSyncing || loadingFolder) ? (
                 <View style={{ alignItems: 'center', gap: 10 }}>
                   <ActivityIndicator size="small" color={theme.accentBlue} />
                   <Text
@@ -1157,7 +1171,7 @@ export const InboxScreen: React.FC<Props> = ({
                       { color: theme.textSecondary, fontFamily: SF_FONT.medium, fontSize: 15 },
                     ]}
                   >
-                    Checking for Mail...
+                    {loadingFolder ? 'Loading Mail...' : 'Checking for Mail...'}
                   </Text>
                 </View>
               ) : (
@@ -1176,6 +1190,7 @@ export const InboxScreen: React.FC<Props> = ({
                   </Text>
                   {filterOn && showCategories && instantCat !== 'all' && (
                     <AppleGlassCapsule
+            useNativeBackdrop={false}
                       theme={theme}
                       groupId="mail_inbox"
                       borderRadius={18}
@@ -1705,86 +1720,90 @@ export const InboxScreen: React.FC<Props> = ({
         onClose={() => setShowFiltersSheet(false)}
       />
 
-      <ContactCardSheetModal
-        visible={contactCardTarget !== null}
-        contact={contactCardTarget}
-        theme={theme}
-        isVip={contactCardTarget ? vipSet.has(contactCardTarget.email.toLowerCase()) : false}
-        onComposeTo={(toEm) => onComposePress(toEm)}
-        onSearchSender={(em) => {
-          setSearchOpen(true);
-          void runSearch(`From:${em}`);
-        }}
-        onToggleVip={(em, nm) => {
-          void toggleVipSender(em, nm).then((added) => {
-            setVipNotice({
-              title: added ? 'Added to VIP' : 'Removed from VIP',
-              subtitle: nm,
-            });
-          });
-        }}
-        onBlockSender={(em) => void blockSender(em)}
-        onClose={() => setContactCardTarget(null)}
-      />
-
-      <MessagePeekModal
-        visible={peekMessage !== null}
-        message={peekMessage}
-        theme={theme}
-        groupId="mail_inbox"
-        isVip={peekMessage ? vipSet.has(peekMessage.fromEmail.toLowerCase()) : false}
-        accountFolders={peekMessage ? (foldersByAccount[peekMessage.accountId] ?? []) : []}
-        onClose={() => setPeekMessage(null)}
-        onOpen={() => {
-          if (peekMessage) onOpenMessage(peekMessage.id, orderedVisibleIds);
-        }}
-        onReplyMode={(mode) => {
-          if (peekMessage && onReplyMessage) onReplyMessage(peekMessage, mode);
-        }}
-        onToggleSeen={() => {
-          if (peekMessage) void markSeen([peekMessage], !peekMessage.isSeen);
-        }}
-        onSetFlag={(isFlagged, color) => {
-          if (peekMessage) void setFlag([peekMessage], isFlagged, color);
-        }}
-        onSnooze={(untilMs) => {
-          if (peekMessage) void snoozeMessage(peekMessage, untilMs);
-        }}
-        onMoveTo={(folderFullName) => {
-          if (peekMessage) void moveMessagesTo([peekMessage], folderFullName);
-        }}
-        onCategorizeSender={(cat) => {
-          if (peekMessage) void categorizeSender(peekMessage.fromEmail, cat);
-        }}
-        onToggleMute={() => {
-          if (peekMessage) void toggleMuteThread(peekMessage);
-        }}
-        onToggleWatch={() => {
-          if (peekMessage) void toggleWatchThread(peekMessage);
-        }}
-        onToggleVip={() => {
-          if (peekMessage) {
-            void toggleVipSender(peekMessage.fromEmail, peekMessage.fromName).then((added) => {
+      {contactCardTarget !== null && (
+        <ContactCardSheetModal
+          visible={contactCardTarget !== null}
+          contact={contactCardTarget}
+          theme={theme}
+          isVip={contactCardTarget ? vipSet.has(contactCardTarget.email.toLowerCase()) : false}
+          onComposeTo={(toEm) => onComposePress(toEm)}
+          onSearchSender={(em) => {
+            setSearchOpen(true);
+            void runSearch(`From:${em}`);
+          }}
+          onToggleVip={(em, nm) => {
+            void toggleVipSender(em, nm).then((added) => {
               setVipNotice({
                 title: added ? 'Added to VIP' : 'Removed from VIP',
-                subtitle: peekMessage.fromName,
+                subtitle: nm,
               });
             });
-          }
-        }}
-        onArchive={() => {
-          if (peekMessage) void archiveMessages([peekMessage]);
-        }}
-        onTrash={() => {
-          if (peekMessage) {
-            if (askBeforeDeleting) setPendingDeleteMsgs([peekMessage]);
-            else void trashMessages([peekMessage]);
-          }
-        }}
-        onBlockSender={() => {
-          if (peekMessage) void blockSender(peekMessage.fromEmail);
-        }}
-      />
+          }}
+          onBlockSender={(em) => void blockSender(em)}
+          onClose={() => setContactCardTarget(null)}
+        />
+      )}
+
+      {peekMessage !== null && (
+        <MessagePeekModal
+          visible={peekMessage !== null}
+          message={peekMessage}
+          theme={theme}
+          groupId="mail_inbox"
+          isVip={peekMessage ? vipSet.has(peekMessage.fromEmail.toLowerCase()) : false}
+          accountFolders={peekMessage ? (foldersByAccount[peekMessage.accountId] ?? []) : []}
+          onClose={() => setPeekMessage(null)}
+          onOpen={() => {
+            if (peekMessage) onOpenMessage(peekMessage.id, orderedVisibleIds);
+          }}
+          onReplyMode={(mode) => {
+            if (peekMessage && onReplyMessage) onReplyMessage(peekMessage, mode);
+          }}
+          onToggleSeen={() => {
+            if (peekMessage) void markSeen([peekMessage], !peekMessage.isSeen);
+          }}
+          onSetFlag={(isFlagged, color) => {
+            if (peekMessage) void setFlag([peekMessage], isFlagged, color);
+          }}
+          onSnooze={(untilMs) => {
+            if (peekMessage) void snoozeMessage(peekMessage, untilMs);
+          }}
+          onMoveTo={(folderFullName) => {
+            if (peekMessage) void moveMessagesTo([peekMessage], folderFullName);
+          }}
+          onCategorizeSender={(cat) => {
+            if (peekMessage) void categorizeSender(peekMessage.fromEmail, cat);
+          }}
+          onToggleMute={() => {
+            if (peekMessage) void toggleMuteThread(peekMessage);
+          }}
+          onToggleWatch={() => {
+            if (peekMessage) void toggleWatchThread(peekMessage);
+          }}
+          onToggleVip={() => {
+            if (peekMessage) {
+              void toggleVipSender(peekMessage.fromEmail, peekMessage.fromName).then((added) => {
+                setVipNotice({
+                  title: added ? 'Added to VIP' : 'Removed from VIP',
+                  subtitle: peekMessage.fromName,
+                });
+              });
+            }
+          }}
+          onArchive={() => {
+            if (peekMessage) void archiveMessages([peekMessage]);
+          }}
+          onTrash={() => {
+            if (peekMessage) {
+              if (askBeforeDeleting) setPendingDeleteMsgs([peekMessage]);
+              else void trashMessages([peekMessage]);
+            }
+          }}
+          onBlockSender={() => {
+            if (peekMessage) void blockSender(peekMessage.fromEmail);
+          }}
+        />
+      )}
     </View>
   );
 };

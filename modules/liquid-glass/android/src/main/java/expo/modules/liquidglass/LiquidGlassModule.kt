@@ -126,6 +126,7 @@ uniform float uReflect;
 uniform float uVibrancy;
 uniform float uFrost;
 uniform float4 uTintColor;
+uniform float uEdgeFade;
 
 float sdRoundRect(float2 p, float2 b, float r) {
   float2 q = abs(p) - b + r;
@@ -137,6 +138,22 @@ half4 main(float2 fragCoord) {
   float2 halfSize = safeSize * 0.5;
   float minDim = min(safeSize.x, safeSize.y);
   float r = clamp(uRadius, 1.0, minDim * 0.5);
+
+  if (uEdgeFade > 0.5) {
+    float2 maxC = safeSize - float2(1.0);
+    float2 sc = clamp(fragCoord, float2(1.0), maxC);
+    half3 eCol = uBackdrop.eval(sc).rgb;
+    if (uTintColor.a > 0.001) {
+      eCol = half3(mix(float3(eCol), uTintColor.rgb, clamp(uTintColor.a, 0.0, 0.90)));
+    }
+    float t = uEdgeFade < 1.5
+      ? clamp(1.0 - (fragCoord.y / safeSize.y), 0.0, 1.0)
+      : clamp(fragCoord.y / safeSize.y, 0.0, 1.0);
+    // Double-smooth cubic S-curve so edge blur fades organically to 0.00 with ZERO straight cutoff line!
+    float f = smoothstep(0.04, 0.96, t);
+    float edgeAlpha = f * f * (3.0 - 2.0 * f);
+    return half4(eCol * half(edgeAlpha), half(edgeAlpha));
+  }
 
   float2 p = fragCoord - halfSize;
   float d = sdRoundRect(p, halfSize, r);
@@ -226,29 +243,18 @@ half4 main(float2 fragCoord) {
     float topSpec = pow(max(ndl, 0.0), 1.6) * rimBand;
     float botSpec = pow(max(-ndl, 0.0), 2.1) * rimBand * 0.42;
 
-    // 3D Convex Dome gradient: subtle vertical glass thickness so pills visibly lift off pure #FFFFFF & #000000!
+    // Clean single-rim iOS 26/27 convex dome + Fresnel specular (ZERO double grey border!)
     float domeGrad = clamp(-uv.y * 0.5 + 0.5, 0.0, 1.0);
-    if (uDark < 0.5 && tintChroma <= 0.18) {
-      // Light mode neutral crystal lens: whisper-cool bottom-to-top refraction shading so white-on-white pops in 3D!
-      float lightDepth = (1.0 - domeGrad) * 0.048 + smoothstep(6.5, 0.0, distInside) * 0.032;
-      col = half3(max(float3(col) - float3(lightDepth * 1.08, lightDepth * 1.02, lightDepth * 0.88), float3(0.0)));
-      // Micro cool-slate refractive edge contour around outer 1.4px so glass rim is crisp against white canvas
-      float outerContour = smoothstep(1.6, 0.0, distInside) * (0.14 + max(-ndl, 0.0) * 0.09);
-      col = half3(mix(float3(col), float3(0.55, 0.60, 0.70), outerContour));
-    }
-
-    // 3D Bottom inner refraction shadow (gives tactile rounded pillow thickness)
-    float innerShadow = smoothstep(9.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.22 : (uDark > 0.5 ? 0.16 : 0.09));
+    float innerShadow = smoothstep(8.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.20 : (uDark > 0.5 ? 0.14 : 0.035));
     col *= half(1.0 - innerShadow);
 
-    // Top-left luminous dome reflection + 360-deg Fresnel rim
-    float topDome = pow(domeGrad, 2.2) * (tintChroma > 0.18 ? 0.16 : (uDark > 0.5 ? 0.075 : 0.06));
-    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.42 : (uDark > 0.5 ? 0.36 : 0.44));
-    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.10 : (uDark > 0.5 ? 0.055 : 0.05));
+    float topDome = pow(domeGrad, 2.2) * (tintChroma > 0.18 ? 0.15 : (uDark > 0.5 ? 0.07 : 0.04));
+    float evenRim = rimOutline * (tintChroma > 0.18 ? 0.40 : (uDark > 0.5 ? 0.34 : 0.24));
+    float diagSheen = smoothstep(0.60, -0.55, dot(uv, lightDir)) * (tintChroma > 0.18 ? 0.09 : (uDark > 0.5 ? 0.05 : 0.03));
 
     float spec = evenRim
-      + topSpec * (tintChroma > 0.18 ? 0.38 : (uDark > 0.5 ? 0.30 : 0.38))
-      + botSpec * (tintChroma > 0.18 ? 0.16 : (uDark > 0.5 ? 0.16 : 0.14))
+      + topSpec * (tintChroma > 0.18 ? 0.36 : (uDark > 0.5 ? 0.28 : 0.26))
+      + botSpec * (tintChroma > 0.18 ? 0.15 : (uDark > 0.5 ? 0.15 : 0.09))
       + topDome
       + diagSheen;
     col = clamp(col + half3(spec), half3(0.0), half3(1.0));
@@ -279,10 +285,11 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
 
   internal var backdropVersion: Long = 0L
   internal var lastBackdropDrawMs: Long = 0L
-  private var isRecording = false
+  internal var isRecording = false
   private var lastNotifyMs = 0L
   private var notifyScheduled = false
   private var highRefreshApplied = false
+  private val visRect = Rect()
 
   private val notifyRunnable = Runnable {
     notifyScheduled = false
@@ -358,6 +365,11 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
     removeCallbacks(notifyRunnable)
     notifyScheduled = false
     LiquidGlassRegistry.unregisterBackdrop(groupId, this)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      backdropNode?.discardDisplayList()
+      pillBlurNode?.discardDisplayList()
+      cardBlurNode?.discardDisplayList()
+    }
     super.onDetachedFromWindow()
   }
 
@@ -372,9 +384,12 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
     node.setPosition(0, 0, hw, hh)
     node.setClipToBounds(true)
     val rec = node.beginRecording(hw, hh)
-    rec.scale(0.5f, 0.5f)
-    rec.drawRenderNode(bg)
-    node.endRecording()
+    try {
+      rec.scale(0.5f, 0.5f)
+      rec.drawRenderNode(bg)
+    } finally {
+      node.endRecording()
+    }
     if (pillBlurEffect == null) {
       val bPx = 2.4f * resources.displayMetrics.density
       pillBlurEffect = RenderEffect.createBlurEffect(bPx, bPx, Shader.TileMode.CLAMP)
@@ -395,9 +410,12 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
     node.setPosition(0, 0, qw, qh)
     node.setClipToBounds(true)
     val rec = node.beginRecording(qw, qh)
-    rec.scale(0.25f, 0.25f)
-    rec.drawRenderNode(bg)
-    node.endRecording()
+    try {
+      rec.scale(0.25f, 0.25f)
+      rec.drawRenderNode(bg)
+    } finally {
+      node.endRecording()
+    }
     if (cardBlurEffect == null) {
       val bPx = 6.0f * resources.displayMetrics.density
       cardBlurEffect = RenderEffect.createBlurEffect(bPx, bPx, Shader.TileMode.CLAMP)
@@ -409,28 +427,39 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
 
   override fun dispatchDraw(canvas: Canvas) {
     val node = backdropNode
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && node != null && canvas.isHardwareAccelerated && !isRecording && width > 0 && height > 0) {
+    val isVisibleOnScreen = visibility == VISIBLE && alpha > 0.01f && getGlobalVisibleRect(visRect)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && node != null && canvas.isHardwareAccelerated && !isRecording && width > 0 && height > 0 && isVisibleOnScreen) {
       isRecording = true
+      var recorded = false
       try {
         node.setPosition(0, 0, width, height)
         val rec = node.beginRecording(width, height)
-        super.dispatchDraw(rec)
-        node.endRecording()
+        try {
+          // Record the actual view background (#000000 / #FFFFFF / #1C1C1E) so empty areas are NEVER transparent!
+          background?.draw(rec)
+          super.dispatchDraw(rec)
+        } finally {
+          node.endRecording()
+        }
         canvas.drawRenderNode(node)
         backdropVersion++
+        recorded = true
+      } catch (_: Throwable) {
+        super.dispatchDraw(canvas)
       } finally {
         isRecording = false
       }
-      val now = SystemClock.uptimeMillis()
-      lastBackdropDrawMs = now
-      // True 120Hz VSync cadence (8ms instead of 16ms 60Hz cap!) so glass refracts in 1:1 lockstep
-      val elapsed = now - lastNotifyMs
-      if (elapsed >= 12L) {
-        lastNotifyMs = now
-        LiquidGlassRegistry.notifySurfaces(groupId)
-      } else if (!notifyScheduled) {
-        notifyScheduled = true
-        postDelayed(notifyRunnable, 12L - elapsed)
+      if (recorded) {
+        val now = SystemClock.uptimeMillis()
+        lastBackdropDrawMs = now
+        val elapsed = now - lastNotifyMs
+        if (elapsed >= 16L) {
+          lastNotifyMs = now
+          LiquidGlassRegistry.notifySurfaces(groupId)
+        } else if (!notifyScheduled) {
+          notifyScheduled = true
+          postDelayed(notifyRunnable, 16L - elapsed)
+        }
       }
     } else {
       super.dispatchDraw(canvas)
@@ -528,6 +557,12 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
   var tintAlpha: Float = 0f
     set(value) {
       val c = value.coerceIn(0f, 0.95f)
+      if (field != c) { field = c; effectDirty = true; invalidate() }
+    }
+
+  var edgeFade: Float = 0f
+    set(value) {
+      val c = value.coerceIn(0f, 2f)
       if (field != c) { field = c; effectDirty = true; invalidate() }
     }
 
@@ -856,6 +891,9 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
     }
     preDrawAttached = false
     LiquidGlassRegistry.unregisterSurface(groupId, this)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      effectNode?.discardDisplayList()
+    }
     super.onDetachedFromWindow()
   }
 
@@ -916,12 +954,15 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
       node.setPosition(0, 0, width, height)
       node.setClipToBounds(true)
       val rec = node.beginRecording(width, height)
-      rec.clipRect(0, 0, width, height)
-      rec.drawColor(if (isDark) Color.rgb(11, 14, 20) else Color.rgb(239, 234, 226))
-      rec.concat(mBgToSurf)
-      rec.scale(scaleUp, scaleUp)
-      rec.drawRenderNode(srcNode)
-      node.endRecording()
+      try {
+        rec.clipRect(0, 0, width, height)
+        rec.drawColor(if (isDark) Color.BLACK else Color.WHITE)
+        rec.concat(mBgToSurf)
+        rec.scale(scaleUp, scaleUp)
+        rec.drawRenderNode(srcNode)
+      } finally {
+        node.endRecording()
+      }
       lastW = width
       lastH = height
       System.arraycopy(surfVals, 0, lastSurfVals, 0, 9)
@@ -940,6 +981,7 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
       shader.setFloatUniform("uVibrancy", vibrancy)
       shader.setFloatUniform("uFrost", frostStrength)
       shader.setFloatUniform("uTintColor", tintR, tintG, tintB, tintAlpha)
+      shader.setFloatUniform("uEdgeFade", edgeFade)
 
       node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop"))
       hasEffectAttached = true
@@ -974,14 +1016,27 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
     canvas.drawRoundRect(fallbackRect, rPx, rPx, fallbackBorderPaint)
   }
 
+  private fun isDescendantOf(ancestor: View): Boolean {
+    var p = parent
+    while (p is View) {
+      if (p === ancestor) return true
+      p = p.parent
+    }
+    return false
+  }
+
   override fun dispatchDraw(canvas: Canvas) {
     pendingInvalidation = false
     if (!isDrawingGlass && width > 1 && height > 1) {
       isDrawingGlass = true
       try {
         val backdrop = LiquidGlassRegistry.getBackdrop(groupId)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && canvas.isHardwareAccelerated && runtimeShader != null && effectNode != null) {
-          drawNativeLiquidGlass(canvas, backdrop)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && !backdrop.isRecording && !isDescendantOf(backdrop) && canvas.isHardwareAccelerated && runtimeShader != null && effectNode != null) {
+          try {
+            drawNativeLiquidGlass(canvas, backdrop)
+          } catch (_: Throwable) {
+            drawFallbackGlass(canvas)
+          }
         } else {
           drawFallbackGlass(canvas)
         }
@@ -1053,7 +1108,7 @@ class LiquidGlassSurfaceModule : Module() {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
     Constant("engineVersion") {
-      4
+      5
     }
     View(LiquidGlassSurfaceView::class) {
       Events("onContrastChange")
@@ -1068,6 +1123,7 @@ class LiquidGlassSurfaceModule : Module() {
       Prop("frost") { view: LiquidGlassSurfaceView, v: Float -> view.frostStrength = v }
       Prop("tintColor") { view: LiquidGlassSurfaceView, v: String -> view.tintColorHex = v }
       Prop("tintAlpha") { view: LiquidGlassSurfaceView, v: Float -> view.tintAlpha = v }
+      Prop("edgeFade") { view: LiquidGlassSurfaceView, v: Float -> view.edgeFade = v }
       Prop("interactive") { view: LiquidGlassSurfaceView, v: Boolean -> view.interactive = v }
       Prop("liveTrack") { view: LiquidGlassSurfaceView, v: Boolean -> view.liveTrack = v }
       Prop("adaptiveContrast") { view: LiquidGlassSurfaceView, v: Boolean -> view.adaptiveContrast = v }
@@ -1142,7 +1198,7 @@ half4 main(float2 fragCoord) {
   float shH = clamp(shRes.y, 0.0, 1.0);
 
   float outerShadow = smoothstep(26.0, -4.0, shD);
-  float shadowAlpha = outerShadow * outerShadow * (uDark > 0.5 ? 0.52 : 0.22);
+  float shadowAlpha = outerShadow * outerShadow * (uDark > 0.5 ? 0.52 : 0.13);
   float3 shadowRgb = mix(
     float3(0.0, 0.0, 0.0),
     uTintB.rgb * (uDark > 0.5 ? 0.45 : 0.55),
@@ -1214,11 +1270,11 @@ half4 main(float2 fragCoord) {
   float rimBand = smoothstep(4.6, 0.0, distInside);
   float topSpec = pow(max(ndl, 0.0), 1.7) * rimBand;
   float botSpec = pow(max(-ndl, 0.0), 2.0) * rimBand * 0.55;
-  float evenRim = rimOutline * (uDark > 0.5 ? 0.38 : 0.68);
+  float evenRim = rimOutline * (uDark > 0.5 ? 0.36 : 0.26);
   float innerShadow = smoothstep(8.5, 0.0, distInside) * max(-ndl, 0.0) * (uDark > 0.5 ? 0.12 : 0.06);
   glassCol *= (1.0 - innerShadow);
 
-  float spec = evenRim + topSpec * (uDark > 0.5 ? 0.34 : 0.48) + botSpec * (uDark > 0.5 ? 0.16 : 0.24);
+  float spec = evenRim + topSpec * (uDark > 0.5 ? 0.32 : 0.28) + botSpec * (uDark > 0.5 ? 0.16 : 0.10);
   glassCol = clamp(glassCol + float3(spec), 0.0, 1.0);
 
   // Premultiplied alpha composite of glass over high-floating shadow
@@ -1409,11 +1465,14 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
       node.setPosition(0, 0, width, height)
       node.setClipToBounds(false)
       val rec = node.beginRecording(width, height)
-      rec.drawColor(if (isDark) Color.rgb(10, 12, 16) else Color.rgb(245, 245, 248))
-      rec.concat(mBgToSurf)
-      rec.scale(2.0f, 2.0f)
-      rec.drawRenderNode(srcNode)
-      node.endRecording()
+      try {
+        rec.drawColor(if (isDark) Color.BLACK else Color.WHITE)
+        rec.concat(mBgToSurf)
+        rec.scale(2.0f, 2.0f)
+        rec.drawRenderNode(srcNode)
+      } finally {
+        node.endRecording()
+      }
       lastW = width
       lastH = height
       System.arraycopy(surfVals, 0, lastSurfVals, 0, 9)
@@ -1503,14 +1562,27 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     }
   }
 
+  private fun isDescendantOf(ancestor: View): Boolean {
+    var p = parent
+    while (p is View) {
+      if (p === ancestor) return true
+      p = p.parent
+    }
+    return false
+  }
+
   override fun dispatchDraw(canvas: Canvas) {
     pendingInvalidation = false
     if (!isDrawing && width > 2 && height > 2) {
       isDrawing = true
       try {
         val backdrop = LiquidGlassRegistry.getBackdrop(groupId)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && canvas.isHardwareAccelerated && runtimeShader != null && effectNode != null) {
-          drawNativeBridge(canvas, backdrop)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && !backdrop.isRecording && !isDescendantOf(backdrop) && canvas.isHardwareAccelerated && runtimeShader != null && effectNode != null) {
+          try {
+            drawNativeBridge(canvas, backdrop)
+          } catch (_: Throwable) {
+            drawFallbackBridge(canvas)
+          }
         } else {
           drawFallbackBridge(canvas)
         }

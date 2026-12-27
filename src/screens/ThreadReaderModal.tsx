@@ -724,9 +724,12 @@ export const ThreadReaderModal: React.FC<Props> = ({
       }
     };
 
-    void loadThread();
+    const deferTimer = setTimeout(() => {
+      if (active) void loadThread();
+    }, 60);
     return () => {
       active = false;
+      clearTimeout(deferTimer);
     };
   }, [visible, initialMessage?.id]);
 
@@ -933,7 +936,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
 
           {orderedMessages.map((msg, mIdx) => {
             const expanded = orderedMessages.length === 1 || expandedIds.has(msg.id);
-            const isLoading = loadingMsgIds.has(msg.id) && !msg.textHtml && !msg.textPlain;
+            const isLoading = (!msg.bodyLoaded && !msg.textHtml && !msg.textPlain) || (loadingMsgIds.has(msg.id) && !msg.textHtml && !msg.textPlain);
             const allAtts = attachmentsByMsg[msg.id] ?? [];
 
             // Separate real downloadable file attachments from inline image banners!
@@ -1466,6 +1469,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
               Move Message
             </Text>
             <AppleGlassCircleButton
+            useNativeBackdrop={false}
               theme={theme}
               groupId="mail_reader_move"
               size={36}
@@ -1549,6 +1553,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 </View>
               </View>
               <AppleGlassCircleButton
+            useNativeBackdrop={false}
                 theme={theme}
                 groupId="mail_reader_actions"
                 size={36}
@@ -1783,6 +1788,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
           <View style={styles.root}>
           <View style={[styles.inspectorHeader, { borderBottomColor: theme.separator }]}>
             <AppleGlassCapsule
+            useNativeBackdrop={false}
               theme={theme}
               groupId="mail_reader_details"
               borderRadius={18}
@@ -1804,6 +1810,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
               </Text>
             </View>
             <AppleGlassCircleButton
+            useNativeBackdrop={false}
               theme={theme}
               groupId="mail_reader_details"
               size={36}

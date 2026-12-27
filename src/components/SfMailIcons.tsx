@@ -462,22 +462,24 @@ export const SfMailIcon: React.FC<Props> = React.memo(
               <Circle cx={12} cy={12} r={3.2} fill={color} />
             </>
           );
-        case 'mail':
-          // SF Symbol: envelope.fill
+        case 'mail': {
+          // SF Symbol: envelope.fill (contrasting flap stroke when icon itself is white on blue badge!)
+          const isWhiteFill = /^#fff(?:fff)?$/i.test((color || '').trim());
           return (
             <>
               <Rect x={3.2} y={5.4} width={17.6} height={13.2} rx={2.6} fill={color} />
               <Path
                 d="M4.2 7.2l7.8 5.6 7.8-5.6"
-                stroke="#FFFFFF"
-                strokeWidth={1.6}
+                stroke={isWhiteFill ? '#0A84FF' : '#FFFFFF'}
+                strokeWidth={1.75}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 fill="none"
-                opacity={0.82}
+                opacity={isWhiteFill ? 0.92 : 0.82}
               />
             </>
           );
+        }
         case 'mail-outline':
           return (
             <>

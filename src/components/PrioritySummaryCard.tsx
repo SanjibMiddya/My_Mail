@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeIn,
   FadeOut,
@@ -11,6 +12,7 @@ import Animated, {
   useSharedValue,
   withRepeat,
   withSequence,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Line, LinearGradient as SvgGrad, Path, Stop } from 'react-native-svg';
@@ -38,6 +40,8 @@ interface Props {
   onConfigureAi: () => void;
 }
 
+const EXPAND_SPRING = { damping: 26, stiffness: 320, mass: 0.78 } as const;
+
 const AppleIntelligenceRing: React.FC<{ size?: number; spinning?: boolean }> = ({
   size = 18,
   spinning = false,
@@ -53,8 +57,10 @@ const AppleIntelligenceRing: React.FC<{ size?: number; spinning?: boolean }> = (
         false
       );
     } else {
+      cancelAnimation(spin);
       spin.value = withTiming(0, { duration: 220 });
     }
+    return () => cancelAnimation(spin);
   }, [spinning, spin]);
 
   const spinStyle = useAnimatedStyle(() => ({
@@ -88,10 +94,6 @@ const InlineSummaryGlyph: React.FC<{ color: string }> = ({ color }) => (
   </Svg>
 );
 
-/**
- * Gemini / Siri-inspired iridescent animated inner glow overlay.
- * Renders cleanly with `react-native-reanimated` + `expo-linear-gradient` (120Hz, zero native rebuild).
- */
 const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
   isDark,
   subtle = false,
@@ -116,6 +118,10 @@ const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
       -1,
       false
     );
+    return () => {
+      cancelAnimation(pulse);
+      cancelAnimation(drift);
+    };
   }, [pulse, drift]);
 
   const rimGlowStyle = useAnimatedStyle(() => ({
@@ -138,11 +144,10 @@ const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
     ],
   }));
 
-  const innerFrameInset = isDark ? 1.5 : 1.5;
+  const innerFrameInset = 1.5;
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {/* Soft drifting aurora blooms inside the card */}
       <Animated.View style={[styles.glowOrbLeft, orbLeftStyle]}>
         <LinearGradient
           colors={
@@ -169,7 +174,6 @@ const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
         />
       </Animated.View>
 
-      {/* Breathing iridescent inner perimeter glow (Gemini / Siri halo!) */}
       <Animated.View style={[styles.innerRimGlowWrap, rimGlowStyle]}>
         <LinearGradient
           colors={['#FF9F0A', '#FF375F', '#AF52DE', '#0A84FF', '#64D2FF']}
@@ -208,6 +212,7 @@ const GlowSkeletonRows: React.FC<{ isDark: boolean }> = ({ isDark }) => {
       -1,
       false
     );
+    return () => cancelAnimation(shimmer);
   }, [shimmer]);
 
   const barStyle = useAnimatedStyle(() => ({
@@ -263,9 +268,59 @@ const GlowSkeletonRows: React.FC<{ isDark: boolean }> = ({ isDark }) => {
 export const PrioritySummaryCard: React.FC<Props> = React.memo(
   ({ theme, items, loading, hasApiKey, aiError, onOpenMessage, onRefresh, onConfigureAi }) => {
     const [collapsed, setCollapsed] = useState(false);
+    const [measuredBodyH, setMeasuredBodyH] = useState(0);
+    const bodyHeightSV = useSharedValue(0);
+    const bodyOpacitySV = useSharedValue(1);
+    const isMeasuredSV = useSharedValue(0);
     const isDark = theme.mode === 'dark';
 
-    if (items.length === 0 && !loading) return null;
+    const hasBodyContent = items.length > 0 || loading;
+
+    const handleBodyLayout = (ev: LayoutChangeEvent) => {
+      const h = Math.ceil(ev.nativeEvent.layout.height);
+      // Only lock height measurement once REAL content (> 28px) is laid out -> ZERO 0px/4px collapse trap!
+      if (h <= 28) return;
+      if (Math.abs(h - measuredBodyH) >= 2) {
+        setMeasuredBodyH(h);
+        if (isMeasuredSV.value === 0) {
+          isMeasuredSV.value = 1;
+          bodyHeightSV.value = collapsed ? 0 : h;
+          bodyOpacitySV.value = collapsed ? 0 : 1;
+        } else if (!collapsed) {
+          bodyHeightSV.value = withSpring(h, EXPAND_SPRING);
+        }
+      }
+    };
+
+    useEffect(() => {
+      if (measuredBodyH <= 28) return;
+      if (collapsed) {
+        bodyOpacitySV.value = withTiming(0, { duration: 150, easing: Easing.out(Easing.cubic) });
+        bodyHeightSV.value = withTiming(0, { duration: 210, easing: Easing.bezier(0.25, 0.9, 0.35, 1) });
+      } else {
+        bodyOpacitySV.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
+        bodyHeightSV.value = withSpring(measuredBodyH, EXPAND_SPRING);
+      }
+    }, [collapsed, measuredBodyH, bodyHeightSV, bodyOpacitySV]);
+
+    const bodyClipStyle = useAnimatedStyle(() => {
+      if (isMeasuredSV.value === 0) {
+        return collapsed
+          ? { height: 0, opacity: 0, overflow: 'hidden' as const }
+          : { opacity: 1 };
+      }
+      return {
+        height: bodyHeightSV.value,
+        opacity: bodyOpacitySV.value,
+        overflow: 'hidden' as const,
+      };
+    });
+
+    const bodyInnerSlideStyle = useAnimatedStyle(() => ({
+      transform: [{ translateY: interpolate(bodyOpacitySV.value, [0, 1], [-8, 0]) }],
+    }));
+
+    if (!hasBodyContent) return null;
 
     const gradColors: [string, string, string, string] = isDark
       ? [
@@ -288,7 +343,6 @@ export const PrioritySummaryCard: React.FC<Props> = React.memo(
     return (
       <Animated.View
         entering={FadeIn.duration(220)}
-        exiting={FadeOut.duration(160)}
         style={[
           styles.cardOuter,
           {
@@ -297,7 +351,6 @@ export const PrioritySummaryCard: React.FC<Props> = React.memo(
           },
         ]}
       >
-        {/* Gemini / Siri inner glow when summarizing */}
         {loading && <AiInnerGlowOverlay isDark={isDark} subtle={items.length > 0} />}
 
         <LinearGradient
@@ -410,75 +463,79 @@ export const PrioritySummaryCard: React.FC<Props> = React.memo(
           </View>
         </View>
 
-        {/* Expanded body: 2-row Gemini/Siri glow skeleton while loading, or newest 5 LIFO summaries */}
-        {!collapsed && (
-          loading && items.length === 0 ? (
-            <GlowSkeletonRows isDark={isDark} />
-          ) : items.length > 0 ? (
-            <Animated.View
-              entering={FadeIn.duration(180)}
-              exiting={FadeOut.duration(120)}
-              style={styles.rowsContainer}
-            >
-              {aiError ? (
-                <Text
-                  numberOfLines={1}
-                  style={[styles.aiErrCaption, { color: subtleInk, fontFamily: SF_FONT.regular }]}
-                >
-                  Instant local summary ({aiError.replace(/\s+/g, ' ').slice(0, 64)})
-                </Text>
-              ) : null}
-              {items.map((row, idx) => {
-                const sender = formatSenderDisplayName(row.message.fromName, row.message.fromEmail);
-                const isLast = idx === items.length - 1;
-                return (
-                  <View key={row.message.id}>
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        onOpenMessage(row.message.id);
-                      }}
-                      style={({ pressed }) => [
-                        styles.itemRow,
-                        pressed && {
-                          backgroundColor: isDark
-                            ? 'rgba(255,255,255,0.06)'
-                            : 'rgba(0,0,0,0.04)',
-                        },
-                      ]}
-                    >
-                      <SenderAvatar
-                        email={row.message.fromEmail}
-                        name={sender}
-                        size={36}
-                      />
-                      <View style={styles.itemTextWrap}>
-                        <Text
-                          numberOfLines={2}
-                          style={[
-                            styles.summaryLine,
-                            { color: theme.textPrimary, fontFamily: SF_FONT.regular },
-                          ]}
-                        >
-                          <Text style={{ fontWeight: '700', fontFamily: SF_FONT.semibold }}>
-                            {sender}
+        {/* Silky 120Hz Spring Expand/Collapse Container (measures real height > 28px cleanly!) */}
+        <Animated.View style={bodyClipStyle} pointerEvents={collapsed ? 'none' : 'auto'}>
+          <Animated.View
+            onLayout={handleBodyLayout}
+            style={[
+              measuredBodyH > 28 ? styles.bodyInnerAbs : styles.bodyInnerMeasure,
+              bodyInnerSlideStyle,
+            ]}
+          >
+            {loading && items.length === 0 ? (
+              <GlowSkeletonRows isDark={isDark} />
+            ) : items.length > 0 ? (
+              <View style={styles.rowsContainer}>
+                {aiError ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.aiErrCaption, { color: subtleInk, fontFamily: SF_FONT.regular }]}
+                  >
+                    Local fallback ({aiError.replace(/\s+/g, ' ').slice(0, 64)})
+                  </Text>
+                ) : null}
+                {items.map((row, idx) => {
+                  const sender = formatSenderDisplayName(row.message.fromName, row.message.fromEmail);
+                  const isLast = idx === items.length - 1;
+                  return (
+                    <View key={row.message.id}>
+                      <Pressable
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          onOpenMessage(row.message.id);
+                        }}
+                        style={({ pressed }) => [
+                          styles.itemRow,
+                          pressed && {
+                            backgroundColor: isDark
+                              ? 'rgba(255,255,255,0.06)'
+                              : 'rgba(0,0,0,0.04)',
+                          },
+                        ]}
+                      >
+                        <SenderAvatar
+                          email={row.message.fromEmail}
+                          name={sender}
+                          size={36}
+                        />
+                        <View style={styles.itemTextWrap}>
+                          <Text
+                            numberOfLines={2}
+                            style={[
+                              styles.summaryLine,
+                              { color: theme.textPrimary, fontFamily: SF_FONT.regular },
+                            ]}
+                          >
+                            <Text style={{ fontWeight: '700', fontFamily: SF_FONT.semibold }}>
+                              {sender}
+                            </Text>
+                            {'  '}
+                            <InlineSummaryGlyph color={subtleInk} />
+                            {' '}
+                            {row.summary.summary}
                           </Text>
-                          {'  '}
-                          <InlineSummaryGlyph color={subtleInk} />
-                          {' '}
-                          {row.summary.summary}
-                        </Text>
-                      </View>
-                    </Pressable>
-                    {!isLast && (
-                      <View style={[styles.rowSep, { backgroundColor: dividerColor }]} />
-                    )}
-                  </View>
-                );
-              })}
-            </Animated.View>
-          ) : null
-        )}
+                        </View>
+                      </Pressable>
+                      {!isLast && (
+                        <View style={[styles.rowSep, { backgroundColor: dividerColor }]} />
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+          </Animated.View>
+        </Animated.View>
       </Animated.View>
     );
   }
@@ -491,6 +548,15 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+  },
+  bodyInnerMeasure: {
+    width: '100%',
+  },
+  bodyInnerAbs: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   innerRimGlowWrap: {
     position: 'absolute',
