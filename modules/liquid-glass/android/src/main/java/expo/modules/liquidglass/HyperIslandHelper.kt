@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -123,29 +124,61 @@ internal object HyperIslandHelper {
   private fun resolveSmallIcon(context: Context): Int {
     val res = context.resources
     val pkg = context.packageName
-    val candidates = listOf("notification_icon", "ic_launcher_monochrome", "ic_launcher")
+    val candidates = listOf("ic_mymail_monochrome", "notification_icon", "ic_launcher_monochrome")
     for (name in candidates) {
       val id = res.getIdentifier(name, "drawable", pkg)
       if (id != 0) return id
-      val mip = res.getIdentifier(name, "mipmap", pkg)
-      if (mip != 0) return mip
     }
-    return android.R.drawable.stat_sys_download
+    return android.R.drawable.ic_dialog_email
   }
 
-  private fun applyAndroid16ProgressStyleIfSupported(
+  @Volatile
+  private var lastPromotableCheck: Boolean = false
+
+  private fun applyAndroid16LiveUpdateIfSupported(
     builder: Notification.Builder,
-    percent: Int
+    percent: Int,
+    shortChip: String?
   ) {
     if (Build.VERSION.SDK_INT < 36) return
+    try {
+      Notification.Builder::class.java
+        .getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+        .invoke(builder, true)
+    } catch (_: Throwable) {}
+    if (!shortChip.isNullOrBlank()) {
+      try {
+        Notification.Builder::class.java
+          .getMethod("setShortCriticalText", CharSequence::class.java)
+          .invoke(builder, shortChip as CharSequence)
+      } catch (_: Throwable) {}
+    }
     try {
       val psClass = Class.forName("android.app.Notification\$ProgressStyle")
       val ps = psClass.getDeclaredConstructor().newInstance()
       psClass.getMethod("setProgress", Int::class.javaPrimitiveType).invoke(ps, percent.coerceIn(0, 100))
       psClass.getMethod("setStyledByProgress", Boolean::class.javaPrimitiveType).invoke(ps, true)
       builder.setStyle(ps as Notification.Style)
+    } catch (_: Throwable) {}
+  }
+
+  private fun applyAndroid16ProgressStyleIfSupported(
+    builder: Notification.Builder,
+    percent: Int
+  ) {
+    applyAndroid16LiveUpdateIfSupported(builder, percent, "$percent%")
+  }
+
+  private fun recordPromotableFlag(notif: Notification) {
+    if (Build.VERSION.SDK_INT < 36) {
+      lastPromotableCheck = false
+      return
+    }
+    lastPromotableCheck = try {
+      val m = Notification::class.java.getMethod("hasPromotableCharacteristics")
+      (m.invoke(notif) as? Boolean) == true
     } catch (_: Throwable) {
-      // Ignore on pre-Android 16 or OEM-modified frameworks
+      false
     }
   }
 
@@ -159,7 +192,7 @@ internal object HyperIslandHelper {
       put("param_v2", JSONObject().apply {
         put("business", "mymail_update")
         put("ticker", "My Mail $safeVer · $clamped%")
-        put("enableFloat", false)
+        put("enableFloat", true)
         put("updatable", true)
         put("islandProperty", 1)
         put("baseInfo", JSONObject().apply {
@@ -212,6 +245,13 @@ internal object HyperIslandHelper {
           .addExtras(extras)
         if (pi != null) nb.setContentIntent(pi)
         applyAndroid16ProgressStyleIfSupported(nb, clamped)
+        if (Build.VERSION.SDK_INT >= 36) {
+          try {
+            Notification.Builder::class.java
+              .getMethod("setShortCriticalText", CharSequence::class.java)
+              .invoke(nb, shortChip)
+          } catch (_: Throwable) {}
+        }
         nb.build()
       } else {
         NotificationCompat.Builder(context, CHANNEL_ID)
@@ -345,7 +385,7 @@ internal object HyperIslandHelper {
       put("param_v2", JSONObject().apply {
         put("business", business)
         put("ticker", "$title · $shortChip")
-        put("enableFloat", false)
+        put("enableFloat", true)
         put("updatable", true)
         put("islandProperty", 1)
         put("baseInfo", JSONObject().apply {
@@ -394,10 +434,16 @@ internal object HyperIslandHelper {
           .setContentText(subtitle)
           .setOngoing(clamped < 100)
           .setOnlyAlertOnce(true)
-          .setProgress(100, clamped, false)
+          .setShowWhen(true)
+          .setWhen(System.currentTimeMillis())
+          .setCategory(Notification.CATEGORY_PROGRESS)
+          .setVisibility(Notification.VISIBILITY_PUBLIC)
           .addExtras(extras)
+        if (Build.VERSION.SDK_INT < 36) {
+          nb.setProgress(100, clamped, false)
+        }
         if (pi != null) nb.setContentIntent(pi)
-        applyAndroid16ProgressStyleIfSupported(nb, clamped)
+        applyAndroid16LiveUpdateIfSupported(nb, clamped, shortChip)
         nb.build()
       } else {
         NotificationCompat.Builder(context, CHANNEL_ID)
@@ -411,6 +457,7 @@ internal object HyperIslandHelper {
           .addExtras(extras)
           .build()
       }
+      recordPromotableFlag(notif)
       nm.notify(notifId, notif)
       true
     } catch (_: Throwable) {
@@ -481,4 +528,53 @@ internal object HyperIslandHelper {
   }
 
   fun dismissSyncIsland(context: Context): Boolean = cancelById(context, NOTIF_ID_SYNC)
+
+  fun getLiveUpdateDiagnostics(context: Context): Map<String, Any> {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    val notifEnabled = try {
+      nm?.areNotificationsEnabled() == true
+    } catch (_: Throwable) {
+      false
+    }
+    val canPostPromoted = if (Build.VERSION.SDK_INT >= 36 && nm != null) {
+      try {
+        val m = NotificationManager::class.java.getMethod("canPostPromotedNotifications")
+        (m.invoke(nm) as? Boolean) == true
+      } catch (_: Throwable) {
+        false
+      }
+    } else {
+      false
+    }
+    return mapOf(
+      "sdkInt" to Build.VERSION.SDK_INT,
+      "notificationsEnabled" to notifEnabled,
+      "canPostPromoted" to canPostPromoted,
+      "hasPromotableCharacteristics" to lastPromotableCheck
+    )
+  }
+
+  fun openLiveUpdateSettings(context: Context): Boolean {
+    val pkg = context.packageName
+    val actions = if (Build.VERSION.SDK_INT >= 36) {
+      listOf(
+        "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS",
+        Settings.ACTION_APP_NOTIFICATION_SETTINGS
+      )
+    } else {
+      listOf(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    }
+    for (act in actions) {
+      try {
+        val intent = Intent(act).apply {
+          putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+          putExtra("android.provider.extra.APP_PACKAGE", pkg)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        return true
+      } catch (_: Throwable) {}
+    }
+    return false
+  }
 }

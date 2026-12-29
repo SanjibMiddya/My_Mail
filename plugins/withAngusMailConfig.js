@@ -108,13 +108,58 @@ function withAppIconDrawables(config) {
     async (cfg) => {
       const projectRoot = cfg.modRequest.projectRoot;
       const platformRoot = cfg.modRequest.platformProjectRoot;
-      const resDir = path.join(platformRoot, 'app', 'src', 'main', 'res', 'drawable-nodpi');
-      fs.mkdirSync(resDir, { recursive: true });
-      for (const name of ['ic_mymail_m1.png', 'ic_mymail_m2.png', 'ic_mymail_m3.png', 'ic_mymail_m4.png']) {
-        const src = path.join(projectRoot, 'assets', 'app-icons', name);
+      const resRoot = path.join(platformRoot, 'app', 'src', 'main', 'res');
+      const drawableDir = path.join(resRoot, 'drawable-nodpi');
+      const mipmapFallbackDir = path.join(resRoot, 'mipmap-xxxhdpi');
+      const mipmapAdaptiveDir = path.join(resRoot, 'mipmap-anydpi-v26');
+      const valuesDir = path.join(resRoot, 'values');
+
+      for (const dir of [drawableDir, mipmapFallbackDir, mipmapAdaptiveDir, valuesDir]) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+
+      // Copy monochrome layer for Android 13-16 themed icons
+      const monoSrc = path.join(projectRoot, 'assets', 'android-icon-monochrome.png');
+      const hasMono = fs.existsSync(monoSrc);
+      if (hasMono) {
+        fs.copyFileSync(monoSrc, path.join(drawableDir, 'ic_mymail_monochrome.png'));
+      }
+
+      // Background colors matching each icon's outer bleed edge
+      const iconSpecs = [
+        { id: 'ic_mymail_m1', bg: '#171921' },
+        { id: 'ic_mymail_m2', bg: '#ECF1FD' },
+        { id: 'ic_mymail_m3', bg: '#FFFFFF' },
+        { id: 'ic_mymail_m4', bg: '#394159' },
+      ];
+
+      const colorXmlLines = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<resources>',
+        ...iconSpecs.map((s) => `  <color name="${s.id}_bg">${s.bg}</color>`),
+        '</resources>',
+        '',
+      ];
+      fs.writeFileSync(path.join(valuesDir, 'mymail_icon_colors.xml'), colorXmlLines.join('\n'), 'utf8');
+
+      for (const spec of iconSpecs) {
+        const pngName = `${spec.id}.png`;
+        const src = path.join(projectRoot, 'assets', 'app-icons', pngName);
         if (fs.existsSync(src)) {
-          fs.copyFileSync(src, path.join(resDir, name));
+          fs.copyFileSync(src, path.join(drawableDir, pngName));
+          fs.copyFileSync(src, path.join(mipmapFallbackDir, pngName));
         }
+        const monoLine = hasMono
+          ? '  <monochrome android:drawable="@drawable/ic_mymail_monochrome" />\n'
+          : '';
+        const adaptiveXml =
+          '<?xml version="1.0" encoding="utf-8"?>\n' +
+          '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n' +
+          `  <background android:drawable="@color/${spec.id}_bg" />\n` +
+          `  <foreground android:drawable="@drawable/${spec.id}" />\n` +
+          monoLine +
+          '</adaptive-icon>\n';
+        fs.writeFileSync(path.join(mipmapAdaptiveDir, `${spec.id}.xml`), adaptiveXml, 'utf8');
       }
       return cfg;
     },
@@ -148,10 +193,10 @@ function withAppIconAliases(config) {
 
     app['activity-alias'] = app['activity-alias'] || [];
     const aliases = [
-      { name: '.MainActivityM1', icon: '@drawable/ic_mymail_m1', enabled: 'true' },
-      { name: '.MainActivityM2', icon: '@drawable/ic_mymail_m2', enabled: 'false' },
-      { name: '.MainActivityM3', icon: '@drawable/ic_mymail_m3', enabled: 'false' },
-      { name: '.MainActivityM4', icon: '@drawable/ic_mymail_m4', enabled: 'false' },
+      { name: '.MainActivityM1', icon: '@mipmap/ic_mymail_m1', enabled: 'true' },
+      { name: '.MainActivityM2', icon: '@mipmap/ic_mymail_m2', enabled: 'false' },
+      { name: '.MainActivityM3', icon: '@mipmap/ic_mymail_m3', enabled: 'false' },
+      { name: '.MainActivityM4', icon: '@mipmap/ic_mymail_m4', enabled: 'false' },
     ];
     for (const al of aliases) {
       const exists = app['activity-alias'].some((x) => x.$ && x.$['android:name'] === al.name);

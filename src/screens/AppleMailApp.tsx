@@ -30,7 +30,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { dismissUndoSendHyperIsland, showUndoSendHyperIsland } from '../../modules/liquid-glass';
+import { applyPendingNativeAppIconStyle, dismissUndoSendHyperIsland, showUndoSendHyperIsland } from '../../modules/liquid-glass';
 import { AppLockOverlay } from '../components/AppLockOverlay';
 import { AppUpdateGlassModal } from '../components/AppUpdateGlassModal';
 import { DraftCardDeckModal } from '../components/DraftCardDeckModal';
@@ -518,6 +518,9 @@ export const AppleMailApp: React.FC = () => {
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background') {
+        applyPendingNativeAppIconStyle();
+      }
       const lockEnabled = settings.biometricLockEnabled || settings.pinLockEnabled;
       if (nextState === 'background' || nextState === 'inactive') {
         if (backgroundedAtRef.current === null) {

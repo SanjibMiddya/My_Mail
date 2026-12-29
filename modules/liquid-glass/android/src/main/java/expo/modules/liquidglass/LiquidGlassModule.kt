@@ -1110,6 +1110,11 @@ class LiquidGlassBackdropModule : Module() {
       AppIconHelper.getActiveAppIcon(ctx)
     }
 
+    Function("applyPendingAppIconStyle") {
+      val ctx = appContext.reactContext ?: return@Function false
+      AppIconHelper.applyPendingAppIcon(ctx)
+    }
+
     Function("showUndoSendHyperIsland") { recipient: String, remainingSec: Int, totalSec: Int ->
       val ctx = appContext.reactContext ?: return@Function false
       HyperIslandHelper.showUndoSendIsland(ctx, recipient, remainingSec, totalSec)
@@ -1138,6 +1143,21 @@ class LiquidGlassBackdropModule : Module() {
     Function("dismissSyncHyperIsland") {
       val ctx = appContext.reactContext ?: return@Function false
       HyperIslandHelper.dismissSyncIsland(ctx)
+    }
+
+    Function("getLiveUpdateDiagnostics") {
+      val ctx = appContext.reactContext ?: return@Function mapOf(
+        "sdkInt" to Build.VERSION.SDK_INT,
+        "notificationsEnabled" to false,
+        "canPostPromoted" to false,
+        "hasPromotableCharacteristics" to false
+      )
+      HyperIslandHelper.getLiveUpdateDiagnostics(ctx)
+    }
+
+    Function("openLiveUpdateSettings") {
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.openLiveUpdateSettings(ctx)
     }
 
     AsyncFunction("installApk") { uriStr: String ->

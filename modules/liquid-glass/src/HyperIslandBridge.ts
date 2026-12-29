@@ -8,12 +8,15 @@ interface HyperIslandNativeModule {
   dismissOtpHyperIsland?: () => boolean;
   setAppIconStyle?: (styleId: string) => boolean;
   getAppIconStyle?: () => string;
+  applyPendingAppIconStyle?: () => boolean;
   showUndoSendHyperIsland?: (recipient: string, remainingSec: number, totalSec: number) => boolean;
   dismissUndoSendHyperIsland?: () => boolean;
   showTransferHyperIsland?: (fileName: string, percent: number, isUpload: boolean) => boolean;
   dismissTransferHyperIsland?: () => boolean;
   showSyncHyperIsland?: (folderName: string, percent: number) => boolean;
   dismissSyncHyperIsland?: () => boolean;
+  getLiveUpdateDiagnostics?: () => Record<string, unknown>;
+  openLiveUpdateSettings?: () => boolean;
 }
 
 let cachedMod: HyperIslandNativeModule | null | undefined;
@@ -144,6 +147,61 @@ export function dismissSyncHyperIsland(): boolean {
   if (typeof mod?.dismissSyncHyperIsland !== 'function') return false;
   try {
     return Boolean(mod.dismissSyncHyperIsland());
+  } catch {
+    return false;
+  }
+}
+
+export function applyPendingNativeAppIconStyle(): boolean {
+  const mod = getHyperIslandNative();
+  if (typeof mod?.applyPendingAppIconStyle !== 'function') return false;
+  try {
+    return Boolean(mod.applyPendingAppIconStyle());
+  } catch {
+    return false;
+  }
+}
+
+export interface LiveUpdateDiagnostics {
+  sdkInt: number;
+  notificationsEnabled: boolean;
+  canPostPromoted: boolean;
+  hasPromotableCharacteristics: boolean;
+}
+
+export function getLiveUpdateDiagnostics(): LiveUpdateDiagnostics {
+  const mod = getHyperIslandNative();
+  if (typeof mod?.getLiveUpdateDiagnostics !== 'function') {
+    return {
+      sdkInt: 0,
+      notificationsEnabled: false,
+      canPostPromoted: false,
+      hasPromotableCharacteristics: false,
+    };
+  }
+  try {
+    const raw = mod.getLiveUpdateDiagnostics() ?? {};
+    return {
+      sdkInt: Number(raw.sdkInt ?? 0) || 0,
+      notificationsEnabled: Boolean(raw.notificationsEnabled),
+      canPostPromoted: Boolean(raw.canPostPromoted),
+      hasPromotableCharacteristics: Boolean(raw.hasPromotableCharacteristics),
+    };
+  } catch {
+    return {
+      sdkInt: 0,
+      notificationsEnabled: false,
+      canPostPromoted: false,
+      hasPromotableCharacteristics: false,
+    };
+  }
+}
+
+export function openLiveUpdateSettings(): boolean {
+  const mod = getHyperIslandNative();
+  if (typeof mod?.openLiveUpdateSettings !== 'function') return false;
+  try {
+    return Boolean(mod.openLiveUpdateSettings());
   } catch {
     return false;
   }

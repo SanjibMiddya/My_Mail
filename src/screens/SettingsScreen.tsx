@@ -20,7 +20,11 @@ import {
   isLiquidGlassNativeAvailable,
   isLiquidGlassV4Available,
   LiquidGlassBackdrop,
+  dismissUndoSendHyperIsland,
+  getLiveUpdateDiagnostics,
+  openLiveUpdateSettings,
   setNativeAppIconStyle,
+  showUndoSendHyperIsland,
 } from '../../modules/liquid-glass';
 import {
   getAngusMailEngineVersion,
@@ -485,6 +489,46 @@ export const SettingsScreen: React.FC<Props> = ({
     patch({ backgroundSyncMinutes: minutes, backgroundSyncEnabled: true });
     const res = await syncBackgroundTaskRegistration(true, minutes);
     setBgStatus(res.statusText);
+  };
+
+  const [testingLiveUpdate, setTestingLiveUpdate] = useState(false);
+
+  const handleTestLiveUpdates = () => {
+    if (testingLiveUpdate) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setTestingLiveUpdate(true);
+    let sec = 8;
+    const ok = showUndoSendHyperIsland('Live Update Demo', sec, 8);
+    const diag = getLiveUpdateDiagnostics();
+    if (!ok || !diag.notificationsEnabled) {
+      setTestingLiveUpdate(false);
+      setNotice({
+        title: 'Notifications Blocked',
+        subtitle: 'Enable notifications for My Mail in Android Settings first.',
+      });
+      return;
+    }
+    if (diag.sdkInt >= 36 && !diag.canPostPromoted) {
+      setNotice({
+        title: 'Enable Live Updates Permission',
+        subtitle: `API ${diag.sdkInt} detected, Promotable=${diag.hasPromotableCharacteristics ? 'YES' : 'NO'}, but Android "Live updates" permission is OFF for this app. Tap "Live Updates Permission" below to turn it ON!`,
+      });
+    } else {
+      setNotice({
+        title: 'Live Update Active (8s)',
+        subtitle: `Go to Home Screen now to see the pill! (API ${diag.sdkInt} · Promoted=${diag.canPostPromoted ? 'ON' : 'OFF'} · Promotable=${diag.hasPromotableCharacteristics ? 'YES' : 'NO'})`,
+      });
+    }
+    const timer = setInterval(() => {
+      sec -= 1;
+      if (sec <= 0) {
+        clearInterval(timer);
+        dismissUndoSendHyperIsland();
+        setTestingLiveUpdate(false);
+      } else {
+        showUndoSendHyperIsland('Live Update Demo', sec, 8);
+      }
+    }, 1000);
   };
 
   const toggleNotifications = async (val: boolean) => {
@@ -1019,9 +1063,19 @@ export const SettingsScreen: React.FC<Props> = ({
                   subtitle="High-priority sound for VIP senders"
                   value={settings.vipNotificationsPriority}
                   onValueChange={(v) => patch({ vipNotificationsPriority: v })}
+                />
+                <NavRow
+                  theme={theme}
+                  label="Test Android 16 Live Updates"
+                  value={testingLiveUpdate ? 'Running (6s)...' : 'Preview'}
+                  onPress={handleTestLiveUpdates}
                   isLast
                 />
               </View>
+              <FooterNote
+                theme={theme}
+                text="Shows a live 6-second countdown chip in the Android 16 status bar / Hyper Island. If it only appears in the shade, enable Live updates / Focus notifications in App Info -> Notifications."
+              />
 
               <SectionHeader theme={theme} text="QUIET HOURS" />
               <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
@@ -1203,7 +1257,7 @@ export const SettingsScreen: React.FC<Props> = ({
                         setNotice({
                           title: opt.name,
                           subtitle: switched
-                            ? 'App icon updated. Your Android launcher will refresh the home screen icon shortly.'
+                            ? 'Saved! Keep using My Mail — your Home Screen icon will automatically switch as soon as you leave or close the app.'
                             : 'Saved in Settings. Install the new Dev APK build to switch the home screen launcher icon natively.',
                         });
                       }}
@@ -1252,7 +1306,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
               <FooterNote
                 theme={theme}
-                text="Choose your home screen launcher icon (M1–M4). My Mail launches directly into your inbox with an instant, logo-free Apple Mail transition. Native launcher switching requires the new Dev APK build."
+                text="Choose your home screen launcher icon (M1–M4). Switching never closes the app — the new adaptive icon applies automatically when you go to the Home Screen or close My Mail."
               />
             </>
           )}
