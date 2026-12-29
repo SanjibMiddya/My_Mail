@@ -1570,7 +1570,7 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     val kNorm = if (pClamped > 0.005f && pClamped < 0.86f) {
       val t = pClamped / 0.86f
       val arch = kotlin.math.sin(t * Math.PI).toFloat().coerceAtLeast(0f)
-      kotlin.math.pow(arch.toDouble(), 0.72).toFloat()
+      Math.pow(arch.toDouble(), 0.72).toFloat()
     } else {
       0f
     }
