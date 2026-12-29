@@ -247,6 +247,7 @@ export interface ComposeAttachment {
   mimeType: string;
   sizeBytes: number;
   isImage: boolean;
+  isLoading?: boolean;
 }
 
 export interface ComposeDraft {

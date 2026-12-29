@@ -23,7 +23,7 @@ import {
 import { getPillGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import type { MailThemeTokens } from '../theme/tokens';
 
-const TACTILE_SPRING = { damping: 18, stiffness: 450, mass: 0.6 } as const;
+const TACTILE_SPRING = { damping: 34, stiffness: 420, mass: 0.6 } as const;
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
 const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
 

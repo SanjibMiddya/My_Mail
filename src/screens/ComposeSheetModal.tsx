@@ -36,6 +36,7 @@ const HAS_NATIVE_COMPOSE_GLASS = isLiquidGlassNativeAvailable();
 const NativeComposeGlass = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
 import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMailGlass';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
+import { AttachmentViewerModal } from '../components/AttachmentViewerModal';
 import { IosCardSheet } from '../components/IosCardSheet';
 import { IosGlassPopover } from '../components/IosGlassPopover';
 import {
@@ -58,13 +59,15 @@ import { getAccountMailboxTitle } from '../utils/accountDisplay';
 import { formatSenderDisplayName } from '../utils/mailTextFormat';
 import type {
   ComposeAttachment,
+  ImageResizePreset,
+  MailAttachment,
   ComposeDraft,
   EmailParticipant,
   MailAccount,
   MailPriorityLevel,
   MailSensitivityLevel,
 } from '../types/mail';
-import { formatBytes } from '../utils/fsBridge';
+import { formatBytes, resizeImageForAttachment } from '../utils/fsBridge';
 
 interface Props {
   visible: boolean;
@@ -935,12 +938,61 @@ export const ComposeSheetModal: React.FC<Props> = ({
     };
   };
 
+  const latestDraftRef = useRef(draft);
+  latestDraftRef.current = draft;
+  const [previewAttachment, setPreviewAttachment] = useState<ComposeAttachment | null>(null);
+
+  const handleAttachPending = (pendingItems: ComposeAttachment[], preset: ImageResizePreset) => {
+    if (pendingItems.length === 0) return;
+    const base = latestDraftRef.current;
+    const withPending = {
+      ...base,
+      attachments: [...base.attachments, ...pendingItems],
+      updatedAt: Date.now(),
+    };
+    latestDraftRef.current = withPending;
+    onChangeDraft(withPending);
+
+    // Prepare/resize each image in background so each chip individually replaces its spinner with the thumbnail
+    pendingItems.forEach((item) => {
+      if (!item.isLoading) return;
+      void (async () => {
+        let nextUri = item.uri;
+        let nextSize = item.sizeBytes;
+        try {
+          if (item.isImage) {
+            const resized = await resizeImageForAttachment(item.uri, preset);
+            nextUri = resized.uri || item.uri;
+            nextSize = resized.sizeBytes || item.sizeBytes;
+          }
+        } catch {
+          // Keep original URI so chip never gets stuck spinning
+        }
+        const cur = latestDraftRef.current;
+        if (!cur.attachments.some((a) => a.id === item.id)) return;
+        const updated = {
+          ...cur,
+          attachments: cur.attachments.map((a) =>
+            a.id === item.id ? { ...a, uri: nextUri, sizeBytes: nextSize, isLoading: false } : a
+          ),
+          updatedAt: Date.now(),
+        };
+        latestDraftRef.current = updated;
+        onChangeDraft(updated);
+      })();
+    });
+  };
+
   const dispatchSendWithSmartChecks = (
     scheduledAtMs: number | null,
     opts?: { skipAttachmentCheck?: boolean; skipSubjectCheck?: boolean }
   ) => {
     const finalDraft = prepareFinalDraft();
     if (!finalDraft) return;
+    if (finalDraft.attachments.some((a) => a.isLoading)) {
+      setComposeNotice({ title: 'Preparing Attachments', subtitle: 'Please wait a moment while your attached files finish preparing.' });
+      return;
+    }
 
     // Strip quoted reply lines before checking whether the user mentioned an attachment
     const freshBodyOnly = (finalDraft.bodyText || '')
@@ -1037,15 +1089,20 @@ export const ComposeSheetModal: React.FC<Props> = ({
         <View style={styles.root}>
         {/* Top 3D Liquid Glass Header (`✕` circle + Title + Tinted Blue `↑` Send circle) */}
         <View style={styles.headerRow}>
-          <AppleGlassCircleButton
-            theme={theme}
-            groupId="mail_compose"
-            useNativeBackdrop={false}
-            size={36}
-            onPress={handleCloseAction}
+          <View
+            style={{ opacity: showDraftClosePopover ? 0 : 1 }}
+            pointerEvents={showDraftClosePopover ? 'none' : 'auto'}
           >
-            <SfMailIcon name="close" size={21.5} color={theme.textPrimary} />
-          </AppleGlassCircleButton>
+            <AppleGlassCircleButton
+              theme={theme}
+              groupId="mail_compose"
+              useNativeBackdrop={false}
+              size={36}
+              onPress={handleCloseAction}
+            >
+              <SfMailIcon name="close" size={21.5} color={theme.textPrimary} />
+            </AppleGlassCircleButton>
+          </View>
 
           <Text
             numberOfLines={1}
@@ -1361,27 +1418,68 @@ export const ComposeSheetModal: React.FC<Props> = ({
                     { backgroundColor: theme.sheetCard, borderColor: theme.glassBorder },
                   ]}
                 >
-                  {att.isImage ? (
-                    <Image source={{ uri: att.uri }} style={styles.attachThumb} />
-                  ) : (
-                    <SfMailIcon name="document-text-outline" size={17} color={theme.accentBlue} />
-                  )}
-                  <View style={{ maxWidth: 132 }}>
-                    <Text numberOfLines={1} style={[styles.attachName, { color: theme.textPrimary, fontFamily: SF_FONT.medium }]}>
-                      {att.fileName}
-                    </Text>
-                    <Text style={{ fontSize: 10.5, color: theme.textSecondary }}>
-                      {formatBytes(att.sizeBytes)}
-                    </Text>
-                  </View>
                   <Pressable
-                    onPress={() =>
-                      onChangeDraft({
-                        ...draft,
-                        attachments: draft.attachments.filter((a) => a.id !== att.id),
+                    disabled={Boolean(att.isLoading)}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      Keyboard.dismiss();
+                      setPreviewAttachment(att);
+                    }}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      opacity: pressed ? 0.72 : 1,
+                    })}
+                  >
+                    {att.isLoading ? (
+                      <View
+                        style={[
+                          styles.attachThumb,
+                          {
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(10,132,255,0.10)',
+                          },
+                        ]}
+                      >
+                        <ActivityIndicator size="small" color={theme.accentBlue} />
+                      </View>
+                    ) : att.isImage ? (
+                      <Image source={{ uri: att.uri }} style={styles.attachThumb} />
+                    ) : (
+                      <View
+                        style={[
+                          styles.attachThumb,
+                          {
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: 'rgba(10,132,255,0.12)',
+                          },
+                        ]}
+                      >
+                        <SfMailIcon name="document-text-outline" size={16} color={theme.accentBlue} />
+                      </View>
+                    )}
+                    <View style={{ maxWidth: 132 }}>
+                      <Text numberOfLines={1} style={[styles.attachName, { color: theme.textPrimary, fontFamily: SF_FONT.medium }]}>
+                        {att.fileName}
+                      </Text>
+                      <Text style={{ fontSize: 10.5, color: theme.textSecondary }}>
+                        {att.isLoading ? 'Preparing...' : formatBytes(att.sizeBytes)}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      const next = {
+                        ...latestDraftRef.current,
+                        attachments: latestDraftRef.current.attachments.filter((a) => a.id !== att.id),
                         updatedAt: Date.now(),
-                      })
-                    }
+                      };
+                      latestDraftRef.current = next;
+                      onChangeDraft(next);
+                    }}
                     hitSlop={6}
                   >
                     <SfMailIcon name="close-circle" size={17} color={theme.textTertiary} />
@@ -1657,7 +1755,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
         {/* Apple Intelligence AI Writing Tools Drawer (Proofread, Rewrite, Tone, Concise, Custom Draft) */}
         {showWritingTools && (
           <Animated.View
-            entering={FadeInDown.springify().damping(24).stiffness(340)}
+            entering={FadeIn.duration(150)}
                 style={[
               styles.formatDrawer,
               {
@@ -1773,8 +1871,8 @@ export const ComposeSheetModal: React.FC<Props> = ({
         {/* Exact iOS 26/27 Format Sheet Drawer (with Font Picker Menu & Rainbow Color Wheel!) */}
         {showFormatBar && (
           <Animated.View
-            entering={FadeInDown.springify().damping(24).stiffness(320)}
-                layout={LinearTransition.springify().damping(24).stiffness(300)}
+            entering={FadeIn.duration(150)}
+                layout={LinearTransition.duration(180)}
             style={[
               styles.formatDrawer,
               {
@@ -2068,13 +2166,41 @@ export const ComposeSheetModal: React.FC<Props> = ({
           existingBytes={existingAttBytes}
           theme={theme}
           onAttach={(added) => {
-            onChangeDraft({
-              ...draft,
-              attachments: [...draft.attachments, ...added],
+            const next = {
+              ...latestDraftRef.current,
+              attachments: [...latestDraftRef.current.attachments, ...added],
               updatedAt: Date.now(),
-            });
+            };
+            latestDraftRef.current = next;
+            onChangeDraft(next);
           }}
+          onAttachPending={handleAttachPending}
           onClose={() => setPickerSheetTab(null)}
+        />
+
+        {/* In-App Preview for Attached Images & Documents directly from Compose */}
+        <AttachmentViewerModal
+          visible={previewAttachment !== null}
+          attachment={
+            previewAttachment
+              ? ({
+                  id: previewAttachment.id,
+                  messageId: draft.id,
+                  accountId: draft.accountId,
+                  partIndex: 0,
+                  fileName: previewAttachment.fileName,
+                  mimeType: previewAttachment.mimeType,
+                  sizeBytes: previewAttachment.sizeBytes,
+                  contentId: '',
+                  isInline: false,
+                  localPath: previewAttachment.uri,
+                  downloaded: true,
+                } as MailAttachment)
+              : null
+          }
+          localUri={previewAttachment?.uri ?? null}
+          theme={theme}
+          onClose={() => setPreviewAttachment(null)}
         />
 
         {/* Draft Close Floating Glass Popover */}

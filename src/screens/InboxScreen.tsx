@@ -92,7 +92,7 @@ const APPLE_CATEGORIES: Array<{
   { id: 'promotions', label: 'Promotions', icon: 'megaphone', expandedWidth: 130 },
 ];
 
-const CAT_SPRING = { damping: 22, stiffness: 380, mass: 0.68 } as const;
+const CAT_SPRING = { damping: 33, stiffness: 380, mass: 0.68 } as const;
 
 const AnimatedCategoryPill: React.FC<{
   label: string;

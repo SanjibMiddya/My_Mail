@@ -741,7 +741,7 @@ const ContactCardSheetModalInner: React.FC<Props> = ({
               </View>
 
               {copiedBanner && (
-                <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} layout={LinearTransition.springify().damping(24).stiffness(300)} style={[styles.copiedPill, { backgroundColor: 'rgba(48,209,88,0.16)' }]}>
+                <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} layout={LinearTransition.duration(180)} style={[styles.copiedPill, { backgroundColor: 'rgba(48,209,88,0.16)' }]}>
                   <SfMailIcon name="checkmark-circle" size={16} color={theme.successGreen} />
                   <Text style={{ color: theme.successGreen, fontSize: 13, fontFamily: SF_FONT.semibold }}>
                     Copied to clipboard

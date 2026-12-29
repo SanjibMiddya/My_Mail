@@ -13,7 +13,7 @@ import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
 import { AppleGlassCapsule } from './AppleMailGlass';
 import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { IosCardSheet } from './IosCardSheet';
-import Animated, { FadeIn, FadeOut, LinearTransition, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 
 interface Props {
@@ -72,7 +72,7 @@ const VipListModalInner: React.FC<Props> = ({
             </Animated.View>
           ) : (
             <>
-              <Animated.View layout={LinearTransition.springify().damping(24).stiffness(300)} style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+              <Animated.View layout={LinearTransition.duration(180)} style={[styles.card, { backgroundColor: theme.sheetCard }]}>
                 {vipEmails.map((em) => (
                   <View key={em}>
                     <View style={styles.row}>
@@ -80,7 +80,7 @@ const VipListModalInner: React.FC<Props> = ({
                         {em}
                       </Text>
                       {editMode ? (
-                        <Animated.View entering={ZoomIn.springify().damping(20).stiffness(360)}>
+                        <Animated.View entering={FadeIn.duration(120)}>
                         <Pressable
                           onPress={() => {
                             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

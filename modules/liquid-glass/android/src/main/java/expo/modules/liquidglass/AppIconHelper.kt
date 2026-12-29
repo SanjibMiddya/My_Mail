@@ -1,17 +1,21 @@
 package expo.modules.liquidglass
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Deferred Android `<activity-alias>` Dynamic App Icon Switcher (M1..M4).
- * Never mutates launcher components in the foreground so Android 12-16 / HyperOS never closes the app.
+ * Deferred Android `<activity-alias>` Dynamic App Icon Switcher (M1..M4) + Recents TaskDescription Icon Sync.
+ * - Never closes the running app when selecting a new icon; applies launcher alias on background/close.
+ * - Updates Recent Apps / Task Switcher card icon immediately via `Activity.setTaskDescription`.
  */
 internal object AppIconHelper {
   private const val PREFS_NAME = "mymail_app_icon_prefs_v1"
@@ -24,8 +28,18 @@ internal object AppIconHelper {
     "m4" to ".MainActivityM4"
   )
 
+  private val RES_MAP = mapOf(
+    "m1" to "ic_mymail_m1",
+    "m2" to "ic_mymail_m2",
+    "m3" to "ic_mymail_m3",
+    "m4" to "ic_mymail_m4"
+  )
+
   @Volatile
   private var pendingIconId: String? = null
+
+  @Volatile
+  private var lastActivityRef: WeakReference<Activity>? = null
 
   private val lifecycleRegistered = AtomicBoolean(false)
   private val startedActivities = AtomicInteger(0)
@@ -43,11 +57,18 @@ internal object AppIconHelper {
       startedActivities.set(1)
     }
     app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-      override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-      override fun onActivityStarted(activity: Activity) {
-        startedActivities.incrementAndGet()
+      override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+        lastActivityRef = WeakReference(activity)
       }
-      override fun onActivityResumed(activity: Activity) {}
+      override fun onActivityStarted(activity: Activity) {
+        lastActivityRef = WeakReference(activity)
+        startedActivities.incrementAndGet()
+        syncTaskDescription(activity, getActiveAppIcon(activity))
+      }
+      override fun onActivityResumed(activity: Activity) {
+        lastActivityRef = WeakReference(activity)
+        syncTaskDescription(activity, getActiveAppIcon(activity))
+      }
       override fun onActivityPaused(activity: Activity) {}
       override fun onActivityStopped(activity: Activity) {
         val remaining = startedActivities.decrementAndGet().coerceAtLeast(0)
@@ -58,6 +79,36 @@ internal object AppIconHelper {
       override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
       override fun onActivityDestroyed(activity: Activity) {}
     })
+  }
+
+  fun syncTaskDescription(activity: Activity?, styleId: String? = null) {
+    val act = activity ?: lastActivityRef?.get() ?: return
+    val id = (styleId ?: getActiveAppIcon(act)).trim().lowercase()
+    val resName = RES_MAP[id] ?: return
+    val res = act.resources
+    val pkg = act.packageName
+    val iconRes = res.getIdentifier(resName, "mipmap", pkg).takeIf { it != 0 }
+      ?: res.getIdentifier(resName, "drawable", pkg).takeIf { it != 0 }
+      ?: return
+    val appLabel = try {
+      act.applicationInfo.loadLabel(act.packageManager).toString()
+    } catch (_: Throwable) {
+      "My Mail"
+    }
+    act.runOnUiThread {
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          val td = ActivityManager.TaskDescription.Builder()
+            .setLabel(appLabel)
+            .setIcon(iconRes)
+            .build()
+          act.setTaskDescription(td)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          @Suppress("DEPRECATION")
+          act.setTaskDescription(ActivityManager.TaskDescription(appLabel, iconRes))
+        }
+      } catch (_: Throwable) {}
+    }
   }
 
   private fun aliasExists(context: Context, relName: String): Boolean {
@@ -85,7 +136,7 @@ internal object AppIconHelper {
         }
       } catch (_: Throwable) {}
     }
-    return "m1"
+    return "m2"
   }
 
   fun setAppIcon(context: Context, styleId: String): Boolean {
@@ -94,6 +145,7 @@ internal object AppIconHelper {
     if (!aliasExists(context, targetRel)) return false
 
     ensureLifecycleHook(context)
+    syncTaskDescription(context as? Activity, cleanId)
 
     val currentActive = getEnabledLauncherAliasId(context)
     if (currentActive == cleanId) {
@@ -155,6 +207,7 @@ internal object AppIconHelper {
   }
 
   fun getActiveAppIcon(context: Context): String {
+    ensureLifecycleHook(context)
     val queued = pendingIconId ?: prefs(context).getString(KEY_PENDING_ICON, null)
     if (!queued.isNullOrBlank() && ALIAS_MAP.containsKey(queued)) {
       return queued

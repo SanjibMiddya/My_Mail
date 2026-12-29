@@ -1102,11 +1102,13 @@ class LiquidGlassBackdropModule : Module() {
 
     Function("setAppIconStyle") { styleId: String ->
       val ctx = appContext.reactContext ?: return@Function false
-      AppIconHelper.setAppIcon(ctx, styleId)
+      val ok = AppIconHelper.setAppIcon(ctx, styleId)
+      if (ok) AppIconHelper.syncTaskDescription(appContext.currentActivity, styleId)
+      ok
     }
 
     Function("getAppIconStyle") {
-      val ctx = appContext.reactContext ?: return@Function "m1"
+      val ctx = appContext.reactContext ?: return@Function "m2"
       AppIconHelper.getActiveAppIcon(ctx)
     }
 

@@ -110,7 +110,7 @@ const MessagePeekModalInner: React.FC<Props> = ({
       setAnimatingEntry(true);
       peekScale.value = 0.90;
       peekOpacity.value = 0;
-      peekScale.value = withSpring(1, { damping: 22, stiffness: 380, mass: 0.7 });
+      peekScale.value = withSpring(1, { damping: 32, stiffness: 360, mass: 0.72 });
       peekOpacity.value = withTiming(1, { duration: 160 });
       const t = setTimeout(() => setAnimatingEntry(false), 260);
       return () => clearTimeout(t);

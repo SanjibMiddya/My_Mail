@@ -14,7 +14,6 @@ import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
-  ZoomIn,
   interpolate,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -295,7 +294,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                     ]}
                   >
                     {editMode && (
-                      <Animated.View entering={ZoomIn.springify().damping(20).stiffness(360)}
+                      <Animated.View entering={FadeIn.duration(120)}
                         style={[
                           styles.editCheck,
                           {
@@ -592,7 +591,7 @@ export const MailboxesScreen: React.FC<Props> = ({
           })}
 
           {editMode && (
-            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} layout={LinearTransition.springify().damping(24).stiffness(300)}>
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} layout={LinearTransition.duration(180)}>
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();

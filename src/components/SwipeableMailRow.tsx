@@ -10,7 +10,6 @@ import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
-  ZoomIn,
   interpolate,
   runOnJS,
   useAnimatedStyle,
@@ -500,7 +499,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                 ]}
               />
               {editMode ? (
-                <Animated.View entering={ZoomIn.springify().damping(20).stiffness(360)} style={styles.checkboxCol}>
+                <Animated.View entering={FadeIn.duration(120)} style={styles.checkboxCol}>
                   <View
                     style={[
                       styles.checkboxCircle,

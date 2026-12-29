@@ -16,7 +16,7 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png",
-        "backgroundColor": "#0B0C10"
+        "backgroundColor": "#ECF1FD"
       },
       "predictiveBackGestureEnabled": true,
       "permissions": [

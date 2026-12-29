@@ -7,7 +7,7 @@ import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
 import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { IosCardSheet } from './IosCardSheet';
 import { IosSwitch } from './IosSwitch';
-import Animated, { ZoomIn, ZoomOut } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 
 export interface InboxFilterState {
@@ -203,7 +203,7 @@ const CheckRow: React.FC<{
     </View>
     <Text style={[styles.rowText, { color: theme.textPrimary }]}>{label}</Text>
     {checked && (
-      <Animated.View entering={ZoomIn.springify().damping(18).stiffness(380)} exiting={ZoomOut.duration(120)}>
+      <Animated.View entering={FadeIn.duration(110)} exiting={FadeOut.duration(90)}>
         <SfMailIcon name="checkmark" size={20} color={theme.accentBlue} />
       </Animated.View>
     )}

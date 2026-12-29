@@ -197,9 +197,9 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
   });
 
   const collapsedIconStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.30], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(progress.value, [0, 0.14], [1, 0], Extrapolation.CLAMP),
     transform: [
-      { scale: interpolate(progress.value, [0, 0.30], [1, 0.55], Extrapolation.CLAMP) },
+      { scale: interpolate(progress.value, [0, 0.14], [1, 0.65], Extrapolation.CLAMP) },
     ],
   }));
 

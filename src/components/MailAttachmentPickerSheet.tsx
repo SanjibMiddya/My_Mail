@@ -34,7 +34,7 @@ import { AppleGlassCapsule } from './AppleMailGlass';
 import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { IosCardSheet } from './IosCardSheet';
 import { IosGlassPopover } from './IosGlassPopover';
-import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn, ZoomOut } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SfMailIcon } from './SfMailIcons';
 import { SmoothSegmentedControl } from './SmoothSegmentedControl';
 
@@ -51,6 +51,7 @@ interface Props {
   allowMultiple?: boolean;
   documentMimeTypes?: string | string[];
   onAttach: (items: ComposeAttachment[]) => void;
+  onAttachPending?: (items: ComposeAttachment[], preset: ImageResizePreset) => void;
   onClose: () => void;
 }
 
@@ -104,6 +105,7 @@ const MailAttachmentPickerSheetInner: React.FC<Props> = ({
   allowMultiple = true,
   documentMimeTypes,
   onAttach,
+  onAttachPending,
   onClose,
 }) => {
   const { width: screenW } = useWindowDimensions();
@@ -183,31 +185,53 @@ const MailAttachmentPickerSheetInner: React.FC<Props> = ({
 
   const finalizeAndAttachNow = async (itemsToSend: StagedItem[]) => {
     if (itemsToSend.length === 0 || attaching) return;
+
+    // Instant Apple Mail flow: close picker IMMEDIATELY and show per-chip loading spinners inside Compose!
+    if (onAttachPending) {
+      const pending: ComposeAttachment[] = itemsToSend.map((item) => ({
+        id: Crypto.randomUUID(),
+        uri: item.uri,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        isImage: item.isImage,
+        isLoading: item.isImage,
+      }));
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onAttachPending(pending, resizePreset);
+      onClose();
+      return;
+    }
+
     setAttaching(true);
     try {
-      const finalized: ComposeAttachment[] = [];
-      for (const item of itemsToSend) {
-        if (item.isImage) {
-          const resized = await resizeImageForAttachment(item.uri, resizePreset);
-          finalized.push({
-            id: Crypto.randomUUID(),
-            uri: resized.uri,
-            fileName: item.fileName,
-            mimeType: item.mimeType,
-            sizeBytes: resized.sizeBytes || item.sizeBytes,
-            isImage: true,
-          });
-        } else {
-          finalized.push({
+      const finalized = await Promise.all(
+        itemsToSend.map(async (item): Promise<ComposeAttachment> => {
+          if (item.isImage) {
+            try {
+              const resized = await resizeImageForAttachment(item.uri, resizePreset);
+              return {
+                id: Crypto.randomUUID(),
+                uri: resized.uri,
+                fileName: item.fileName,
+                mimeType: item.mimeType,
+                sizeBytes: resized.sizeBytes || item.sizeBytes,
+                isImage: true,
+              };
+            } catch {
+              // Fall back to original URI cleanly
+            }
+          }
+          return {
             id: Crypto.randomUUID(),
             uri: item.uri,
             fileName: item.fileName,
             mimeType: item.mimeType,
             sizeBytes: item.sizeBytes,
-            isImage: false,
-          });
-        }
-      }
+            isImage: item.isImage,
+          };
+        })
+      );
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onAttach(finalized);
       onClose();
@@ -524,7 +548,7 @@ const MailAttachmentPickerSheetInner: React.FC<Props> = ({
                           style={StyleSheet.absoluteFill}
                         />
                         {selected && (
-                          <Animated.View entering={ZoomIn.springify().damping(18).stiffness(380)} exiting={ZoomOut.duration(110)} style={[styles.gridCheckBadge, { backgroundColor: theme.accentBlue }]}>
+                          <Animated.View entering={FadeIn.duration(110)} exiting={FadeOut.duration(85)} style={[styles.gridCheckBadge, { backgroundColor: theme.accentBlue }]}>
                             {allowMultiple ? (
                               <Text style={styles.gridCheckNum}>{selIdx + 1}</Text>
                             ) : (
@@ -751,7 +775,7 @@ const MailAttachmentPickerSheetInner: React.FC<Props> = ({
           )}
 
           {staged.length > 0 && (
-            <Animated.View entering={FadeInDown.springify().damping(22).stiffness(320)} exiting={FadeOut.duration(140)} style={[styles.cardBlock, { backgroundColor: theme.sheetCard, marginTop: 12 }]}>
+            <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(110)} style={[styles.cardBlock, { backgroundColor: theme.sheetCard, marginTop: 12 }]}>
               <View style={styles.stagedHeader}>
                 <Text style={[styles.cardSecTitle, { color: theme.textSecondary, marginBottom: 0, fontFamily: SF_FONT.semibold }]}>
                   SELECTED ({staged.length})

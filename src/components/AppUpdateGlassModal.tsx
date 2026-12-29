@@ -37,7 +37,7 @@ import { getMenuGlassOptics } from '../theme/glassPreset';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import { formatBytes } from '../utils/fsBridge';
 
-const POPOVER_SPRING = { damping: 22, stiffness: 420, mass: 0.65 } as const;
+const POPOVER_SPRING = { damping: 32, stiffness: 360, mass: 0.72 } as const;
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
 const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
 
@@ -286,7 +286,7 @@ const AppUpdateGlassModalInner: React.FC<Props> = ({
           </ScrollView>
 
           {phase === 'downloading' && (
-            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} layout={LinearTransition.springify().damping(24).stiffness(300)} style={styles.progressWrap}>
+            <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} layout={LinearTransition.duration(180)} style={styles.progressWrap}>
               <View style={styles.progressTop}>
                 <Text style={[styles.progressLabel, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
                   Downloading Update...

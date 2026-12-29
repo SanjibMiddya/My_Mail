@@ -648,7 +648,7 @@ export const SettingsScreen: React.FC<Props> = ({
               {/* Hero Header Card (iOS 26 Apps → Mail style) */}
               <View style={[styles.heroCard, { backgroundColor: theme.sheetCard }]}>
                 <Image
-                  source={APP_ICON_PREVIEW_SOURCES[settings.appIconStyle ?? 'm1']}
+                  source={APP_ICON_PREVIEW_SOURCES[settings.appIconStyle ?? 'm2']}
                   style={styles.mailBadgeImg}
                   resizeMode="cover"
                 />
@@ -1246,7 +1246,7 @@ export const SettingsScreen: React.FC<Props> = ({
               <SectionHeader theme={theme} text="HOME SCREEN APP ICON" />
               <View style={styles.iconGridWrap}>
                 {APP_ICON_STYLES.map((opt) => {
-                  const selected = (settings.appIconStyle ?? 'm1') === opt.id;
+                  const selected = (settings.appIconStyle ?? 'm2') === opt.id;
                   return (
                     <Pressable
                       key={opt.id}

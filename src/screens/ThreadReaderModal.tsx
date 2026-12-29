@@ -1321,7 +1321,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 {expanded && (
                   <Animated.View
                     entering={FadeIn.duration(190)}
-                    layout={LinearTransition.springify().damping(24).stiffness(290)}
+                    layout={LinearTransition.duration(180)}
                   >
                     {unsubInfo && !unsubDoneIds.has(msg.id) && !dismissedUnsubIds.has(msg.id) && (
                       <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)}
