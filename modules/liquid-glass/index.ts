@@ -2,6 +2,7 @@ export {
   isLiquidGlassNativeAvailable,
   isLiquidGlassV4Available,
   isLiquidGlassV5Available,
+  isLiquidGlassV6Available,
   isLiquidGlassBridgeAvailable,
   LiquidGlassBackdrop,
   LiquidGlassMorphBridge,
@@ -13,3 +14,5 @@ export {
 } from './src/LiquidGlassView';
 export * from './src/MailDocumentBridge';
 export * from './src/HyperIslandBridge';
+
+export * from './src/LiquidGlassWaveView';

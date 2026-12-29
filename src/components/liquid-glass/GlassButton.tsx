@@ -1,0 +1,297 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
+import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import type { GlassTempo } from './engine-springs';
+import {
+  DEFAULT_SURFACE,
+  surfaceModeToNativeInt,
+  useGlassSurface,
+  type GlassSurface,
+} from './glass-surface';
+import { GlassSwap } from './GlassSwap';
+
+const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
+const NativeGlass = AdaptiveNativeGlass;
+
+export type GlassButtonSize = 'sm' | 'md' | 'lg' | 'xl';
+export type GlassMaterial = 'clear' | 'tinted';
+
+export interface GlassButtonProps {
+  children?: React.ReactNode;
+  material?: GlassMaterial;
+  surface?: GlassSurface | 'clear';
+  size?: GlassButtonSize;
+  icon?: React.ReactNode;
+  iconPosition?: 'start' | 'end';
+  tint?: number;
+  tintColor?: string;
+  textColor?: string;
+  pull?: boolean;
+  tempo?: GlassTempo;
+  groupId?: string;
+  isDark?: boolean;
+  borderRadius?: number;
+  disabled?: boolean;
+  onPress?: () => unknown;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+}
+
+const SIZE_MAP: Record<GlassButtonSize, { h: number; px: number; fontSize: number; gap: number }> = {
+  sm: { h: 32, px: 16, fontSize: 13, gap: 6 },
+  md: { h: 40, px: 20, fontSize: 14, gap: 8 },
+  lg: { h: 48, px: 24, fontSize: 15, gap: 8 },
+  xl: { h: 60, px: 30, fontSize: 17, gap: 10 },
+};
+
+const PRESS_SPRING = { damping: 18, stiffness: 360, mass: 0.72 } as const;
+const PULL_RETURN_SPRING = { damping: 14, stiffness: 220, mass: 0.78 } as const;
+
+export const GlassButton: React.FC<GlassButtonProps> = ({
+  children,
+  material = 'clear',
+  surface,
+  size = 'md',
+  icon,
+  iconPosition = 'end',
+  tint,
+  tintColor,
+  textColor,
+  pull = true,
+  tempo = 'default',
+  groupId = 'mail_settings',
+  isDark = true,
+  borderRadius = 999,
+  disabled = false,
+  onPress,
+  style,
+  textStyle,
+}) => {
+  const dims = SIZE_MAP[size];
+  const [boxW, setBoxW] = useState(120);
+  const [pending, setPending] = useState(false);
+
+  const around = useGlassSurface(
+    surface === 'clear' ? undefined : surface,
+    tint === undefined ? DEFAULT_SURFACE : 'liquid'
+  );
+  const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
+
+  const pressedSV = useSharedValue(0);
+  const pullX = useSharedValue(0);
+  const pullY = useSharedValue(0);
+
+  const isDisabled = disabled || pending;
+
+  const firePress = useCallback(() => {
+    if (isDisabled || !onPress) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      const res = onPress();
+      if (res && typeof (res as Promise<unknown>).then === 'function') {
+        setPending(true);
+        Promise.resolve(res).finally(() => setPending(false));
+      }
+    } catch {
+      setPending(false);
+    }
+  }, [isDisabled, onPress]);
+
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(!isDisabled)
+      .minDistance(0)
+      .onBegin(() => {
+        pressedSV.value = withSpring(1, PRESS_SPRING);
+      })
+      .onUpdate((e) => {
+        if (!pull) return;
+        const resist = (d: number) => {
+          const sign = d < 0 ? -1 : 1;
+          const mag = Math.abs(d);
+          return sign * (12 * (1 - Math.exp(-mag / 68)));
+        };
+        pullX.value = resist(e.translationX);
+        pullY.value = resist(e.translationY);
+      })
+      .onEnd((e) => {
+        const dist = Math.hypot(e.translationX, e.translationY);
+        if (dist < 42) {
+          runOnJS(firePress)();
+        }
+      })
+      .onFinalize(() => {
+        pressedSV.value = withSpring(0, PRESS_SPRING);
+        pullX.value = withSpring(0, PULL_RETURN_SPRING);
+        pullY.value = withSpring(0, PULL_RETURN_SPRING);
+      });
+    return pan;
+  }, [firePress, isDisabled, pressedSV, pull, pullX, pullY]);
+
+  const maxGrow = Math.min(1.08, 1 + 12 / Math.max(boxW, 60));
+
+  const containerAnimStyle = useAnimatedStyle(() => {
+    const s = 1 + pressedSV.value * (maxGrow - 1);
+    const magX = Math.abs(pullX.value);
+    const magY = Math.abs(pullY.value);
+    const stretchX = 1 + magX * 0.0045 - magY * 0.002;
+    const stretchY = 1 + magY * 0.0045 - magX * 0.002;
+    return {
+      transform: [
+        { translateX: pullX.value },
+        { translateY: pullY.value },
+        { scaleX: s * stretchX },
+        { scaleY: s * stretchY },
+      ],
+    };
+  });
+
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    setBoxW(e.nativeEvent.layout.width);
+  }, []);
+
+  const radius = Math.min(borderRadius, dims.h / 2);
+  const resolvedTint =
+    material === 'tinted'
+      ? tintColor ?? '#3291FF'
+      : tintColor ?? (isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.65)');
+  const resolvedTextColor =
+    textColor ?? (material === 'tinted' ? '#FFFFFF' : isDark ? '#F8FAFC' : '#111827');
+  const borderCol =
+    material === 'tinted'
+      ? 'rgba(255,255,255,0.28)'
+      : isDark
+        ? 'rgba(255,255,255,0.22)'
+        : 'rgba(0,0,0,0.10)';
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        onLayout={onLayout}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: isDisabled, busy: pending }}
+        style={[
+          styles.host,
+          {
+            height: dims.h,
+            paddingHorizontal: dims.px,
+            borderRadius: radius,
+            opacity: isDisabled ? 0.45 : 1,
+          },
+          containerAnimStyle,
+          style,
+        ]}
+      >
+        {material === 'clear' && HAS_NATIVE_GLASS ? (
+          <NativeGlass
+            groupId={groupId}
+            isDark={isDark}
+            cornerRadius={radius}
+            surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+            blurRadius={resolvedSurface === 'frosted' ? 14 : 6}
+            refraction={resolvedSurface === 'clear' ? 0.56 : 0.42}
+            chromatic={0.14}
+            edgeReflection={0.34}
+            vibrancy={1.18}
+            frost={tint ?? (resolvedSurface === 'frosted' ? 0.45 : 0.22)}
+            causticStrength={0.10}
+            rimMirrorStrength={0.18}
+            tintColor={resolvedTint}
+            style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+          />
+        ) : (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderRadius: radius,
+                backgroundColor: resolvedTint,
+                borderWidth: StyleSheet.hairlineWidth * 1.6,
+                borderColor: borderCol,
+                overflow: 'hidden',
+              },
+            ]}
+          >
+            <LinearGradient
+              colors={
+                material === 'tinted'
+                  ? ['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.04)', 'rgba(0,0,0,0.12)']
+                  : isDark
+                    ? ['rgba(255,255,255,0.24)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.08)']
+                    : ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.25)', 'rgba(255,255,255,0.45)']
+              }
+              start={{ x: 0.2, y: 0 }}
+              end={{ x: 0.8, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+          </View>
+        )}
+
+        <View pointerEvents="none" style={[styles.content, { gap: dims.gap }]}>
+          {icon && iconPosition === 'start' ? (
+            <GlassSwap quick={tempo === 'quick'}>{icon}</GlassSwap>
+          ) : null}
+          {children !== undefined && children !== null ? (
+            <GlassSwap
+              quick={tempo === 'quick'}
+              textStyle={[
+                styles.label,
+                { fontSize: dims.fontSize, color: resolvedTextColor },
+                textStyle,
+              ]}
+            >
+              {children}
+            </GlassSwap>
+          ) : null}
+          {icon && iconPosition === 'end' ? (
+            <GlassSwap quick={tempo === 'quick'}>{icon}</GlassSwap>
+          ) : null}
+        </View>
+      </Animated.View>
+    </GestureDetector>
+  );
+};
+
+const styles = StyleSheet.create({
+  host: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    overflow: 'hidden',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+  },
+  content: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: {
+    fontWeight: '600',
+    letterSpacing: -0.15,
+  },
+});
+
+export default GlassButton;

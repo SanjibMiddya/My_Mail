@@ -108,7 +108,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showToCcLabels: false,
   showContactPhotos: true,
   showInboxAttachmentChips: false,
-  appIconStyle: 'm2',
+  appIconStyle: 'm3',
   swipeRightAction: 'toggle_seen',
   swipeLeftAction: 'trash',
 

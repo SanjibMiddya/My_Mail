@@ -40,6 +40,7 @@ import {
   type InboxFilterState,
 } from '../components/FiltersSheetModal';
 import { IosGlassPopover } from '../components/IosGlassPopover';
+import { GlassDialog, GlassTabs, toast } from '../components/liquid-glass';
 import { LiquidMorphMenu } from '../components/LiquidMorphMenu';
 import { MessagePeekModal } from '../components/MessagePeekModal';
 import { PrioritySummaryCard, type PrioritySummaryRow } from '../components/PrioritySummaryCard';
@@ -626,12 +627,32 @@ export const InboxScreen: React.FC<Props> = ({
           break;
         case 'archive':
           void archiveMessages([item]);
+          toast('Archived', {
+            description: item.subject || item.fromName || 'Conversation archived',
+            action: {
+              label: 'Undo',
+              onAction: () => {
+                void moveMessagesTo([item], 'INBOX');
+                toast.info('Restored to Inbox');
+              },
+            },
+          });
           break;
         case 'trash':
           if (askBeforeDeleting) {
             setPendingDeleteMsgs([item]);
           } else {
             void trashMessages([item]);
+            toast('Moved to Trash', {
+              description: item.subject || item.fromName || 'Conversation trashed',
+              action: {
+                label: 'Undo',
+                onAction: () => {
+                  void moveMessagesTo([item], 'INBOX');
+                  toast.info('Restored to Inbox');
+                },
+              },
+            });
           }
           break;
         case 'snooze':
@@ -639,7 +660,7 @@ export const InboxScreen: React.FC<Props> = ({
           break;
       }
     },
-    [markSeen, setFlag, archiveMessages, askBeforeDeleting, trashMessages]
+    [markSeen, setFlag, archiveMessages, askBeforeDeleting, trashMessages, moveMessagesTo]
   );
 
   const handleRowPress = useCallback(
@@ -685,8 +706,18 @@ export const InboxScreen: React.FC<Props> = ({
   const handleRowArchive = useCallback(
     (item: MailMessage) => {
       void archiveMessages([item]);
+      toast('Archived', {
+        description: item.subject || item.fromName || 'Conversation archived',
+        action: {
+          label: 'Undo',
+          onAction: () => {
+            void moveMessagesTo([item], 'INBOX');
+            toast.info('Restored to Inbox');
+          },
+        },
+      });
     },
-    [archiveMessages]
+    [archiveMessages, moveMessagesTo]
   );
 
   const handleRowTrash = useCallback(
@@ -1031,19 +1062,17 @@ export const InboxScreen: React.FC<Props> = ({
       {/* Search Mode Top Scope Switcher ONLY (`All Mailboxes | Current Mailbox`, while input pill floats at BOTTOM above keyboard!) */}
       {searchOpen && (
         <Animated.View entering={FadeIn.duration(180)} style={styles.searchTopScope}>
-          <SmoothSegmentedControl
+          <GlassTabs
+            value={searchTokens.scope}
+            onValueChange={(scope) => void runSearch(searchQuery, { scope })}
             options={[
-              { id: 'all', label: 'All Mailboxes' },
-              { id: 'current', label: 'Current Mailbox' },
+              { value: 'all', label: 'All Mailboxes' },
+              { value: 'current', label: 'Current Mailbox' },
             ]}
-            selectedId={searchTokens.scope}
-            onSelect={(scope) => void runSearch(searchQuery, { scope })}
-            trackBg={isDark ? 'rgba(255,255,255,0.10)' : 'rgba(118,118,128,0.12)'}
-            activeBg={isDark ? '#2C2C2E' : '#FFFFFF'}
-            activeTextColor={theme.textPrimary}
-            inactiveTextColor={theme.textSecondary}
-            borderRadius={999}
-            height={36}
+            size="md"
+            groupId="mail_inbox"
+            isDark={isDark}
+            style={{ alignSelf: 'center' }}
           />
 
           {hasSearchQuery && (
@@ -1628,7 +1657,7 @@ export const InboxScreen: React.FC<Props> = ({
                     id: 'mark_all_read',
                     label: 'Mark All Read',
                     icon: 'mail-open-outline' as const,
-                    onPress: () => void markSeen(unreadInCurrentView, true),
+                    onPress: () => { void markSeen(unreadInCurrentView, true); toast.success('Marked All as Read'); },
                   },
                 ]
               : []),
@@ -1689,7 +1718,7 @@ export const InboxScreen: React.FC<Props> = ({
             label: 'Remind Me in 1 Hour',
             icon: 'time-outline',
             onPress: () => {
-              if (remindTargetMsg) void snoozeMessage(remindTargetMsg, computeRemindPreset('1h'));
+              if (remindTargetMsg) { void snoozeMessage(remindTargetMsg, computeRemindPreset('1h')); toast.success('Reminder Set', { description: 'In 1 Hour' }); }
             },
           },
           {
@@ -1697,7 +1726,7 @@ export const InboxScreen: React.FC<Props> = ({
             label: 'Remind Me Tonight (9:00 PM)',
             icon: 'moon-outline',
             onPress: () => {
-              if (remindTargetMsg) void snoozeMessage(remindTargetMsg, computeRemindPreset('tonight'));
+              if (remindTargetMsg) { void snoozeMessage(remindTargetMsg, computeRemindPreset('tonight')); toast.success('Reminder Set', { description: 'Tonight (9:00 PM)' }); }
             },
           },
           {
@@ -1705,7 +1734,7 @@ export const InboxScreen: React.FC<Props> = ({
             label: 'Remind Me Tomorrow (8:00 AM)',
             icon: 'sunny-outline',
             onPress: () => {
-              if (remindTargetMsg) void snoozeMessage(remindTargetMsg, computeRemindPreset('tomorrow'));
+              if (remindTargetMsg) { void snoozeMessage(remindTargetMsg, computeRemindPreset('tomorrow')); toast.success('Reminder Set', { description: 'Tomorrow (8:00 AM)' }); }
             },
           },
           {
@@ -1713,7 +1742,7 @@ export const InboxScreen: React.FC<Props> = ({
             label: 'Remind Me Next Week',
             icon: 'calendar-outline',
             onPress: () => {
-              if (remindTargetMsg) void snoozeMessage(remindTargetMsg, computeRemindPreset('next_week'));
+              if (remindTargetMsg) { void snoozeMessage(remindTargetMsg, computeRemindPreset('next_week')); toast.success('Reminder Set', { description: 'Next Week' }); }
             },
           },
           ...(remindTargetMsg?.snoozedUntil
@@ -1731,10 +1760,12 @@ export const InboxScreen: React.FC<Props> = ({
         ]}
       />
 
-      <IosGlassPopover
+      <GlassDialog
         visible={pendingDeleteMsgs !== null}
-        theme={theme}
+        onClose={() => setPendingDeleteMsgs(null)}
+        alert
         groupId="mail_inbox"
+        isDark={isDark}
         title={(() => {
           const inTrash =
             pendingDeleteMsgs?.[0] &&
@@ -1743,12 +1774,12 @@ export const InboxScreen: React.FC<Props> = ({
             );
           if (pendingDeleteMsgs && pendingDeleteMsgs.length > 1) {
             return inTrash
-              ? `Delete ${pendingDeleteMsgs.length} Messages Permanently?`
+              ? `Delete ${pendingDeleteMsgs.length} Messages?`
               : `Trash ${pendingDeleteMsgs.length} Messages?`;
           }
           return inTrash ? 'Delete Permanently?' : 'Trash Message?';
         })()}
-        subtitle={
+        description={
           pendingDeleteMsgs?.[0] &&
           /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
             pendingDeleteMsgs[0].folderName.trim()
@@ -1756,31 +1787,34 @@ export const InboxScreen: React.FC<Props> = ({
             ? 'This action cannot be undone.'
             : 'Moved messages can be recovered from Trash.'
         }
-        centered
-        onClose={() => setPendingDeleteMsgs(null)}
-        items={[
+        actions={[
+          { label: 'Cancel', variant: 'default' },
           {
-            id: 'confirm_trash',
             label:
               pendingDeleteMsgs?.[0] &&
               /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
                 pendingDeleteMsgs[0].folderName.trim()
               )
-                ? 'Delete Permanently'
-                : 'Trash Message',
-            destructive: true,
+                ? 'Delete'
+                : 'Trash',
+            variant: 'destructive',
             onPress: () => {
               if (pendingDeleteMsgs) {
-                void trashMessages(pendingDeleteMsgs);
+                const count = pendingDeleteMsgs.length;
+                const copy = [...pendingDeleteMsgs];
+                void trashMessages(copy);
                 exitEditMode();
+                toast(count > 1 ? `Trashed ${count} Messages` : 'Moved to Trash', {
+                  action: {
+                    label: 'Undo',
+                    onAction: () => {
+                      void moveMessagesTo(copy, 'INBOX');
+                      toast.info('Restored to Inbox');
+                    },
+                  },
+                });
               }
             },
-          },
-          {
-            id: 'cancel_trash',
-            label: 'Cancel',
-            primary: true,
-            onPress: () => {},
           },
         ]}
       />
@@ -1828,9 +1862,8 @@ export const InboxScreen: React.FC<Props> = ({
           }}
           onToggleVip={(em, nm) => {
             void toggleVipSender(em, nm).then((added) => {
-              setVipNotice({
-                title: added ? 'Added to VIP' : 'Removed from VIP',
-                subtitle: nm,
+              toast.success(added ? 'Added to VIP' : 'Removed from VIP', {
+                description: nm,
               });
             });
           }}
@@ -1878,9 +1911,8 @@ export const InboxScreen: React.FC<Props> = ({
           onToggleVip={() => {
             if (peekMessage) {
               void toggleVipSender(peekMessage.fromEmail, peekMessage.fromName).then((added) => {
-                setVipNotice({
-                  title: added ? 'Added to VIP' : 'Removed from VIP',
-                  subtitle: peekMessage.fromName,
+                toast.success(added ? 'Added to VIP' : 'Removed from VIP', {
+                  description: peekMessage.fromName,
                 });
               });
             }

@@ -194,8 +194,8 @@ function withAppIconAliases(config) {
     app['activity-alias'] = app['activity-alias'] || [];
     const aliases = [
       { name: '.MainActivityM1', icon: '@mipmap/ic_mymail_m1', enabled: 'false' },
-      { name: '.MainActivityM2', icon: '@mipmap/ic_mymail_m2', enabled: 'true' },
-      { name: '.MainActivityM3', icon: '@mipmap/ic_mymail_m3', enabled: 'false' },
+      { name: '.MainActivityM2', icon: '@mipmap/ic_mymail_m2', enabled: 'false' },
+      { name: '.MainActivityM3', icon: '@mipmap/ic_mymail_m3', enabled: 'true' },
       { name: '.MainActivityM4', icon: '@mipmap/ic_mymail_m4', enabled: 'false' },
     ];
     for (const al of aliases) {

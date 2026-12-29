@@ -32,6 +32,10 @@ export function isLiquidGlassV5Available(): boolean {
   return Boolean(isLiquidGlassNativeAvailable() && (nativeModule?.engineVersion ?? 0) >= 5);
 }
 
+export function isLiquidGlassV6Available(): boolean {
+  return Boolean(isLiquidGlassNativeAvailable() && (nativeModule?.engineVersion ?? 0) >= 6);
+}
+
 export interface LiquidGlassBackdropProps extends ViewProps {
   groupId?: string;
   children?: React.ReactNode;
@@ -77,6 +81,11 @@ export interface LiquidGlassSurfaceProps extends ViewProps {
   tintColor?: string;
   tintAlpha?: number;
   edgeFade?: number;
+  surfaceMode?: number;
+  causticStrength?: number;
+  rimMirrorStrength?: number;
+  lightDirX?: number;
+  lightDirY?: number;
   interactive?: boolean;
   liveTrack?: boolean;
   adaptiveContrast?: boolean;
@@ -102,6 +111,11 @@ export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
   tintColor = '',
   tintAlpha = 0,
   edgeFade = 0,
+  surfaceMode = 0,
+  causticStrength = 0.08,
+  rimMirrorStrength = 0.14,
+  lightDirX = -0.36,
+  lightDirY = -0.93,
   interactive = false,
   liveTrack = false,
   adaptiveContrast = false,
@@ -116,6 +130,9 @@ export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
   if (NativeSurfaceView) {
     const v4Props = isLiquidGlassV4Available()
       ? { liveTrack, adaptiveContrast, onContrastChange, touchX, touchY, touchActive }
+      : {};
+    const v6Props = isLiquidGlassV6Available()
+      ? { surfaceMode, causticStrength, rimMirrorStrength, lightDirX, lightDirY }
       : {};
     return (
       <NativeSurfaceView
@@ -133,6 +150,7 @@ export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
         edgeFade={edgeFade}
         interactive={interactive}
         {...v4Props}
+        {...v6Props}
         style={style}
         {...rest}
       >

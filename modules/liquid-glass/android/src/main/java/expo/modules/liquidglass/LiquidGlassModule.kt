@@ -48,6 +48,7 @@ internal object LiquidGlassRegistry {
   private val backdrops = HashMap<String, WeakReference<LiquidGlassBackdropView>>()
   private val surfaces = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassSurfaceView>>>()
   private val bridges = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassMorphBridgeView>>>()
+  private val waves = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassWaveView>>>()
 
   val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
   val lumaHandler: Handler by lazy {
@@ -100,9 +101,22 @@ internal object LiquidGlassRegistry {
     bridges[groupId]?.removeAll { it.get() == null || it.get() === bridge }
   }
 
+  @Synchronized
+  fun registerWave(groupId: String, wave: LiquidGlassWaveView) {
+    val list = waves.getOrPut(groupId) { CopyOnWriteArrayList() }
+    list.removeAll { it.get() == null || it.get() === wave }
+    list.add(WeakReference(wave))
+  }
+
+  @Synchronized
+  fun unregisterWave(groupId: String, wave: LiquidGlassWaveView) {
+    waves[groupId]?.removeAll { it.get() == null || it.get() === wave }
+  }
+
   fun notifySurfaces(groupId: String) {
     surfaces[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
     bridges[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
+    waves[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
   }
 }
 
@@ -128,6 +142,10 @@ uniform float uVibrancy;
 uniform float uFrost;
 uniform float4 uTintColor;
 uniform float uEdgeFade;
+uniform float uSurfaceMode;  // 0=liquid, 1=frosted, 2=hybrid, 3=clear
+uniform float uCaustic;      // 0..0.45 optical rim caustic focus
+uniform float uRimMirror;    // 0..0.55 surrounding color mirror on facing rim
+uniform float2 uLightDir;    // normalized directional light (pointer-reactive!)
 
 float sdRoundRect(float2 p, float2 b, float r) {
   float2 q = abs(p) - b + r;
@@ -150,7 +168,6 @@ half4 main(float2 fragCoord) {
     float t = uEdgeFade < 1.5
       ? clamp(1.0 - (fragCoord.y / safeSize.y), 0.0, 1.0)
       : clamp(fragCoord.y / safeSize.y, 0.0, 1.0);
-    // Double-smooth cubic S-curve so edge blur fades organically to 0.00 with ZERO straight cutoff line!
     float f = smoothstep(0.08, 0.96, t);
     float edgeAlpha = pow(f, 1.85);
     return half4(eCol * half(edgeAlpha), half(edgeAlpha));
@@ -164,8 +181,6 @@ half4 main(float2 fragCoord) {
   }
 
   float distInside = max(-d, 0.0);
-
-  // Analytic finite-difference outward surface normal
   float eps = 1.0;
   float gx = sdRoundRect(p + float2(eps, 0.0), halfSize, r) - sdRoundRect(p - float2(eps, 0.0), halfSize, r);
   float gy = sdRoundRect(p + float2(0.0, eps), halfSize, r) - sdRoundRect(p - float2(0.0, eps), halfSize, r);
@@ -173,18 +188,20 @@ half4 main(float2 fragCoord) {
   float gradLen = length(grad);
   float2 n = gradLen > 0.001 ? (grad / gradLen) : float2(0.0, -1.0);
 
-  // Medial-axis fade: center stays clean & crisp; optical refraction concentrates along curved rim
   float medialFade = smoothstep(0.35, 1.55, gradLen);
   float rimWidth = clamp(minDim * 0.36, 12.0, 24.0);
   float rimRamp = smoothstep(rimWidth, 0.0, distInside) * medialFade;
   float edgeGuard = smoothstep(0.0, 3.0, distInside) * (1.0 - 0.16 * smoothstep(10.0, 0.0, distInside));
 
+  float modeRefract = uSurfaceMode > 2.5 ? uRefract * 1.24 : (uSurfaceMode > 0.5 && uSurfaceMode < 1.5 ? uRefract * 0.45 : uRefract);
+  float modeChroma = uSurfaceMode > 2.5 ? max(uChromatic, 0.072) : uChromatic;
+
   // 1. Convex optical edge refraction
-  float bendPx = pow(rimRamp, 2.0) * rimWidth * 0.58 * uRefract * edgeGuard;
+  float bendPx = pow(rimRamp, 2.0) * rimWidth * 0.58 * modeRefract * edgeGuard;
   float2 sampleCoord = fragCoord - n * bendPx;
 
   // 2. Single-pass sample + RGB chromatic dispersion along curved rim
-  float dispPx = uChromatic * rimRamp * rimRamp * rimWidth * 0.56 * uRefract * edgeGuard;
+  float dispPx = modeChroma * rimRamp * rimRamp * rimWidth * 0.56 * modeRefract * edgeGuard;
   float2 maxCoord = safeSize - float2(1.0);
   float2 cG = clamp(sampleCoord, float2(1.0), maxCoord);
   half3 col;
@@ -200,51 +217,62 @@ half4 main(float2 fragCoord) {
     col = uBackdrop.eval(cG).rgb;
   }
 
-  // 3. Subtle internal rim echo
-  if (uReflect > 0.001 && rimRamp > 0.06) {
-    float reflBand = pow(rimRamp, 2.6) * uReflect * edgeGuard;
-    float2 reflCoord = clamp(fragCoord - n * (distInside * 1.9 + 2.5), float2(1.0), maxCoord);
+  // 3. Surroundings Rim Mirror + Internal Rim Echo (ported from engine.ts mirror-lab)
+  float mirrorGain = max(uReflect * 0.36, uRimMirror);
+  if (mirrorGain > 0.001 && rimRamp > 0.05) {
+    float reflBand = pow(rimRamp, 2.35) * mirrorGain * edgeGuard;
+    float2 reflCoord = clamp(fragCoord + n * (distInside * 1.4 + 4.5), float2(1.0), maxCoord);
     half3 reflCol = uBackdrop.eval(reflCoord).rgb;
-    col = mix(col, reflCol, half(clamp(reflBand * 0.36, 0.0, 0.36)));
+    float reflSat = dot(float3(reflCol), float3(0.2126, 0.7152, 0.0722));
+    float3 vividRefl = clamp(mix(float3(reflSat), float3(reflCol), 1.35), 0.0, 1.0);
+    col = mix(col, half3(vividRefl), half(clamp(reflBand, 0.0, 0.44)));
   }
 
-  // 4. Vibrancy saturation boost + optical crystal body
+  // 4. Vibrancy + FROSTED / HYBRID tone curve (ported from glass-surface.tsx FROSTED & HYBRID!)
   float luma = dot(float3(col), float3(0.2126, 0.7152, 0.0722));
   float3 vibrant = clamp(mix(float3(luma), float3(col), uVibrancy), 0.0, 1.0);
+
+  if (uSurfaceMode > 0.5 && uSurfaceMode < 2.5) {
+    float gammaV = uDark > 0.5 ? 0.80 : 1.40;
+    float liftV = uDark > 0.5 ? (30.0 / 255.0) : (128.0 / 255.0);
+    float gainV = (uDark > 0.5) ? (uSurfaceMode > 1.5 ? 0.62 : 0.83) : 0.55;
+    float3 toned = pow(max(vibrant, float3(0.0001)), float3(gammaV));
+    vibrant = clamp(toned * gainV + float3(liftV * (1.0 - gainV)), 0.0, 1.0);
+  }
   col = half3(vibrant);
 
   float3 frostBase = uDark > 0.5 ? float3(0.08, 0.10, 0.14) : float3(0.95, 0.965, 0.988);
-  float adaptFrost = clamp(uFrost, 0.0, 0.68);
+  float adaptFrost = uSurfaceMode > 2.5 ? 0.0 : clamp(uFrost, 0.0, 0.68);
   col = mix(col, half3(frostBase), half(adaptFrost));
 
-  // 5. True 3D Chromatic vs Neutral Glass Tint (ZERO white-washout in Light Mode, RICH sapphire depth on Blue pills!)
+  // 5. Chromatic vs Neutral Glass Tint
   float tintChroma = max(uTintColor.r, max(uTintColor.g, uTintColor.b)) - min(uTintColor.r, min(uTintColor.g, uTintColor.b));
-  if (uTintColor.a > 0.001) {
+  if (uTintColor.a > 0.001 && uSurfaceMode < 2.5) {
     float ta = clamp(uTintColor.a, 0.0, 1.0);
     if (tintChroma > 0.18) {
-      // Chromatic glass (e.g. Apple Blue Done/Send/Filter): rich saturated 3D jewel core + glass luminance
       float3 deepTint = uTintColor.rgb * (uDark > 0.5 ? 0.92 : 0.88);
       float3 tinted = mix(float3(col) * 0.65, deepTint, ta) + uTintColor.rgb * (luma * 0.08);
       col = half3(clamp(tinted, 0.0, 1.0));
     } else {
-      // Neutral dark/light glass: NEVER add +white*luma washout over white canvas!
       float3 tinted = mix(float3(col), uTintColor.rgb, ta);
       col = half3(clamp(tinted, 0.0, 1.0));
     }
   }
 
-  // 6. True 3D Elevated iOS 26/27 Convex Dome + Fresnel Bevel + Light-Mode Optical Depth (SKIPPED for edge blur scrims!)
-  if (uRefract > 0.001 || uReflect > 0.001) {
-    float2 lightDir = normalize(float2(-0.36, -0.93));
+  // 6. Directional Fresnel Specular + Hybrid Rim Boost + Optical Caustic Band
+  if (modeRefract > 0.001 || mirrorGain > 0.001 || uSurfaceMode > 0.5) {
+    float2 lightDir = length(uLightDir) > 0.01 ? normalize(uLightDir) : normalize(float2(-0.36, -0.93));
     float ndl = dot(n, lightDir);
     float2 uv = p / max(halfSize, float2(1.0));
 
     float rimOutline = smoothstep(2.0, 0.0, distInside);
-    float rimBand = smoothstep(5.2, 0.0, distInside);
-    float topSpec = pow(max(ndl, 0.0), 1.6) * rimBand;
+    float rimBand = smoothstep(5.4, 0.0, distInside);
+    float hybridBoost = (uSurfaceMode > 1.5 && uSurfaceMode < 2.5) ? 1.32 : 1.0;
+    float topSpec = pow(max(ndl, 0.0), 1.6) * rimBand * hybridBoost;
     float botSpec = pow(max(-ndl, 0.0), 2.1) * rimBand * 0.42;
 
-    // Clean single-rim iOS 26/27 convex dome + Fresnel specular (ZERO double grey border!)
+    float causticBand = smoothstep(10.0, 2.5, distInside) * smoothstep(0.0, 2.5, distInside) * pow(max(-ndl, 0.0), 1.4) * uCaustic;
+
     float domeGrad = clamp(-uv.y * 0.5 + 0.5, 0.0, 1.0);
     float innerShadow = smoothstep(8.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.20 : (uDark > 0.5 ? 0.14 : 0.035));
     col *= half(1.0 - innerShadow);
@@ -256,6 +284,7 @@ half4 main(float2 fragCoord) {
     float spec = evenRim
       + topSpec * (tintChroma > 0.18 ? 0.38 : (uDark > 0.5 ? 0.36 : 0.30))
       + botSpec * (tintChroma > 0.18 ? 0.16 : (uDark > 0.5 ? 0.18 : 0.12))
+      + causticBand
       + topDome
       + diagSheen;
     col = clamp(col + half3(spec), half3(0.0), half3(1.0));
@@ -561,6 +590,21 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
       val c = value.coerceIn(0f, 1.0f)
       if (field != c) { field = c; effectDirty = true; invalidate() }
     }
+
+  var surfaceMode: Float = 0f
+    set(value) { val cl = value.coerceIn(0f, 3f); if (field != cl) { field = cl; effectDirty = true; invalidate() } }
+
+  var causticStrength: Float = 0.08f
+    set(value) { val cl = value.coerceIn(0f, 0.45f); if (field != cl) { field = cl; effectDirty = true; invalidate() } }
+
+  var rimMirrorStrength: Float = 0.14f
+    set(value) { val cl = value.coerceIn(0f, 0.55f); if (field != cl) { field = cl; effectDirty = true; invalidate() } }
+
+  var lightDirX: Float = -0.36f
+    set(value) { val cl = value.coerceIn(-1f, 1f); if (field != cl) { field = cl; effectDirty = true; invalidate() } }
+
+  var lightDirY: Float = -0.93f
+    set(value) { val cl = value.coerceIn(-1f, 1f); if (field != cl) { field = cl; effectDirty = true; invalidate() } }
 
   var edgeFade: Float = 0f
     set(value) {
@@ -984,6 +1028,10 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
       shader.setFloatUniform("uFrost", frostStrength)
       shader.setFloatUniform("uTintColor", tintR, tintG, tintB, tintAlpha)
       shader.setFloatUniform("uEdgeFade", edgeFade)
+      shader.setFloatUniform("uSurfaceMode", surfaceMode)
+      shader.setFloatUniform("uCaustic", causticStrength)
+      shader.setFloatUniform("uRimMirror", rimMirrorStrength)
+      shader.setFloatUniform("uLightDir", lightDirX, lightDirY)
 
       node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop"))
       hasEffectAttached = true
@@ -1108,7 +1156,7 @@ class LiquidGlassBackdropModule : Module() {
     }
 
     Function("getAppIconStyle") {
-      val ctx = appContext.reactContext ?: return@Function "m2"
+      val ctx = appContext.reactContext ?: return@Function "m3"
       AppIconHelper.getActiveAppIcon(ctx)
     }
 
@@ -1193,7 +1241,7 @@ class LiquidGlassSurfaceModule : Module() {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
     Constant("engineVersion") {
-      5
+      6
     }
     View(LiquidGlassSurfaceView::class) {
       Events("onContrastChange")
@@ -1209,6 +1257,11 @@ class LiquidGlassSurfaceModule : Module() {
       Prop("tintColor") { view: LiquidGlassSurfaceView, v: String -> view.tintColorHex = v }
       Prop("tintAlpha") { view: LiquidGlassSurfaceView, v: Float -> view.tintAlpha = v }
       Prop("edgeFade") { view: LiquidGlassSurfaceView, v: Float -> view.edgeFade = v }
+      Prop("surfaceMode") { view: LiquidGlassSurfaceView, v: Float -> view.surfaceMode = v }
+      Prop("causticStrength") { view: LiquidGlassSurfaceView, v: Float -> view.causticStrength = v }
+      Prop("rimMirrorStrength") { view: LiquidGlassSurfaceView, v: Float -> view.rimMirrorStrength = v }
+      Prop("lightDirX") { view: LiquidGlassSurfaceView, v: Float -> view.lightDirX = v }
+      Prop("lightDirY") { view: LiquidGlassSurfaceView, v: Float -> view.lightDirY = v }
       Prop("interactive") { view: LiquidGlassSurfaceView, v: Boolean -> view.interactive = v }
       Prop("liveTrack") { view: LiquidGlassSurfaceView, v: Boolean -> view.liveTrack = v }
       Prop("adaptiveContrast") { view: LiquidGlassSurfaceView, v: Boolean -> view.adaptiveContrast = v }

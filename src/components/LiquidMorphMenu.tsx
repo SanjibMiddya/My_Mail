@@ -288,6 +288,9 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
                 edgeReflection={open ? expandedOptics.edgeReflection : collapsedOptics.edgeReflection}
                 vibrancy={open ? expandedOptics.vibrancy : collapsedOptics.vibrancy}
                 frost={open ? expandedOptics.frost : collapsedOptics.frost}
+                surfaceMode={_glassStyleMode === 'blur' ? 1 : 0}
+                causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.09 : 0.11) : 0}
+                rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.16 : 0.20) : 0}
                 tintColor={open ? expandedOptics.tintColor : collapsedOptics.tintColor}
                 tintAlpha={open ? expandedOptics.tintAlpha : collapsedOptics.tintAlpha}
                 interactive={!open}

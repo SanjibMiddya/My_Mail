@@ -6,7 +6,8 @@
     "modules": [
       "expo.modules.liquidglass.LiquidGlassBackdropModule",
       "expo.modules.liquidglass.LiquidGlassSurfaceModule",
-      "expo.modules.liquidglass.LiquidGlassMorphBridgeModule"
+      "expo.modules.liquidglass.LiquidGlassMorphBridgeModule",
+      "expo.modules.liquidglass.LiquidGlassWaveModule"
     ]
   }
 }

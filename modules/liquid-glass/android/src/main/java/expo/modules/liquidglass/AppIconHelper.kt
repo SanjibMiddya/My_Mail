@@ -136,7 +136,7 @@ internal object AppIconHelper {
         }
       } catch (_: Throwable) {}
     }
-    return "m2"
+    return "m3"
   }
 
   fun setAppIcon(context: Context, styleId: String): Boolean {

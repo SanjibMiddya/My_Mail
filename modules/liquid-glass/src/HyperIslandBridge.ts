@@ -84,11 +84,11 @@ export function setNativeAppIconStyle(styleId: string): boolean {
 
 export function getNativeAppIconStyle(): string {
   const mod = getHyperIslandNative();
-  if (typeof mod?.getAppIconStyle !== 'function') return 'm2';
+  if (typeof mod?.getAppIconStyle !== 'function') return 'm3';
   try {
-    return mod.getAppIconStyle() || 'm2';
+    return mod.getAppIconStyle() || 'm3';
   } catch {
-    return 'm2';
+    return 'm3';
   }
 }
 

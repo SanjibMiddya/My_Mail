@@ -33,6 +33,7 @@ import { ReaderLiquidBridgeDock } from '../components/LiquidGlassBridgeDock';
 import { AttachmentViewerModal } from '../components/AttachmentViewerModal';
 import { IosCardSheet } from '../components/IosCardSheet';
 import { IosGlassPopover } from '../components/IosGlassPopover';
+import { GlassDialog, toast } from '../components/liquid-glass';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
 import { ContactCardSheetModal, type ContactCardTarget } from '../components/ContactCardSheetModal';
 import { extractPhoneNumbersFromText } from '../services/contactAvatarService';
@@ -1055,7 +1056,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
       const status = await executeUnsubscribe(msg, info, defaultBrowser);
       setUnsubDoneIds((prev) => new Set(prev).add(msg.id));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setReaderNotice({ title: 'Unsubscribed', subtitle: status });
+      toast.success('Unsubscribed', { description: status });
     } catch (err) {
       setReaderNotice({
         title: 'Unsubscribe Failed',
@@ -1681,6 +1682,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                       setShowMoveSheet(false);
                       if (activeLatest) {
                         onMoveToFolder(activeLatest, folder.fullName);
+                        toast.success('Moved', { description: folder.name });
                         onClose();
                       }
                     }}
@@ -1774,6 +1776,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                     if (!activeLatest) return;
                     if (tile.key === 'archive') {
                       onArchive(activeLatest);
+                      toast.info('Message Archived');
                       onClose();
                     } else {
                       onReplyAction(activeLatest, tile.key, attachmentsByMsg[activeLatest.id] ?? []);
@@ -2010,7 +2013,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
               onPress={() => {
                 if (rawSource) {
                   void Clipboard.setStringAsync(rawSource);
-                  setReaderNotice({ title: 'Copied', subtitle: 'Raw message source copied to clipboard.' });
+                  toast.success('Copied', { description: 'Raw message source copied to clipboard.' });
                 }
               }}
             >
@@ -2086,11 +2089,13 @@ export const ThreadReaderModal: React.FC<Props> = ({
         </View>
       </IosCardSheet>
 
-      {/* Ask Before Deleting Confirmation Popover */}
-      <IosGlassPopover
+      {/* Ask Before Deleting Apple HIG Liquid Glass Dialog */}
+      <GlassDialog
         visible={confirmTrashMsg !== null}
-        theme={theme}
+        onClose={() => setConfirmTrashMsg(null)}
+        alert
         groupId="mail_reader"
+        isDark={isDark}
         title={
           confirmTrashMsg &&
           /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
@@ -2099,7 +2104,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
             ? 'Delete Permanently?'
             : 'Trash Message?'
         }
-        subtitle={
+        description={
           confirmTrashMsg &&
           /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
             confirmTrashMsg.folderName.trim()
@@ -2107,46 +2112,41 @@ export const ThreadReaderModal: React.FC<Props> = ({
             ? 'This action cannot be undone.'
             : 'Moved messages can be recovered from Trash.'
         }
-        centered
-        pillLayout
-        onClose={() => setConfirmTrashMsg(null)}
-        items={[
+        actions={[
+          { label: 'Cancel', variant: 'default' },
           {
-            id: 'confirm_trash',
             label:
               confirmTrashMsg &&
               /^(?:trash|bin|deleted(?:\s+(?:items|messages))?|\[gmail\]\/(?:trash|bin))$/i.test(
                 confirmTrashMsg.folderName.trim()
               )
-                ? 'Delete Permanently'
-                : 'Trash Message',
-            destructive: true,
+                ? 'Delete'
+                : 'Trash',
+            variant: 'destructive',
             onPress: () => {
               if (confirmTrashMsg) {
                 onTrash(confirmTrashMsg);
+                toast.info('Moved to Trash');
                 onClose();
               }
             },
           },
-          { id: 'cancel', label: 'Cancel', primary: true, onPress: () => {} },
         ]}
       />
 
-      <IosGlassPopover
+      <GlassDialog
         visible={confirmUnsubMsg !== null}
-        theme={theme}
-        groupId="mail_reader"
-        title="Unsubscribe from Mailing List?"
-        subtitle="Mail will unsubscribe from the email list using information provided by the sender."
-        centered
-        pillLayout
         onClose={() => setConfirmUnsubMsg(null)}
-        items={[
-          { id: 'cancel', label: 'Cancel', onPress: () => {} },
+        alert
+        groupId="mail_reader"
+        isDark={isDark}
+        title="Unsubscribe from Mailing List?"
+        description="Mail will unsubscribe from the email list using information provided by the sender."
+        actions={[
+          { label: 'Cancel', variant: 'default' },
           {
-            id: 'unsub',
             label: 'Unsubscribe',
-            destructive: true,
+            variant: 'destructive',
             onPress: () => {
               if (confirmUnsubMsg) void performUnsubscribe(confirmUnsubMsg);
             },
@@ -2154,24 +2154,23 @@ export const ThreadReaderModal: React.FC<Props> = ({
         ]}
       />
 
-      <IosGlassPopover
+      <GlassDialog
         visible={confirmBlockMsg !== null}
-        theme={theme}
-        groupId="mail_reader"
-        title={`Block ${confirmBlockMsg ? formatSenderDisplayName(confirmBlockMsg.fromName, confirmBlockMsg.fromEmail) : 'Contact'}?`}
-        subtitle="You will no longer see messages from blocked contacts in your Inbox."
-        centered
-        pillLayout
         onClose={() => setConfirmBlockMsg(null)}
-        items={[
-          { id: 'cancel', label: 'Cancel', onPress: () => {} },
+        alert
+        groupId="mail_reader"
+        isDark={isDark}
+        title={`Block ${confirmBlockMsg ? formatSenderDisplayName(confirmBlockMsg.fromName, confirmBlockMsg.fromEmail) : 'Contact'}?`}
+        description="You will no longer see messages from blocked contacts in your Inbox."
+        actions={[
+          { label: 'Cancel', variant: 'default' },
           {
-            id: 'block',
-            label: 'Block Contact',
-            destructive: true,
+            label: 'Block',
+            variant: 'destructive',
             onPress: () => {
               if (confirmBlockMsg) {
                 onBlockSender(confirmBlockMsg.fromEmail);
+                toast.error('Sender Blocked', { description: confirmBlockMsg.fromEmail });
                 onClose();
               }
             },
@@ -2235,9 +2234,8 @@ export const ThreadReaderModal: React.FC<Props> = ({
         }}
         onToggleVip={(em, nm) => {
           void toggleVipSender(em, nm).then((added) => {
-            setReaderNotice({
-              title: added ? 'Added to VIP' : 'Removed from VIP',
-              subtitle: nm,
+            toast.success(added ? 'Added to VIP' : 'Removed from VIP', {
+              description: nm,
             });
           });
         }}

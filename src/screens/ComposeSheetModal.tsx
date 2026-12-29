@@ -31,6 +31,7 @@ import Animated, {
 import { WebView } from 'react-native-webview';
 import { isLiquidGlassNativeAvailable, LiquidGlassBackdrop, LiquidGlassSurface } from '../../modules/liquid-glass';
 import { getMenuGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
+import { GlassBadge, GlassDateReel, GlassDialog, toast, type GlassDateReelValue } from '../components/liquid-glass';
 
 const HAS_NATIVE_COMPOSE_GLASS = isLiquidGlassNativeAvailable();
 const NativeComposeGlass = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
@@ -501,6 +502,15 @@ export const ComposeSheetModal: React.FC<Props> = ({
   const [fmtAlign, setFmtAlign] = useState<TextAlignMode>('left');
 
   const [showSendLaterModal, setShowSendLaterModal] = useState(false);
+  const [showCustomScheduleReel, setShowCustomScheduleReel] = useState(false);
+  const [customScheduleReel, setCustomScheduleReel] = useState<GlassDateReelValue>(() => {
+    const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const h24 = d.getHours();
+    const ampm: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
+    const hour = h24 % 12 || 12;
+    const minute = Math.floor(d.getMinutes() / 5) * 5;
+    return { month: d.getMonth(), day: d.getDate(), year: d.getFullYear(), hour, minute, ampm };
+  });
   const [showMessageOptionsMenu, setShowMessageOptionsMenu] = useState(false);
   const [showPriorityMenu, setShowPriorityMenu] = useState(false);
   const [showSensitivityMenu, setShowSensitivityMenu] = useState(false);
@@ -892,6 +902,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
     if (mode === 'custom') setWritingPrompt('');
     applyBodyHtmlToEditor(res.bodyText, res.subject);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    toast.success('Writing Tools Applied', { description: 'Tap Undo anytime to revert' });
   };
 
   const handleUndoWritingTool = () => {
@@ -1776,6 +1787,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
                 >
                   Writing Tools
                 </Text>
+                <GlassBadge color="#AF52DE" groupId="mail_compose" isDark={isDark} style={{ width: 42, height: 20 }}>
+                  AI
+                </GlassBadge>
                 {writingBusyMode && <ActivityIndicator size="small" color="#AF52DE" style={{ marginLeft: 4 }} />}
               </View>
 
@@ -2420,6 +2434,14 @@ export const ComposeSheetModal: React.FC<Props> = ({
               icon: 'calendar-outline' as const,
               primary: true,
               onPress: () => setScheduledAtMs(computeSchedulePreset('monday')),
+            },
+            {
+              id: 'custom_reel',
+              label: 'Pick Custom Date & Time…',
+              subtitle: 'Open 3D Glass Date Reel',
+              icon: 'time-outline' as const,
+              primary: true,
+              onPress: () => setTimeout(() => setShowCustomScheduleReel(true), 90),
             },
           ]}
         />

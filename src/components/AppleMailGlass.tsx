@@ -261,6 +261,9 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
               edgeReflection={optics.edgeReflection}
               vibrancy={optics.vibrancy}
               frost={optics.frost}
+              surfaceMode={_glassStyleMode === 'blur' ? 1 : 0}
+              causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.09 : 0.11) : 0}
+              rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.16 : 0.20) : 0}
               tintColor={optics.tintColor}
               tintAlpha={optics.tintAlpha}
               interactive={interactive}

@@ -19,7 +19,11 @@ import { SmoothAccordion } from '../components/SmoothAccordion';
 import {
   isLiquidGlassNativeAvailable,
   isLiquidGlassV4Available,
+  isLiquidGlassWaveAvailable,
   LiquidGlassBackdrop,
+  LiquidGlassWaveOverlay,
+  type WavePaletteName,
+  type WaveType,
   dismissUndoSendHyperIsland,
   getLiveUpdateDiagnostics,
   hasDeferredAppIconNative,
@@ -27,6 +31,10 @@ import {
   setNativeAppIconStyle,
   showUndoSendHyperIsland,
 } from '../../modules/liquid-glass';
+import { Phase2ControlsLab } from '../components/liquid-glass/Phase2ControlsLab';
+import { Phase3NavigationLab } from '../components/liquid-glass/Phase3NavigationLab';
+import { Phase4OverlaysLab } from '../components/liquid-glass/Phase4OverlaysLab';
+import { useLiquidGlassWaveState } from '../components/liquid-glass/waveController';
 import {
   getAngusMailEngineVersion,
   isAngusMailNativeAvailable,
@@ -137,6 +145,7 @@ interface Props {
   onUpdateSettings: (next: AppSettings) => void;
   onChangeSyncWindow: (days: SyncWindowDaysOption, accountId?: string) => void;
   onAddAccount: () => void;
+  onReplayWelcome?: () => void;
   appVersion?: string;
   updateAvailableVersion?: string | null;
   checkingUpdate?: boolean;
@@ -205,6 +214,7 @@ export const SettingsScreen: React.FC<Props> = ({
   onUpdateSettings,
   onChangeSyncWindow,
   onAddAccount,
+  onReplayWelcome,
   appVersion = '1.0.0',
   updateAvailableVersion = null,
   checkingUpdate = false,
@@ -278,6 +288,11 @@ export const SettingsScreen: React.FC<Props> = ({
   const [quietHourTarget, setQuietHourTarget] = useState<'start' | 'end' | null>(null);
   const [pinDraft, setPinDraft] = useState('');
   const [notice, setNotice] = useState<{ title: string; subtitle: string } | null>(null);
+  const [auroraEnabled, setAuroraEnabled] = useState(false);
+  const [wavePalette, setWavePalette] = useState<WavePaletteName>('colorful');
+  const [waveTrigger, setWaveTrigger] = useState<{ id: number; type: WaveType }>({ id: 0, type: 'vertical' });
+  const [gatherTriggerId, setGatherTriggerId] = useState(0);
+  const globalWave = useLiquidGlassWaveState();
   const [confirmRemoveAcc, setConfirmRemoveAcc] = useState<{ id: string; label: string } | null>(null);
 
   const currentRoute = routeStack[routeStack.length - 1] ?? 'root';
@@ -649,7 +664,7 @@ export const SettingsScreen: React.FC<Props> = ({
               {/* Hero Header Card (iOS 26 Apps → Mail style) */}
               <View style={[styles.heroCard, { backgroundColor: theme.sheetCard }]}>
                 <Image
-                  source={APP_ICON_PREVIEW_SOURCES[settings.appIconStyle ?? 'm2']}
+                  source={APP_ICON_PREVIEW_SOURCES[settings.appIconStyle ?? 'm3']}
                   style={styles.mailBadgeImg}
                   resizeMode="cover"
                 />
@@ -1239,6 +1254,142 @@ export const SettingsScreen: React.FC<Props> = ({
               <Text style={{ fontSize: 12.5, lineHeight: 17, paddingHorizontal: 16, paddingTop: 8, color: theme.textSecondary }}>
                 Solid gives crisp opaque surfaces, Blur uses classic Android frosted blur, and Liquid Glass enables full iOS 27 optical refraction.
               </Text>
+
+              <SectionHeader theme={theme} text="LIQUID GLASS EFFECTS LAB (PHASE 1)" />
+              <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+                <SwitchRow
+                  theme={theme}
+                  label="Ambient Aurora Rim"
+                  subtitle="120Hz OKLab glowing border around Settings"
+                  value={auroraEnabled}
+                  onValueChange={(v) => {
+                    if (!isLiquidGlassWaveAvailable()) {
+                      setNotice({
+                        title: 'New Dev APK Needed',
+                        subtitle: 'Install the latest GitHub Actions Dev APK build to enable the native Android 13+ AGSL Wave, Aurora & Gather shaders.',
+                      });
+                      return;
+                    }
+                    setAuroraEnabled(v);
+                  }}
+                  isLast
+                />
+              </View>
+
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, paddingHorizontal: 2 }}>
+                {([
+                  { id: 'colorful', label: 'Colorful', hex: '#B428E6' },
+                  { id: 'ocean', label: 'Ocean', hex: '#2878FF' },
+                  { id: 'sunset', label: 'Sunset', hex: '#FF5A78' },
+                  { id: 'green', label: 'Green', hex: '#00C46E' },
+                  { id: 'mono', label: 'Mono', hex: '#94A3B8' },
+                ] as ReadonlyArray<{ id: WavePaletteName; label: string; hex: string }>).map((p) => {
+                  const active = wavePalette === p.id;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setWavePalette(p.id);
+                      }}
+                      style={{
+                        paddingHorizontal: 13,
+                        paddingVertical: 8,
+                        borderRadius: 999,
+                        backgroundColor: active ? p.hex : theme.sheetCard,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: active ? p.hex : theme.separator,
+                      }}
+                    >
+                      <Text style={{ fontSize: 13, fontFamily: SF_FONT.semibold, color: active ? '#FFFFFF' : theme.textPrimary }}>
+                        {p.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, paddingHorizontal: 2 }}>
+                {([
+                  { id: 'center', label: 'Ring Wave' },
+                  { id: 'vertical', label: 'Vertical' },
+                  { id: 'horizontal', label: 'Horizontal' },
+                ] as ReadonlyArray<{ id: WaveType; label: string }>).map((wt) => (
+                  <Pressable
+                    key={wt.id}
+                    onPress={() => {
+                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                      if (!isLiquidGlassWaveAvailable()) {
+                        setNotice({
+                          title: 'New Dev APK Needed',
+                          subtitle: 'Push this commit & install the new GitHub Actions Dev APK to launch native 120Hz Distortion Waves.',
+                        });
+                        return;
+                      }
+                      setWaveTrigger((prev) => ({ id: prev.id + 1, type: wt.id }));
+                    }}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 12,
+                      borderRadius: 16,
+                      alignItems: 'center',
+                      backgroundColor: theme.accentBlue,
+                    }}
+                  >
+                    <Text style={{ fontSize: 13.5, fontFamily: SF_FONT.semibold, color: '#FFFFFF' }}>
+                      {wt.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  if (!isLiquidGlassWaveAvailable()) {
+                    setNotice({
+                      title: 'New Dev APK Needed',
+                      subtitle: 'Push this commit & install the new GitHub Actions Dev APK to test the Page Gather & Outward Ripple shader.',
+                    });
+                    return;
+                  }
+                  setGatherTriggerId((n) => n + 1);
+                }}
+                style={{
+                  marginTop: 10,
+                  marginHorizontal: 2,
+                  paddingVertical: 12,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  backgroundColor: theme.sheetCard,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: theme.separator,
+                }}
+              >
+                <Text style={{ fontSize: 13.5, fontFamily: SF_FONT.semibold, color: theme.accentBlue }}>
+                  Test Page Gather + Outward Ripple
+                </Text>
+              </Pressable>
+
+              {onReplayWelcome && (
+                <Pressable
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    onReplayWelcome();
+                  }}
+                  style={{
+                    marginTop: 10,
+                    paddingVertical: 12,
+                    borderRadius: 14,
+                    alignItems: 'center',
+                    backgroundColor: '#3291FF',
+                  }}
+                >
+                  <Text style={{ fontSize: 13.5, fontFamily: SF_FONT.semibold, color: '#FFFFFF' }}>
+                    Preview Welcome Page (Slide to Explore)
+                  </Text>
+                </Pressable>
+              )}
             </>
           )}
 
@@ -1247,7 +1398,7 @@ export const SettingsScreen: React.FC<Props> = ({
               <SectionHeader theme={theme} text="HOME SCREEN APP ICON" />
               <View style={styles.iconGridWrap}>
                 {APP_ICON_STYLES.map((opt) => {
-                  const selected = (settings.appIconStyle ?? 'm2') === opt.id;
+                  const selected = (settings.appIconStyle ?? 'm3') === opt.id;
                   return (
                     <Pressable
                       key={opt.id}
@@ -1297,6 +1448,12 @@ export const SettingsScreen: React.FC<Props> = ({
                           </Text>
                           {selected && <SfMailIcon name="checkmark" size={16} color={theme.accentBlue} />}
                         </View>
+
+              <Phase2ControlsLab theme={theme} groupId="mail_settings" />
+
+              <Phase3NavigationLab theme={theme} groupId="mail_settings" />
+
+              <Phase4OverlaysLab theme={theme} groupId="mail_settings" />
                         <Text
                           numberOfLines={2}
                           style={[
@@ -2060,6 +2217,18 @@ export const SettingsScreen: React.FC<Props> = ({
         </Animated.ScrollView>
         </Animated.View>
         </LiquidGlassBackdrop>
+        <LiquidGlassWaveOverlay
+          groupId="mail_settings"
+          isDark={theme.mode === 'dark'}
+          palette={globalWave.lastWave.id > 0 ? globalWave.lastWave.palette : wavePalette}
+          waveType={globalWave.lastWave.id > 0 && waveTrigger.id === 0 ? globalWave.lastWave.type : waveTrigger.type}
+          triggerId={waveTrigger.id + globalWave.lastWave.id}
+          gatherTriggerId={gatherTriggerId + globalWave.lastGather.id}
+          auroraEnabled={auroraEnabled || globalWave.auroraEnabled}
+          cornerRadius={38}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+        />
 
         {/* Real AGSL Top & Bottom Progressive Blur + Option C Liquid Glass Top Bar */}
         <ProgressiveEdgeScrim theme={theme} edge="top" height={78} surfaceColor={theme.sheetGrouped} groupId="mail_settings" />

@@ -258,6 +258,9 @@ const IosGlassPopoverInner: React.FC<PopoverProps> = ({
                 edgeReflection={menuOptics.edgeReflection}
                 vibrancy={menuOptics.vibrancy}
                 frost={menuOptics.frost}
+                surfaceMode={_glassStyleMode === 'blur' ? 1 : 0}
+                causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.08 : 0.10) : 0}
+                rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.15 : 0.18) : 0}
                 tintColor={menuOptics.tintColor}
                 tintAlpha={menuOptics.tintAlpha}
                 interactive={false}

@@ -30,13 +30,14 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { applyPendingNativeAppIconStyle, dismissUndoSendHyperIsland, showUndoSendHyperIsland } from '../../modules/liquid-glass';
+import { applyPendingNativeAppIconStyle, dismissUndoSendHyperIsland, LiquidGlassWaveOverlay, showUndoSendHyperIsland } from '../../modules/liquid-glass';
+import { fireLiquidWave, GlassToaster, toast, useLiquidGlassWaveState } from '../components/liquid-glass';
 import { AppLockOverlay } from '../components/AppLockOverlay';
 import { AppUpdateGlassModal } from '../components/AppUpdateGlassModal';
 import { DraftCardDeckModal } from '../components/DraftCardDeckModal';
 import { IosCardSheet } from '../components/IosCardSheet';
 import { IosGlassPopover } from '../components/IosGlassPopover';
-import { getMessageById } from '../db/database';
+import { getDatabase, getMessageById } from '../db/database';
 import {
   deleteLocalDraft,
   listLocalDrafts,
@@ -88,6 +89,7 @@ import { InboxScreen } from './InboxScreen';
 import { MailboxesScreen } from './MailboxesScreen';
 import { SettingsScreen, type SettingsRoute } from './SettingsScreen';
 import { ThreadReaderModal } from './ThreadReaderModal';
+import { WelcomeGlassScreen } from './WelcomeGlassScreen';
 
 const IOS_NAV_SPRING = { damping: 26, stiffness: 360, mass: 0.85 } as const;
 
@@ -147,6 +149,7 @@ export const AppleMailApp: React.FC = () => {
   const launchOpacity = useSharedValue(0);
   const [avatarCacheReady, setAvatarCacheReady] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const [showWelcomePage, setShowWelcomePage] = useState(false);
   const renderAddAccountSheet = useKeepMounted(showAddAccount, 270);
   const [showSettings, setShowSettings] = useState(false);
   const renderSettingsSheet = useKeepMounted(showSettings, 270);
@@ -176,6 +179,7 @@ export const AppleMailApp: React.FC = () => {
   // Settings & Security Lock State
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [isLocked, setIsLocked] = useState(false);
+  const globalWave = useLiquidGlassWaveState();
   const backgroundedAtRef = useRef<number | null>(null);
 
   // Multi-Draft Stack + Minimizable Sheet
@@ -194,6 +198,11 @@ export const AppleMailApp: React.FC = () => {
   const isDark = activeMode === 'dark';
   const handleToggleTheme = useCallback(() => {
     const nextMode: MailThemeMode = isDark ? 'light' : 'dark';
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    fireLiquidWave({
+      type: 'vertical',
+      palette: nextMode === 'dark' ? 'ocean' : 'sunset',
+    });
     setOverrideMode(nextMode === liveSystemScheme ? null : nextMode);
   }, [isDark, liveSystemScheme]);
   const theme = APPLE_MAIL_THEMES[activeMode];
@@ -290,6 +299,7 @@ export const AppleMailApp: React.FC = () => {
   // Android hardware back button smoothly pops Reader -> Inbox -> Mailboxes
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showWelcomePage) return true;
       if (selectedMessage || renderedReaderMsg) {
         dismissReaderAnimated();
         return true;
@@ -301,7 +311,7 @@ export const AppleMailApp: React.FC = () => {
       return false;
     });
     return () => sub.remove();
-  }, [selectedMessage, renderedReaderMsg, dismissReaderAnimated, inboxOpen, popToMailboxes]);
+  }, [showWelcomePage, selectedMessage, renderedReaderMsg, dismissReaderAnimated, inboxOpen, popToMailboxes]);
 
   // Dedicated 22px left-edge swipe-back gesture (NEVER interferes with SwipeableMailRow!)
   const edgeSwipeBack = Gesture.Pan()
@@ -488,6 +498,24 @@ export const AppleMailApp: React.FC = () => {
         ]);
         setOpenDrafts(savedDrafts);
         setSettings(loadedSettings);
+        try {
+          const db = await getDatabase();
+          const seenRow = await db.getFirstAsync<{ value: string }>(
+            'SELECT value FROM app_settings WHERE key = ?;',
+            ['welcome_glass_seen_v1']
+          );
+          if (!seenRow?.value && useMailStore.getState().accounts.length > 0) {
+            setInboxEverMounted(true);
+            setInboxOpen(true);
+            navProgress.value = 1;
+            setShowWelcomePage(true);
+            if (useMailStore.getState().messages.length === 0) {
+              void triggerSync().catch(() => {});
+            }
+          }
+        } catch {
+          // Non-fatal
+        }
 
         if (loadedSettings.biometricLockEnabled || loadedSettings.pinLockEnabled) {
           setIsLocked(true);
@@ -584,9 +612,8 @@ export const AppleMailApp: React.FC = () => {
         setAutoStartUpdateDownload(false);
         setShowUpdatePopup(true);
       } else {
-        setAppNotice({
-          title: "You're Up to Date",
-          subtitle: `My Mail v${res.currentVersion} is the latest version.`,
+        toast.success("You're Up to Date", {
+          description: `My Mail v${res.currentVersion} is the latest version.`,
         });
       }
     } finally {
@@ -985,10 +1012,14 @@ export const AppleMailApp: React.FC = () => {
       if (scheduledAt && scheduledAt > Date.now()) {
         await scheduleDraftSendLater(draft, scheduledAt);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        toast.success('Email Scheduled', { description: draft.to[0] || draft.subject || 'Queued for later' });
+        fireLiquidWave({ type: 'center', palette: 'ocean' });
         await refreshLocalState();
       } else {
         await dispatchDraftNow(draft);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        toast.success('Email Sent', { description: draft.to[0] || draft.subject || 'Delivered' });
+        fireLiquidWave({ type: 'center', palette: 'ocean' });
         await refreshLocalState();
       }
       await deleteLocalDraft(draft.id);
@@ -1064,6 +1095,7 @@ export const AppleMailApp: React.FC = () => {
     setUndoRemainingSec(0);
     setOpenDrafts((prev) => [restored, ...prev.filter((d) => d.id !== restored.id)]);
     setActiveDraftId(restored.id);
+    toast.info('Send Cancelled', { description: 'Draft restored to Compose' });
   };
 
   if (!initialized || !bootResolved) {
@@ -1305,6 +1337,12 @@ export const AppleMailApp: React.FC = () => {
               void (async () => {
                 await bootstrap().catch(() => {});
                 setShowAddAccount(false);
+                setInboxEverMounted(true);
+                setInboxOpen(true);
+                navProgress.value = 1;
+                setShowWelcomePage(true);
+                // Immediately fetch emails in background so Inbox is ALREADY populated when the wave opens!
+                void triggerSync().catch(() => {});
               })();
             }}
           />
@@ -1395,11 +1433,79 @@ export const AppleMailApp: React.FC = () => {
           onUpdateSettings={handleUpdateSettings}
           onChangeSyncWindow={handleChangeSyncWindow}
           onAddAccount={() => setShowAddAccount(true)}
+          onReplayWelcome={() => { setShowSettings(false); setInboxEverMounted(true); setInboxOpen(true); navProgress.value = 1; setShowWelcomePage(true); }}
           appVersion={appVersion}
           updateAvailableVersion={availableRelease?.version ?? null}
           checkingUpdate={checkingUpdate}
           onCheckUpdates={() => void handleManualCheckUpdates()}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {/* Global 120Hz Liquid Glass Wave / Aurora / Gather Overlay (yields when Settings sheet is open) */}
+      {!showSettings && !showWelcomePage && (
+        <LiquidGlassWaveOverlay
+          groupId={activeGlassGroup}
+          isDark={isDark}
+          palette={globalWave.lastWave.palette}
+          waveType={globalWave.lastWave.type}
+          triggerId={globalWave.lastWave.id}
+          gatherTriggerId={globalWave.lastGather.id}
+          auroraEnabled={globalWave.auroraEnabled}
+          cornerRadius={38}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+        />
+      )}
+
+      {/* Global Stacked Liquid Glass Toaster (floats above Inbox, Reader, Compose & Settings) */}
+      <GlassToaster
+        groupId={showSettings ? 'mail_settings' : activeGlassGroup}
+        isDark={isDark}
+        topOffset={Math.max(insets.top + 10, 52)}
+      />
+
+      {/* Post-Login Liquid Glass Welcome Page ("Slide to explore" -> Radial AGSL Wave Reveal into live Inbox!) */}
+      {showWelcomePage && (
+        <WelcomeGlassScreen
+          visible={showWelcomePage}
+          theme={theme}
+          accountEmail={accounts[0]?.email ?? null}
+          accountName={accounts[0]?.displayName ?? null}
+          appVersion={appVersion}
+          onPrepareInbox={async () => {
+            const st = useMailStore.getState();
+            if (st.messages.length > 0) return;
+            if (!st.isSyncing) {
+              void triggerSync().catch(() => {});
+            }
+            // Wait smoothly up to 2.8s during the "Opening" spinner for first batch of emails to land
+            const deadline = Date.now() + 2800;
+            while (Date.now() < deadline) {
+              const cur = useMailStore.getState();
+              if (cur.messages.length > 0 || !cur.isSyncing) break;
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          }}
+          onToggleTheme={handleToggleTheme}
+          onEnterInbox={() => {
+            setShowWelcomePage(false);
+            setInboxEverMounted(true);
+            setInboxOpen(true);
+            navProgress.value = 1;
+            void (async () => {
+              try {
+                const db = await getDatabase();
+                await db.runAsync(
+                  `INSERT INTO app_settings (key, value) VALUES (?, ?)
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value;`,
+                  ['welcome_glass_seen_v1', '1']
+                );
+              } catch {
+                // Ignore
+              }
+            })();
+          }}
         />
       )}
 
