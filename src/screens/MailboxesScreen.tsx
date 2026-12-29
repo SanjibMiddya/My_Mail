@@ -1,3 +1,4 @@
+import { reformatUpdatedLabel, useTimeFormat } from '../utils/timeFormat';
 import React, { useMemo, useState } from 'react';
 import {
   useWindowDimensions,
@@ -101,6 +102,7 @@ export const MailboxesScreen: React.FC<Props> = ({
   onCheckUpdates,
 }) => {
   const insets = useSafeAreaInsets();
+  const timeFormat = useTimeFormat();
   const winDims = useWindowDimensions();
   const metrics = useMemo(
     () => computeMailLayoutMetrics(winDims.width, winDims.height, insets, hasMinimizedDrafts),
@@ -219,7 +221,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                 { color: theme.textSecondary, fontFamily: SF_FONT.medium },
               ]}
             >
-              {isSyncing ? 'Checking for Mail...' : lastSyncLabel}
+              {isSyncing ? 'Checking for Mail...' : reformatUpdatedLabel(lastSyncLabel, timeFormat)}
             </Text>
           </Animated.View>
 
@@ -277,6 +279,7 @@ export const MailboxesScreen: React.FC<Props> = ({
               return (
                 <View key={pref.id}>
                   <Pressable
+            unstable_pressDelay={105}
                     onPress={() => {
                       if (editMode) {
                         void Haptics.selectionAsync();
@@ -395,6 +398,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                       return (
                         <View key={`shortcut_${acc.id}`}>
                           <Pressable
+            unstable_pressDelay={105}
                             onPress={() => {
                               void Haptics.selectionAsync();
                               onSelectMailbox({
@@ -526,6 +530,7 @@ export const MailboxesScreen: React.FC<Props> = ({
                         return (
                           <View key={folder.id}>
                             <Pressable
+            unstable_pressDelay={105}
                               onPress={() => {
                                 void Haptics.selectionAsync();
                                 onSelectMailbox({
@@ -639,7 +644,7 @@ export const MailboxesScreen: React.FC<Props> = ({
               { color: theme.textSecondary, fontFamily: SF_FONT.medium },
             ]}
           >
-            {isSyncing ? 'Checking for Mail...' : lastSyncLabel}
+            {isSyncing ? 'Checking for Mail...' : reformatUpdatedLabel(lastSyncLabel, timeFormat)}
           </Text>
         </Animated.View>
 

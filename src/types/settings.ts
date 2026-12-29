@@ -4,6 +4,23 @@ export type BrowserMode = 'in_app' | 'system';
 export type LockTimeoutSeconds = 0 | 60 | 300;
 export type PreviewLinesOption = 0 | 1 | 2 | 3;
 export type InboxViewModeOption = 'categories' | 'list';
+export type AppIconStyleId = 'm1' | 'm2' | 'm3' | 'm4';
+
+export const APP_ICON_STYLES: Array<{
+  id: AppIconStyleId;
+  code: string;
+  name: string;
+  subtitle: string;
+}> = [
+  { id: 'm1', code: 'M1', name: 'Obsidian Black', subtitle: 'Deep charcoal + white M-Envelope' },
+  { id: 'm2', code: 'M2', name: 'Sapphire Frost', subtitle: 'Pearl glass + azure M-Envelope' },
+  { id: 'm3', code: 'M3', name: 'Titanium White', subtitle: 'Matte pearl + obsidian M-Envelope' },
+  { id: 'm4', code: 'M4', name: 'Liquid Onyx', subtitle: 'Obsidian glass + crystal M-Envelope' },
+];
+
+export function formatAppIconLabel(id?: AppIconStyleId): string {
+  return APP_ICON_STYLES.find((x) => x.id === id)?.name ?? 'Obsidian Black';
+}
 export type UndoSendSecondsOption = 0 | 10 | 20 | 30;
 /** Days of mail to sync & cache locally (`0` = All mail) */
 export type SyncWindowDaysOption = 30 | 90 | 180 | 365 | 0;
@@ -50,6 +67,8 @@ export interface AppSettings {
   previewLines: PreviewLinesOption;
   showToCcLabels: boolean;
   showContactPhotos: boolean;
+  showInboxAttachmentChips: boolean;
+  appIconStyle: AppIconStyleId;
   swipeRightAction: SwipeActionType;
   swipeLeftAction: SwipeActionType;
 
@@ -88,6 +107,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   previewLines: 2,
   showToCcLabels: false,
   showContactPhotos: true,
+  showInboxAttachmentChips: false,
+  appIconStyle: 'm1',
   swipeRightAction: 'toggle_seen',
   swipeLeftAction: 'trash',
 

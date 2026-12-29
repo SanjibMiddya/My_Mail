@@ -10,6 +10,7 @@ import {
 import { SfMailIcon } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
 import { readFileAsBase64 } from '../utils/fsBridge';
+import { escapeHtmlText, isSafeExternalUrl, sanitizeEmailHtml } from '../utils/htmlSanitizer';
 import { MailAttachmentPickerSheet } from './MailAttachmentPickerSheet';
 import { WebView } from 'react-native-webview';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
@@ -50,7 +51,7 @@ export function normalizeSignatureToHtml(raw: string): string {
 }
 
 function buildSigEditorHtml(initialHtml: string, isDark: boolean): string {
-  const safeInitial = JSON.stringify(normalizeSignatureToHtml(initialHtml));
+  const safeInitial = JSON.stringify(sanitizeEmailHtml(normalizeSignatureToHtml(initialHtml)));
   const textColor = isDark ? '#FFFFFF' : '#1C1C1E';
   const placeholderColor = isDark ? 'rgba(235,235,245,0.34)' : 'rgba(60,60,67,0.36)';
   const bg = isDark ? '#2C2C2E' : '#FFFFFF';
@@ -59,6 +60,7 @@ function buildSigEditorHtml(initialHtml: string, isDark: boolean): string {
 <html>
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none';" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -285,9 +287,11 @@ const RichSignatureEditorInner: React.FC<Props> = ({
         });
         return;
       }
-      const mime = first.mimeType || 'image/png';
-      const dataUri = `data:${mime};base64,${b64}`;
-      const imgTag = `<br/><img src="${dataUri}" alt="Logo" style="max-width:240px;height:auto;display:block;margin-top:6px;" /><br/>`;
+      const rawMime = (first.mimeType || 'image/png').toLowerCase();
+      const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const cleanB64 = b64.replace(/\s+/g, '');
+      const dataUri = `data:${mime};base64,${cleanB64}`;
+      const imgTag = `<br/><img src="${dataUri}" alt="Logo" width="220" style="max-width:240px;height:auto;display:block;margin-top:6px;" /><br/>`;
       webRef.current?.injectJavaScript(
         `window.__sigInsertHtml && window.__sigInsertHtml(${JSON.stringify(imgTag)}); true;`
       );
@@ -303,11 +307,13 @@ const RichSignatureEditorInner: React.FC<Props> = ({
       setShowLinkInput(false);
       return;
     }
-    const href = /^(https?:|mailto:|tel:)/i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
-    const label = (linkText.trim() || cleanUrl)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    const candidateHref = /^(https?:|mailto:|tel:)/i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+    if (!isSafeExternalUrl(candidateHref, { allowHttp: true, allowMailtoTel: true })) {
+      setNotice({ title: 'Invalid Link', subtitle: 'Only valid https://, http://, mailto:, or tel: links are allowed.' });
+      return;
+    }
+    const href = escapeHtmlText(candidateHref);
+    const label = escapeHtmlText(linkText.trim() || cleanUrl);
     const anchor = `<a href="${href}" style="color:#0A84FF;">${label}</a>`;
     webRef.current?.injectJavaScript(
       `window.__sigInsertHtml && window.__sigInsertHtml(${JSON.stringify(anchor)}); true;`
@@ -324,7 +330,9 @@ const RichSignatureEditorInner: React.FC<Props> = ({
       {/* Live WYSIWYG HTML Signature Editor ON TOP (so Android Cut/Copy/Paste NEVER covers toolbar!) */}
       <WebView
         ref={webRef}
-        originWhitelist={['*']}
+        originWhitelist={['about:blank', 'data:*']}
+        allowFileAccess={false}
+        onShouldStartLoadWithRequest={(req) => !req.url || req.url === 'about:blank' || req.url.startsWith('data:text/html')}
         source={{ html: initialSourceHtml }}
         androidLayerType="hardware"
         scrollEnabled={false}

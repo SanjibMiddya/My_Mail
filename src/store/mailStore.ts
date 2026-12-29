@@ -1,3 +1,4 @@
+import { formatSyncUpdatedLabel } from '../utils/timeFormat';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { notifyIncomingMessages } from '../services/notificationService';
@@ -40,9 +41,11 @@ import { deleteAccountSecret } from '../services/secureVault';
 import {
   loadMessageBodyCached,
   setOnBodiesCachedListener,
+  setOnFolderSyncedListener,
   startIdleMonitoring,
   stopIdleMonitoring,
   syncAllAccounts,
+  syncAllFoldersForAccount,
   syncFolderIncremental,
 } from '../services/syncEngine';
 import {
@@ -139,12 +142,20 @@ const DEFAULT_TOKENS: SearchFilterTokens = {
   scope: 'all',
 };
 
-function formatSyncTime(ts: number): string {
-  const d = new Date(ts);
-  const hh = d.getHours().toString().padStart(2, '0');
-  const mm = d.getMinutes().toString().padStart(2, '0');
-  return `Updated ${hh}:${mm}`;
+const lastFolderAutoSyncTs = new Map<string, number>();
+const staleFolderCacheKeys = new Set<string>();
+
+function markAllOtherFoldersStale(activeKey?: string): void {
+  staleFolderCacheKeys.add('*');
+  if (activeKey) staleFolderCacheKeys.delete(activeKey);
 }
+
+function formatSyncTime(ts: number): string {
+  return formatSyncUpdatedLabel(ts);
+}
+
+let inFlightLocalRefresh: Promise<void> | null = null;
+let pendingLocalRefresh = false;
 
 export const useMailStore = create<MailStoreState>((set, get) => ({
   initialized: false,
@@ -184,6 +195,19 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
           cacheRefreshTimer = setTimeout(() => {
             void get().refreshLocalState().catch(() => {});
           }, 400);
+        });
+
+        let folderSyncRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+        setOnFolderSyncedListener((accountId, folderName) => {
+          const syncedKey = buildFilterCacheKey(
+            { kind: 'folder', accountId, folderFullName: folderName, title: folderName },
+            true
+          );
+          staleFolderCacheKeys.add(syncedKey);
+          if (folderSyncRefreshTimer) clearTimeout(folderSyncRefreshTimer);
+          folderSyncRefreshTimer = setTimeout(() => {
+            void get().refreshLocalState().catch(() => {});
+          }, 250);
         });
 
         // 1) Pre-warm per-account INBOX RAM buckets so opening Shriram/Gmail from Mailboxes is 0ms!
@@ -253,18 +277,25 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
   },
 
   refreshLocalState: async () => {
-    const [dbHealth, accounts, smartCounts, smartPrefs, vipEmails] = await Promise.all([
-      getDatabaseHealth(),
-      listAccounts(),
-      getSmartMailboxCounts(),
-      getSmartMailboxPreferences(),
-      listVipEmails(),
-    ]);
-
-    const foldersByAccount: Record<string, MailFolder[]> = {};
-    for (const acc of accounts) {
-      foldersByAccount[acc.id] = await listFoldersByAccount(acc.id);
+    if (inFlightLocalRefresh) {
+      pendingLocalRefresh = true;
+      return inFlightLocalRefresh;
     }
+    const run = (async () => {
+      do {
+        pendingLocalRefresh = false;
+        const [dbHealth, accounts, smartCounts, smartPrefs, vipEmails] = await Promise.all([
+          getDatabaseHealth(),
+          listAccounts(),
+          getSmartMailboxCounts(),
+          getSmartMailboxPreferences(),
+          listVipEmails(),
+        ]);
+
+        const folderLists = await Promise.all(
+          accounts.map(async (acc) => [acc.id, await listFoldersByAccount(acc.id)] as const)
+        );
+        const foldersByAccount: Record<string, MailFolder[]> = Object.fromEntries(folderLists);
 
     const { activeFilter, activeCategory, unreadOnly, searchQuery, searchTokens } = get();
     const allFolderRows = await queryMessages(activeFilter, {
@@ -292,9 +323,17 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
       vipEmails,
       smartPrefs,
       smartCounts,
-      messages,
-      searchResults,
-    });
+          messages,
+          searchResults,
+        });
+      } while (pendingLocalRefresh);
+    })();
+    inFlightLocalRefresh = run;
+    try {
+      await run;
+    } finally {
+      if (inFlightLocalRefresh === run) inFlightLocalRefresh = null;
+    }
   },
 
   setActiveFilter: async (filter) => {
@@ -308,7 +347,8 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
 
     const { activeCategory, unreadOnly } = get();
     const cacheKey = buildFilterCacheKey(filter, true);
-    const cachedBuckets = getCachedFolderBuckets(cacheKey);
+    const isCacheStale = staleFolderCacheKeys.has('*') || staleFolderCacheKeys.has(cacheKey);
+    const cachedBuckets = isCacheStale ? null : getCachedFolderBuckets(cacheKey);
     const instantMessages = cachedBuckets
       ? unreadOnly
         ? (cachedBuckets[activeCategory] ?? cachedBuckets.all).filter((m) => !m.isSeen)
@@ -339,10 +379,29 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
       limit: 250,
     });
     const freshBuckets = setCachedFolderMessages(cacheKey, allFolderRows);
+    staleFolderCacheKeys.delete(cacheKey);
     // Guard against stale async completion if user switched folders rapidly
     if (buildFilterCacheKey(get().activeFilter, true) === cacheKey) {
       const slice = freshBuckets[get().activeCategory] ?? freshBuckets.all;
       set({ messages: get().unreadOnly ? slice.filter((m) => !m.isSeen) : slice, loadingFolder: false });
+    }
+
+    // Auto-sync opened folder (Sent, Drafts, Trash, Archive, custom) in background so user NEVER has to manually refresh!
+    if (filter.kind === 'folder') {
+      const throttleKey = `${filter.accountId}::${filter.folderFullName}`;
+      const lastTs = lastFolderAutoSyncTs.get(throttleKey) ?? 0;
+      const now = Date.now();
+      if (allFolderRows.length === 0 || now - lastTs > 12_000) {
+        lastFolderAutoSyncTs.set(throttleKey, now);
+        void syncFolderIncremental(filter.accountId, filter.folderFullName, 40)
+          .then(async (summary) => {
+            if (summary.newMessages > 0 || allFolderRows.length === 0) {
+              staleFolderCacheKeys.add(cacheKey);
+              await get().refreshLocalState().catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
     }
   },
 
@@ -401,6 +460,11 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
           forceBackfill: opts.forceBackfill,
           syncWindowDays: opts.syncWindowDays,
         });
+        void syncAllFoldersForAccount(opts.accountId, {
+          limit: opts.limit,
+          forceBackfill: opts.forceBackfill,
+          syncWindowDays: opts.syncWindowDays,
+        }).catch(() => {});
       } else if (activeFilter.kind === 'folder' && !opts?.forceBackfill) {
         await syncFolderIncremental(
           activeFilter.accountId,
@@ -612,6 +676,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
     patchCachedMessages((m) => (ids.has(m.id) ? null : m));
     for (const id of ids) invalidateCachedMessageBody(id);
     await Promise.all(msgs.map((m) => syncArchiveMessage(m)));
+    markAllOtherFoldersStale(buildFilterCacheKey(get().activeFilter, true));
     void get().refreshLocalState();
   },
 
@@ -623,6 +688,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
     patchCachedMessages((m) => (ids.has(m.id) ? null : m));
     for (const id of ids) invalidateCachedMessageBody(id);
     await Promise.all(msgs.map((m) => syncTrashMessage(m)));
+    markAllOtherFoldersStale(buildFilterCacheKey(get().activeFilter, true));
     void get().refreshLocalState();
   },
 
@@ -634,6 +700,7 @@ export const useMailStore = create<MailStoreState>((set, get) => ({
     patchCachedMessages((m) => (ids.has(m.id) ? null : m));
     for (const id of ids) invalidateCachedMessageBody(id);
     await Promise.all(msgs.map((m) => syncMoveToFolder(m, targetFolderFullName)));
+    markAllOtherFoldersStale(buildFilterCacheKey(get().activeFilter, true));
     void get().refreshLocalState();
   },
 

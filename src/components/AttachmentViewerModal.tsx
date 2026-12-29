@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -13,6 +13,15 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { Image as ExpoImage } from 'expo-image';
 import * as Sharing from 'expo-sharing';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import {
   getPdfPageCount,
   LiquidGlassBackdrop,
@@ -24,7 +33,6 @@ import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
 import { ProgressiveEdgeScrim } from './ProgressiveEdgeScrim';
 import { IosCardSheet } from './IosCardSheet';
 import { IosGlassPopover } from './IosGlassPopover';
-import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import type { MailAttachment } from '../types/mail';
 import { formatBytes, readFileAsUtf8 } from '../utils/fsBridge';
@@ -38,6 +46,15 @@ interface Props {
 }
 
 const ATT_VIEWER_GROUP = 'mail_att_viewer';
+const ZOOM_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+
+function normalizeFileUri(uri: string | null): string | null {
+  if (!uri) return null;
+  const trimmed = uri.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) return `file://${trimmed}`;
+  return trimmed;
+}
 
 const AttachmentViewerModalInner: React.FC<Props> = ({
   visible,
@@ -46,15 +63,35 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
   theme,
   onClose,
 }) => {
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const safeUri = useMemo(() => normalizeFileUri(localUri), [localUri]);
+
   const [loading, setLoading] = useState(false);
   const [pdfPageCount, setPdfPageCount] = useState(0);
   const [pdfPageIdx, setPdfPageIdx] = useState(0);
   const [notice, setNotice] = useState<{ title: string; subtitle: string } | null>(null);
   const [renderedPdf, setRenderedPdf] = useState<PdfRenderedPage | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
-  const [imgAspect, setImgAspect] = useState<number>(1.0);
+  const [imgAspect, setImgAspect] = useState<number | null>(null);
+  const [imgLoadFailed, setImgLoadFailed] = useState(false);
   const [fileMissing, setFileMissing] = useState(false);
+
+  // Real Android + iOS hardware-accelerated Pinch + Double-Tap + Pan zoom for images!
+  const zoomScale = useSharedValue(1);
+  const savedScale = useSharedValue(1);
+  const panX = useSharedValue(0);
+  const panY = useSharedValue(0);
+  const savedPanX = useSharedValue(0);
+  const savedPanY = useSharedValue(0);
+
+  const resetZoom = () => {
+    zoomScale.value = 1;
+    savedScale.value = 1;
+    panX.value = 0;
+    panY.value = 0;
+    savedPanX.value = 0;
+    savedPanY.value = 0;
+  };
 
   const mime = (attachment?.mimeType ?? '').toLowerCase();
   const fileName = attachment?.fileName ?? 'Attachment';
@@ -66,21 +103,23 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
     /\.(txt|csv|json|xml|md|log|ics|eml)$/i.test(fileName);
 
   useEffect(() => {
-    if (!visible || !localUri) return;
+    if (!visible || !safeUri) return;
     let active = true;
+    resetZoom();
 
     const loadPreview = async () => {
-      setLoading(true);
+      setLoading(isPdf || isText);
       setRenderedPdf(null);
       setTextContent(null);
       setPdfPageCount(0);
       setPdfPageIdx(0);
       setFileMissing(false);
-      setImgAspect(1.0);
+      setImgLoadFailed(false);
+      setImgAspect(null);
 
       try {
-        if (!localUri.startsWith('content://')) {
-          const info = await FileSystem.getInfoAsync(localUri).catch(() => ({ exists: false, size: 0 }));
+        if (!safeUri.startsWith('content://')) {
+          const info = await FileSystem.getInfoAsync(safeUri).catch(() => ({ exists: false, size: 0 }));
           if (!active) return;
           if (!info.exists || (info.size ?? 0) === 0) {
             setFileMissing(true);
@@ -88,15 +127,15 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
           }
         }
         if (isPdf) {
-          const cnt = await getPdfPageCount(localUri);
+          const cnt = await getPdfPageCount(safeUri).catch(() => 0);
           if (!active) return;
           setPdfPageCount(cnt);
           if (cnt > 0) {
-            const page = await renderPdfPage(localUri, 0, Math.min(1600, Math.round(winW * 3)));
+            const page = await renderPdfPage(safeUri, 0, Math.min(1600, Math.round(winW * 3))).catch(() => null);
             if (active) setRenderedPdf(page);
           }
         } else if (isText) {
-          const txt = await readFileAsUtf8(localUri, 80_000);
+          const txt = await readFileAsUtf8(safeUri, 80_000).catch(() => null);
           if (active) setTextContent(txt);
         }
       } finally {
@@ -108,49 +147,140 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [visible, localUri, isPdf, isText, winW]);
+  }, [visible, safeUri, isPdf, isText, winW]);
+
+  const imageGesture = useMemo(() => {
+    const pinch = Gesture.Pinch()
+      .onStart(() => {
+        savedScale.value = zoomScale.value;
+      })
+      .onUpdate((ev) => {
+        const next = Math.max(1, Math.min(4, savedScale.value * ev.scale));
+        zoomScale.value = next;
+        if (next <= 1.02) {
+          panX.value = 0;
+          panY.value = 0;
+        }
+      })
+      .onEnd(() => {
+        if (zoomScale.value < 1.05) {
+          zoomScale.value = withTiming(1, { duration: 200, easing: ZOOM_EASE });
+          panX.value = withTiming(0, { duration: 200, easing: ZOOM_EASE });
+          panY.value = withTiming(0, { duration: 200, easing: ZOOM_EASE });
+          savedScale.value = 1;
+          savedPanX.value = 0;
+          savedPanY.value = 0;
+        } else {
+          savedScale.value = zoomScale.value;
+        }
+      });
+
+    const pan = Gesture.Pan()
+      .minDistance(4)
+      .onStart(() => {
+        savedPanX.value = panX.value;
+        savedPanY.value = panY.value;
+      })
+      .onUpdate((ev) => {
+        if (zoomScale.value <= 1.04) return;
+        const maxX = (winW * (zoomScale.value - 1)) * 0.55;
+        const maxY = (winH * 0.65 * (zoomScale.value - 1)) * 0.55;
+        panX.value = Math.max(-maxX, Math.min(maxX, savedPanX.value + ev.translationX));
+        panY.value = Math.max(-maxY, Math.min(maxY, savedPanY.value + ev.translationY));
+      })
+      .onEnd(() => {
+        savedPanX.value = panX.value;
+        savedPanY.value = panY.value;
+      });
+
+    const doubleTap = Gesture.Tap()
+      .numberOfTaps(2)
+      .onEnd(() => {
+        if (zoomScale.value > 1.2) {
+          zoomScale.value = withTiming(1, { duration: 220, easing: ZOOM_EASE });
+          panX.value = withTiming(0, { duration: 220, easing: ZOOM_EASE });
+          panY.value = withTiming(0, { duration: 220, easing: ZOOM_EASE });
+          savedScale.value = 1;
+          savedPanX.value = 0;
+          savedPanY.value = 0;
+        } else {
+          zoomScale.value = withTiming(2.5, { duration: 240, easing: ZOOM_EASE });
+          savedScale.value = 2.5;
+        }
+      });
+
+    return Gesture.Simultaneous(pinch, pan, doubleTap);
+  }, [panX, panY, savedPanX, savedPanY, savedScale, winH, winW, zoomScale]);
+
+  const zoomAnimStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: panX.value },
+      { translateY: panY.value },
+      { scale: zoomScale.value },
+    ],
+  }));
 
   const goPdfPage = async (nextIdx: number) => {
-    if (!localUri || nextIdx < 0 || nextIdx >= pdfPageCount) return;
+    if (!safeUri || nextIdx < 0 || nextIdx >= pdfPageCount) return;
     void Haptics.selectionAsync();
     setLoading(true);
     setPdfPageIdx(nextIdx);
-    const page = await renderPdfPage(localUri, nextIdx, Math.min(1600, Math.round(winW * 3)));
-    setRenderedPdf(page);
-    setLoading(false);
+    try {
+      const page = await renderPdfPage(safeUri, nextIdx, Math.min(1600, Math.round(winW * 3)));
+      setRenderedPdf(page);
+    } catch {
+      setNotice({ title: 'Page Error', subtitle: 'Could not render this PDF page.' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleShare = async () => {
-    if (!localUri) return;
+    if (!safeUri) return;
     void Haptics.selectionAsync();
     const avail = await Sharing.isAvailableAsync();
     if (!avail) {
       setNotice({ title: 'Unavailable', subtitle: 'Android sharing is unavailable on this device.' });
       return;
     }
-    await Sharing.shareAsync(localUri, {
+    await Sharing.shareAsync(safeUri, {
       mimeType: attachment?.mimeType || '*/*',
       dialogTitle: `Save or Share ${fileName}`,
     });
   };
 
   const handleOpenExternal = () => {
-    if (!localUri) return;
+    if (!safeUri) return;
     void Haptics.selectionAsync();
-    const ok = openMediaInDefaultViewer(localUri, attachment?.mimeType || '*/*');
+    const ok = openMediaInDefaultViewer(safeUri, attachment?.mimeType || '*/*');
     if (!ok) {
       void handleShare();
     }
   };
+
+  const maxImgW = Math.max(240, winW - 24);
+  const maxImgH = Math.max(260, winH * 0.72);
+  const computedImgBox = useMemo(() => {
+    if (!imgAspect) return { width: maxImgW, height: Math.min(maxImgW, maxImgH) };
+    const safeRatio = Math.max(0.25, Math.min(4.0, imgAspect));
+    let w = maxImgW;
+    let h = w / safeRatio;
+    if (h > maxImgH) {
+      h = maxImgH;
+      w = h * safeRatio;
+    }
+    return { width: Math.round(w), height: Math.round(h) };
+  }, [imgAspect, maxImgH, maxImgW]);
 
   return (
     <IosCardSheet
       visible={visible}
       theme={theme}
       backgroundColor={theme.sheetSurface}
+      useModalLayer
       onDismiss={onClose}
     >
-      <View style={[styles.root, { backgroundColor: theme.sheetSurface }]}>
+      <GestureHandlerRootView style={[styles.root, { backgroundColor: theme.sheetSurface }]}>
         <LiquidGlassBackdrop
           groupId={ATT_VIEWER_GROUP}
           style={[styles.root, { backgroundColor: theme.sheetSurface }]}
@@ -158,7 +288,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
           <View style={styles.root}>
             <View style={[styles.topBar, { borderBottomColor: theme.separator }]}>
               <AppleGlassCapsule
-            useNativeBackdrop={false}
+                useNativeBackdrop={false}
                 theme={theme}
                 groupId={ATT_VIEWER_GROUP}
                 borderRadius={18}
@@ -184,7 +314,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
 
               <View style={styles.topRight}>
                 <AppleGlassCircleButton
-            useNativeBackdrop={false}
+                  useNativeBackdrop={false}
                   theme={theme}
                   groupId={ATT_VIEWER_GROUP}
                   size={36}
@@ -193,7 +323,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
                   <SfMailIcon name="open-outline" size={17} color={theme.accentBlue} />
                 </AppleGlassCircleButton>
                 <AppleGlassCircleButton
-            useNativeBackdrop={false}
+                  useNativeBackdrop={false}
                   theme={theme}
                   groupId={ATT_VIEWER_GROUP}
                   size={36}
@@ -206,7 +336,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
 
             <View style={styles.body}>
               {loading ? (
-                <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(140)} style={styles.center}>
+                <Animated.View entering={FadeIn.duration(160)} style={styles.center}>
                   <ActivityIndicator size="large" color={theme.accentBlue} />
                   <Text style={[styles.hint, { color: theme.textSecondary }]}>
                     Rendering preview...
@@ -222,34 +352,40 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
                     Close and tap the attachment again to re-download it.
                   </Text>
                 </View>
-              ) : isImage && localUri ? (
-                <ScrollView
-                  overScrollMode="never"
-                  contentContainerStyle={styles.mediaCenter}
-                  maximumZoomScale={4}
-                  minimumZoomScale={1}
-                >
-                  <ExpoImage
-                    source={{ uri: localUri }}
-                    cachePolicy="memory-disk"
-                    contentFit="contain"
-                    onLoad={(ev) => {
-                      const w = ev.source?.width ?? 0;
-                      const h = ev.source?.height ?? 0;
-                      if (w > 0 && h > 0) setImgAspect(w / h);
-                    }}
-                    style={{
-                      width: '100%',
-                      aspectRatio: Math.max(0.35, Math.min(3.0, imgAspect)),
-                      borderRadius: 8,
-                    }}
-                  />
-                </ScrollView>
+              ) : isImage && safeUri && !imgLoadFailed ? (
+                <View style={styles.zoomStage}>
+                  <GestureDetector gesture={imageGesture}>
+                    <Animated.View style={[styles.zoomTarget, zoomAnimStyle]}>
+                      <ExpoImage
+                        source={{ uri: safeUri }}
+                        cachePolicy="memory-disk"
+                        contentFit="contain"
+                        onLoad={(ev) => {
+                          const w = ev.source?.width ?? 0;
+                          const h = ev.source?.height ?? 0;
+                          if (w > 0 && h > 0) setImgAspect(w / h);
+                        }}
+                        onError={() => setImgLoadFailed(true)}
+                        style={{
+                          width: computedImgBox.width,
+                          height: computedImgBox.height,
+                          borderRadius: 10,
+                        }}
+                      />
+                    </Animated.View>
+                  </GestureDetector>
+                  <Text
+                    pointerEvents="none"
+                    style={[styles.zoomHint, { color: theme.textTertiary, fontFamily: SF_FONT.regular }]}
+                  >
+                    Pinch or double-tap to zoom
+                  </Text>
+                </View>
               ) : isPdf && renderedPdf ? (
                 <View style={styles.root}>
                   <ScrollView overScrollMode="never" contentContainerStyle={styles.pdfScroll}>
                     <ExpoImage
-                      source={{ uri: renderedPdf.uri }}
+                      source={{ uri: normalizeFileUri(renderedPdf.uri) ?? renderedPdf.uri }}
                       cachePolicy="memory-disk"
                       contentFit="contain"
                       style={{
@@ -261,7 +397,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
                     />
                   </ScrollView>
                   {pdfPageCount > 1 && (
-                    <Animated.View entering={FadeInDown.springify().damping(24).stiffness(320)} style={[styles.pdfPager, { backgroundColor: theme.sheetCard, borderTopColor: theme.separator }]}>
+                    <Animated.View entering={FadeInDown.duration(200)} style={[styles.pdfPager, { backgroundColor: theme.sheetCard, borderTopColor: theme.separator }]}>
                       <Pressable
                         onPress={() => void goPdfPage(pdfPageIdx - 1)}
                         disabled={pdfPageIdx <= 0}
@@ -345,7 +481,7 @@ const AttachmentViewerModalInner: React.FC<Props> = ({
           onClose={() => setNotice(null)}
           items={[{ id: 'ok', label: 'OK', primary: true, onPress: () => {} }]}
         />
-      </View>
+      </GestureHandlerRootView>
     </IosCardSheet>
   );
 };
@@ -379,7 +515,23 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 8 },
   hint: { fontSize: 13.5, textAlign: 'center' },
-  mediaCenter: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 12 },
+  zoomStage: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    paddingHorizontal: 12,
+    paddingBottom: 26,
+  },
+  zoomTarget: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomHint: {
+    position: 'absolute',
+    bottom: 14,
+    fontSize: 12,
+  },
   pdfScroll: { padding: 12 },
   pdfPager: {
     height: 50,

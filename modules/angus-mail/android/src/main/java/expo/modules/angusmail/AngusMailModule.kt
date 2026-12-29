@@ -1,6 +1,9 @@
 package expo.modules.angusmail
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -39,6 +42,7 @@ import jakarta.mail.internet.MimeBodyPart
 import jakarta.mail.internet.MimeMessage
 import jakarta.mail.internet.MimeMultipart
 import jakarta.mail.internet.MimeUtility
+import jakarta.mail.util.ByteArrayDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +69,9 @@ class AngusMailModule : Module() {
   @Volatile
   private var mailcapInitialized = false
 
+  @Volatile
+  private var pendingSharePayload: Map<String, Any?>? = null
+
   override fun definition() = ModuleDefinition {
     Name("AngusMail")
 
@@ -74,8 +81,39 @@ class AngusMailModule : Module() {
     Events(
       "onIdleNewMail",
       "onIdleFlagsChanged",
-      "onIdleState"
+      "onIdleState",
+      "onShareIntentReceived"
     )
+
+    OnNewIntent { intent ->
+      ioScope.launch {
+        try {
+          val parsed = extractShareIntentPayload(intent)
+          if (parsed != null) {
+            pendingSharePayload = parsed
+            sendEvent("onShareIntentReceived", parsed)
+          }
+        } catch (_: Exception) {}
+      }
+    }
+
+    AsyncFunction("consumePendingShareIntent") { promise: Promise ->
+      launchMailTask(promise) {
+        val cached = pendingSharePayload
+        if (cached != null) {
+          pendingSharePayload = null
+          return@launchMailTask cached
+        }
+        val actIntent = appContext.currentActivity?.intent
+        if (actIntent != null) {
+          val parsed = extractShareIntentPayload(actIntent)
+          if (parsed != null) {
+            return@launchMailTask parsed
+          }
+        }
+        null
+      }
+    }
 
     OnDestroy {
       stopAllIdleSessions()
@@ -852,8 +890,10 @@ class AngusMailModule : Module() {
       put("mail.$proto.timeout", "25000")
       put("mail.$proto.writetimeout", "25000")
       put("mail.$proto.ssl.protocols", "TLSv1.2 TLSv1.3")
+      put("mail.$proto.ssl.checkserveridentity", "true")
       if (proto == "imaps") {
         put("mail.imaps.ssl.enable", "true")
+        put("mail.imaps.ssl.checkserveridentity", "true")
       } else if (security == "starttls") {
         put("mail.imap.starttls.enable", "true")
         put("mail.imap.starttls.required", "true")
@@ -909,8 +949,10 @@ class AngusMailModule : Module() {
       put("mail.$proto.timeout", "30000")
       put("mail.$proto.writetimeout", "30000")
       put("mail.$proto.ssl.protocols", "TLSv1.2 TLSv1.3")
+      put("mail.$proto.ssl.checkserveridentity", "true")
       if (proto == "smtps") {
         put("mail.smtps.ssl.enable", "true")
+        put("mail.smtps.ssl.checkserveridentity", "true")
       } else if (security == "starttls") {
         put("mail.smtp.starttls.enable", "true")
         put("mail.smtp.starttls.required", "true")
@@ -971,21 +1013,109 @@ class AngusMailModule : Module() {
     if (references.isNotBlank()) {
       msg.setHeader("References", references)
     }
+    when (payload.strVal("priority").lowercase()) {
+      "high" -> {
+        msg.setHeader("X-Priority", "1")
+        msg.setHeader("Importance", "high")
+        msg.setHeader("Priority", "urgent")
+      }
+      "low" -> {
+        msg.setHeader("X-Priority", "5")
+        msg.setHeader("Importance", "low")
+        msg.setHeader("Priority", "non-urgent")
+      }
+    }
+    when (payload.strVal("sensitivity").lowercase()) {
+      "personal" -> msg.setHeader("Sensitivity", "Personal")
+      "private" -> msg.setHeader("Sensitivity", "Private")
+      "confidential" -> msg.setHeader("Sensitivity", "Company-Confidential")
+    }
 
     val textBody = payload.strVal("textBody")
-    val htmlBody = payload.strVal("htmlBody")
+    val rawHtmlBody = payload.strVal("htmlBody")
     val attachments = (payload["attachments"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+
+    // Pass 50: Extract embedded data:image/...;base64,... (signature logos) into RFC-2387 multipart/related CID parts!
+    data class InlineCidPart(val cid: String, val mimeType: String, val fileName: String, val bytes: ByteArray)
+    val inlineParts = mutableListOf<InlineCidPart>()
+    val htmlBody = if (rawHtmlBody.contains("data:image/", ignoreCase = true)) {
+      val stamp = System.currentTimeMillis().toString(36)
+      var seq = 0
+      val dataUriRegex = Regex("""(src\s*=\s*["'])data:(image/[a-zA-Z0-9.+-]+);base64,([^"']+)(["'])""", RegexOption.IGNORE_CASE)
+      dataUriRegex.replace(rawHtmlBody) { m ->
+        val prefix = m.groupValues[1]
+        val rawMime = m.groupValues[2].lowercase()
+        val mime = if (rawMime == "image/jpg") "image/jpeg" else rawMime
+        val cleanB64 = m.groupValues[3].replace(Regex("\\s+"), "")
+        val suffix = m.groupValues[4]
+        try {
+          val decoded = Base64.decode(cleanB64, Base64.DEFAULT)
+          if (decoded.isEmpty()) {
+            m.value
+          } else {
+            seq += 1
+            val ext = when {
+              mime.contains("jpeg") -> "jpg"
+              mime.contains("gif") -> "gif"
+              mime.contains("webp") -> "webp"
+              else -> "png"
+            }
+            val cid = "sig_logo_${stamp}_$seq@mymail.local"
+            inlineParts.add(InlineCidPart(cid, mime, "signature_logo_$seq.$ext", decoded))
+            "${prefix}cid:$cid$suffix"
+          }
+        } catch (_: Throwable) {
+          m.value
+        }
+      }
+    } else {
+      rawHtmlBody
+    }
+
+    fun buildHtmlBodyPart(): MimeBodyPart {
+      if (inlineParts.isEmpty()) {
+        return MimeBodyPart().apply { setContent(htmlBody, "text/html; charset=UTF-8") }
+      }
+      val related = MimeMultipart("related")
+      related.addBodyPart(MimeBodyPart().apply { setContent(htmlBody, "text/html; charset=UTF-8") })
+      for (ip in inlineParts) {
+        val imgPart = MimeBodyPart().apply {
+          dataHandler = DataHandler(ByteArrayDataSource(ip.bytes, ip.mimeType))
+          setHeader("Content-Type", "${ip.mimeType}; name=\"${ip.fileName}\"")
+          setHeader("Content-ID", "<${ip.cid}>")
+          setHeader("Content-Transfer-Encoding", "base64")
+          disposition = Part.INLINE
+          fileName = ip.fileName
+        }
+        related.addBodyPart(imgPart)
+      }
+      return MimeBodyPart().apply { setContent(related) }
+    }
 
     if (attachments.isEmpty()) {
       if (htmlBody.isNotBlank() && textBody.isNotBlank()) {
         val alt = MimeMultipart("alternative")
-        val textPart = MimeBodyPart().apply { setText(textBody, "UTF-8", "plain") }
-        val htmlPart = MimeBodyPart().apply { setContent(htmlBody, "text/html; charset=UTF-8") }
-        alt.addBodyPart(textPart)
-        alt.addBodyPart(htmlPart)
+        alt.addBodyPart(MimeBodyPart().apply { setText(textBody, "UTF-8", "plain") })
+        alt.addBodyPart(buildHtmlBodyPart())
         msg.setContent(alt)
       } else if (htmlBody.isNotBlank()) {
-        msg.setContent(htmlBody, "text/html; charset=UTF-8")
+        if (inlineParts.isNotEmpty()) {
+          val related = MimeMultipart("related")
+          related.addBodyPart(MimeBodyPart().apply { setContent(htmlBody, "text/html; charset=UTF-8") })
+          for (ip in inlineParts) {
+            related.addBodyPart(MimeBodyPart().apply {
+              dataHandler = DataHandler(ByteArrayDataSource(ip.bytes, ip.mimeType))
+              setHeader("Content-Type", "${ip.mimeType}; name=\"${ip.fileName}\"")
+              setHeader("Content-ID", "<${ip.cid}>")
+              setHeader("Content-Transfer-Encoding", "base64")
+              disposition = Part.INLINE
+              fileName = ip.fileName
+            })
+          }
+          msg.setContent(related)
+        } else {
+          msg.setContent(htmlBody, "text/html; charset=UTF-8")
+        }
       } else {
         msg.setText(textBody, "UTF-8", "plain")
       }
@@ -995,10 +1125,26 @@ class AngusMailModule : Module() {
       if (htmlBody.isNotBlank() && textBody.isNotBlank()) {
         val alt = MimeMultipart("alternative")
         alt.addBodyPart(MimeBodyPart().apply { setText(textBody, "UTF-8", "plain") })
-        alt.addBodyPart(MimeBodyPart().apply { setContent(htmlBody, "text/html; charset=UTF-8") })
+        alt.addBodyPart(buildHtmlBodyPart())
         bodyContainer.setContent(alt)
       } else if (htmlBody.isNotBlank()) {
-        bodyContainer.setContent(htmlBody, "text/html; charset=UTF-8")
+        if (inlineParts.isNotEmpty()) {
+          val related = MimeMultipart("related")
+          related.addBodyPart(MimeBodyPart().apply { setContent(htmlBody, "text/html; charset=UTF-8") })
+          for (ip in inlineParts) {
+            related.addBodyPart(MimeBodyPart().apply {
+              dataHandler = DataHandler(ByteArrayDataSource(ip.bytes, ip.mimeType))
+              setHeader("Content-Type", "${ip.mimeType}; name=\"${ip.fileName}\"")
+              setHeader("Content-ID", "<${ip.cid}>")
+              setHeader("Content-Transfer-Encoding", "base64")
+              disposition = Part.INLINE
+              fileName = ip.fileName
+            })
+          }
+          bodyContainer.setContent(related)
+        } else {
+          bodyContainer.setContent(htmlBody, "text/html; charset=UTF-8")
+        }
       } else {
         bodyContainer.setText(textBody, "UTF-8", "plain")
       }
@@ -1302,6 +1448,123 @@ class AngusMailModule : Module() {
       }
       return baos.toByteArray()
     }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun extractShareIntentPayload(intent: Intent): Map<String, Any?>? {
+    val action = intent.action ?: return null
+    if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+    if (intent.getBooleanExtra("_my_mail_share_consumed", false)) return null
+    intent.putExtra("_my_mail_share_consumed", true)
+
+    val ctx = appContext.reactContext ?: appContext.currentActivity?.applicationContext ?: return null
+    val cr = ctx.contentResolver
+
+    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
+    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+      ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+      ?: ""
+    val toList = intent.getStringArrayExtra(Intent.EXTRA_EMAIL)
+      ?.map { it.trim() }
+      ?.filter { it.isNotBlank() }
+      ?: emptyList()
+
+    val uris = mutableListOf<Uri>()
+    if (action == Intent.ACTION_SEND) {
+      intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
+    } else {
+      intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { list ->
+        for (u in list) {
+          if (u != null) uris.add(u)
+        }
+      }
+    }
+    if (uris.isEmpty()) {
+      val clip = intent.clipData
+      if (clip != null) {
+        for (i in 0 until clip.itemCount) {
+          clip.getItemAt(i)?.uri?.let { uris.add(it) }
+        }
+      }
+    }
+
+    val cacheDir = File(ctx.cacheDir, "shared_imports")
+    if (!cacheDir.exists()) cacheDir.mkdirs()
+    val pruneCutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+    cacheDir.listFiles()?.forEach { old ->
+      if (old.isFile && old.lastModified() < pruneCutoff) {
+        try { old.delete() } catch (_: Exception) {}
+      }
+    }
+
+    val maxFiles = 15
+    val maxSingleBytes = 25L * 1024L * 1024L
+    val maxTotalBytes = 40L * 1024L * 1024L
+    var totalCopiedBytes = 0L
+
+    val files = mutableListOf<Map<String, Any?>>()
+    for ((idx, uri) in uris.take(maxFiles).withIndex()) {
+      if (totalCopiedBytes >= maxTotalBytes) break
+      try {
+        var displayName = ""
+        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+          if (c.moveToFirst()) {
+            val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: ""
+          }
+        }
+        val detectedMime = cr.getType(uri)
+          ?: intent.type?.takeIf { it.isNotBlank() && it != "*/*" }
+          ?: "application/octet-stream"
+        val guessedExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(detectedMime) ?: "bin"
+        val rawName = displayName.ifBlank { "shared_${idx + 1}.$guessedExt" }
+        val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val outFile = File(cacheDir, "${System.currentTimeMillis()}_${idx}_$safeName")
+
+        var copiedBytes = 0L
+        cr.openInputStream(uri)?.use { input ->
+          FileOutputStream(outFile).use { output ->
+            val buf = ByteArray(16384)
+            while (true) {
+              val read = input.read(buf)
+              if (read == -1) break
+              if (copiedBytes + read > maxSingleBytes || totalCopiedBytes + copiedBytes + read > maxTotalBytes) {
+                copiedBytes = -1L
+                break
+              }
+              output.write(buf, 0, read)
+              copiedBytes += read
+            }
+          }
+        }
+        if (copiedBytes < 0L) {
+          try { outFile.delete() } catch (_: Exception) {}
+        } else if (outFile.exists() && copiedBytes > 0L) {
+          totalCopiedBytes += copiedBytes
+          files.add(
+            mapOf(
+              "uri" to "file://${outFile.absolutePath}",
+              "fileName" to rawName,
+              "mimeType" to detectedMime,
+              "sizeBytes" to copiedBytes
+            )
+          )
+        }
+      } catch (_: Exception) {
+        // Skip unreadable URI cleanly
+      }
+    }
+
+    if (subject.isBlank() && text.isBlank() && toList.isEmpty() && files.isEmpty()) {
+      return null
+    }
+
+    return mapOf(
+      "subject" to subject,
+      "text" to text,
+      "to" to toList,
+      "files" to files
+    )
   }
 
   private fun safeClose(folder: Folder?, expunge: Boolean = false) {

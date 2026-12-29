@@ -60,7 +60,9 @@ export function getMailProviderPresets(): MailProviderPreset[] {
       defaultEwsUrl: 'https://outlook.office365.com/EWS/Exchange.asmx',
       appPasswordUrl: 'https://account.live.com/proofs/manage/additional',
       quickSteps:
-        'Enter your Microsoft/Outlook email & password (or App Password if 2FA is on). Supports both personal Outlook and work Microsoft 365.',
+        hasBuiltInMicrosoftOAuth()
+        ? 'Tap Sign In to authenticate securely with Microsoft OAuth 2.0 (Outlook.com, Hotmail & Microsoft 365).'
+        : 'Microsoft disabled basic IMAP passwords on Outlook.com. Open Server & Protocol Options -> Microsoft OAuth (Azure Client ID), or use Exchange EWS for corporate servers.',
     },
     {
       id: 'exchange_ews',
@@ -186,18 +188,6 @@ export function suggestHostsFromEmail(email: string): {
   }
   if (domain === 'zoho.in' || domain === 'zohomail.in') {
     return { imapHost: 'imap.zoho.in', smtpHost: 'smtp.zoho.in', ewsUrl: '' };
-  }
-  if (
-    domain === 'shriramfinance.me' ||
-    domain === 'shriramfinance.in' ||
-    domain === 'shriramgi.com' ||
-    domain === 'shriram.com'
-  ) {
-    return {
-      imapHost: 'shriramfinance.icewarpcloud.in',
-      smtpHost: 'shriramfinance.icewarpcloud.in',
-      ewsUrl: '',
-    };
   }
   if (domain.includes('.')) {
     return {

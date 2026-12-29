@@ -72,6 +72,27 @@ interface GithubReleasePayload {
   assets?: GithubAsset[];
 }
 
+const ALLOWED_APK_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+
+function isTrustedGithubApkUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (!ALLOWED_APK_HOSTS.has(host)) return false;
+    if (host === 'github.com' && !u.pathname.startsWith(`/${GITHUB_UPDATE_REPO}/releases/download/`)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function mapGithubRelease(raw: GithubReleasePayload): AppReleaseInfo | null {
   const tagName = (raw.tag_name ?? '').trim();
   if (!tagName || raw.draft) return null;
@@ -81,7 +102,7 @@ function mapGithubRelease(raw: GithubReleasePayload): AppReleaseInfo | null {
     assets.find((a) => (a.browser_download_url ?? '').toLowerCase().includes('.apk')) ??
     null;
 
-  if (!apkAsset?.browser_download_url) return null;
+  if (!apkAsset?.browser_download_url || !isTrustedGithubApkUrl(apkAsset.browser_download_url)) return null;
 
   const cleanVersion = tagName.replace(/^v/i, '');
   const notesRaw = (raw.body ?? '')
@@ -131,11 +152,14 @@ export async function checkForGithubAppUpdate(timeoutMs = 8000): Promise<UpdateC
         rawRelease = arr.find((r) => !r.draft && (r.assets ?? []).some((a) => (a.name ?? '').toLowerCase().endsWith('.apk'))) ?? null;
       }
     } else {
+      if (latestRes.status === 403 || latestRes.status === 429) {
+        await markBackgroundUpdateChecked().catch(() => {});
+      }
       return {
         currentVersion,
         hasUpdate: false,
         release: null,
-        error: `Update server returned HTTP ${latestRes.status}`,
+        error: latestRes.status === 403 ? 'GitHub API rate limit reached — please retry later.' : `Update server returned HTTP ${latestRes.status}`,
       };
     }
 
@@ -207,6 +231,9 @@ export async function downloadReleaseApkInApp(
   release: AppReleaseInfo,
   onProgress?: (p: ApkDownloadProgress) => void
 ): Promise<string> {
+  if (!isTrustedGithubApkUrl(release.apkDownloadUrl)) {
+    throw new Error('Blocked untrusted APK download URL.');
+  }
   const root = FileSystem.cacheDirectory || FileSystem.documentDirectory;
   if (!root) {
     throw new Error('Local storage directory unavailable.');

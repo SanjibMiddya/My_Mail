@@ -316,7 +316,7 @@ const APPLE_PROVIDER_ORDER: ReadonlyArray<
 function isLikelyIceWarpEmail(addr: string): boolean {
   const domain = addr.split('@')[1]?.trim().toLowerCase() ?? '';
   if (!domain) return false;
-  if (domain.includes('icewarp') || domain.includes('shriramfinance') || domain.includes('rediffmailpro')) {
+  if (domain.includes('icewarp') || domain.includes('rediffmailpro')) {
     return true;
   }
   return false;
@@ -385,7 +385,7 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
     setEwsUrl(p.defaultEwsUrl);
     if (keepEmail && email.includes('@')) {
       const auto = suggestHostsFromEmail(email);
-      if (p.id === 'custom' && auto.imapHost) {
+      if ((p.id === 'custom' || p.id === 'zoho') && auto.imapHost) {
         setImapHost(auto.imapHost);
         setSmtpHost(auto.smtpHost);
       } else if (p.id === 'exchange_ews' && auto.ewsUrl) {
@@ -623,6 +623,18 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
                 </Text>
               </Pressable>
             </View>
+
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void WebBrowser.openBrowserAsync('https://github.com/SanjibMiddya/My_Mail/blob/main/SECURITY.md').catch(() => {});
+              }}
+              style={{ marginTop: 28, paddingVertical: 6 }}
+            >
+              <Text style={{ fontSize: 12, color: theme.textTertiary, textAlign: 'center' }}>
+                Credentials stay encrypted on-device · Privacy & Security Policy
+              </Text>
+            </Pressable>
           </Animated.View>
         )}
 

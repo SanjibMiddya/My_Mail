@@ -1,4 +1,5 @@
 import * as Crypto from 'expo-crypto';
+import { dismissSyncHyperIsland, showSyncHyperIsland } from '../../modules/liquid-glass';
 import {
   addIdleFlagsChangedListener,
   addIdleNewMailListener,
@@ -19,6 +20,7 @@ import {
   getRecentUidsForFolder,
   listAccounts,
   listAllAttachmentsForMessage,
+  listFoldersByAccount,
   resetFolderCache,
   saveMessageBodyCache,
   setMessageSeenLocal,
@@ -100,6 +102,8 @@ export function pickNextAccountColor(existingCount: number): string {
   return ACCOUNT_COLORS[existingCount % ACCOUNT_COLORS.length] ?? '#0A84FF';
 }
 
+const inFlightOAuthRefresh = new Map<string, Promise<string>>();
+
 export async function resolveActiveSecret(account: MailAccount): Promise<string> {
   const stored = await getAccountSecret(account.id);
   if (!stored) {
@@ -107,21 +111,37 @@ export async function resolveActiveSecret(account: MailAccount): Promise<string>
   }
 
   if (account.authType === 'oauth2') {
-    const expired = stored.expiresAt !== undefined && Date.now() >= stored.expiresAt;
+    const expired = stored.expiresAt !== undefined && Date.now() >= stored.expiresAt - 90_000;
     if (expired && stored.refreshToken && stored.oauthClientId) {
-      const refreshed = await refreshOAuthAccessToken({
-        provider: account.provider,
-        clientId: stored.oauthClientId,
-        refreshToken: stored.refreshToken,
-        tenantId: stored.tenantId,
-      });
-      await saveAccountSecret(account.id, {
-        ...stored,
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken ?? stored.refreshToken,
-        expiresAt: refreshed.expiresAt,
-      });
-      return refreshed.accessToken;
+      const existing = inFlightOAuthRefresh.get(account.id);
+      if (existing) return existing;
+      const refreshTask = (async () => {
+        const latest = (await getAccountSecret(account.id)) ?? stored;
+        if (latest.expiresAt !== undefined && Date.now() < latest.expiresAt - 90_000 && latest.accessToken) {
+          return latest.accessToken;
+        }
+        const refreshed = await refreshOAuthAccessToken({
+          provider: account.provider,
+          clientId: latest.oauthClientId ?? stored.oauthClientId!,
+          refreshToken: latest.refreshToken ?? stored.refreshToken!,
+          tenantId: latest.tenantId ?? stored.tenantId,
+        });
+        await saveAccountSecret(account.id, {
+          ...latest,
+          accessToken: refreshed.accessToken,
+          refreshToken: refreshed.refreshToken ?? latest.refreshToken,
+          expiresAt: refreshed.expiresAt,
+        });
+        return refreshed.accessToken;
+      })();
+      inFlightOAuthRefresh.set(account.id, refreshTask);
+      try {
+        return await refreshTask;
+      } finally {
+        if (inFlightOAuthRefresh.get(account.id) === refreshTask) {
+          inFlightOAuthRefresh.delete(account.id);
+        }
+      }
     }
     if (!stored.accessToken) {
       throw new Error(`OAuth access token missing for ${account.email}.`);
@@ -679,6 +699,74 @@ export async function syncFolderIncremental(
   };
 }
 
+let folderSyncedListener: ((accountId: string, folderName: string) => void) | null = null;
+
+export function setOnFolderSyncedListener(
+  cb: ((accountId: string, folderName: string) => void) | null
+): void {
+  folderSyncedListener = cb;
+}
+
+const activeAccountFolderBackfills = new Set<string>();
+
+export async function syncAllFoldersForAccount(
+  accountId: string,
+  opts?: {
+    limit?: number;
+    forceBackfill?: boolean;
+    syncWindowDays?: SyncWindowDaysOption;
+  }
+): Promise<void> {
+  if (activeAccountFolderBackfills.has(accountId) && !opts?.forceBackfill) return;
+  activeAccountFolderBackfills.add(accountId);
+  try {
+    await withTimeout(syncAccountFolders(accountId), 18_000, `${accountId} folders`).catch(() => {});
+    const allFolders = await listFoldersByAccount(accountId);
+    const specialPriority: Record<string, number> = {
+      sent: 1,
+      drafts: 2,
+      trash: 3,
+      archive: 4,
+      junk: 5,
+    };
+    const targets = allFolders
+      .filter(
+        (f) =>
+          f.holdsMessages &&
+          f.fullName.toUpperCase() !== 'INBOX' &&
+          f.specialUse !== 'inbox' &&
+          f.specialUse !== 'all'
+      )
+      .sort(
+        (a, b) =>
+          (specialPriority[a.specialUse] ?? 10) - (specialPriority[b.specialUse] ?? 10)
+      );
+
+    const showLiveProgress = Boolean(opts?.forceBackfill && targets.length > 0);
+    for (let idx = 0; idx < targets.length; idx++) {
+      const folder = targets[idx]!;
+      if (showLiveProgress) {
+        const pct = Math.max(8, Math.round((idx / targets.length) * 100));
+        showSyncHyperIsland(folder.name || folder.fullName, pct);
+      }
+      try {
+        const summary = await syncFolderIncremental(accountId, folder.fullName, opts?.limit, opts);
+        if (summary.newMessages > 0 || opts?.forceBackfill) {
+          folderSyncedListener?.(accountId, folder.fullName);
+        }
+      } catch {
+        // Non-fatal per-folder error; continue remaining folders
+      }
+    }
+    if (showLiveProgress) {
+      showSyncHyperIsland('All Folders', 100);
+      setTimeout(() => dismissSyncHyperIsland(), 1000);
+    }
+  } finally {
+    activeAccountFolderBackfills.delete(accountId);
+  }
+}
+
 export async function syncAllAccounts(opts?: {
   limit?: number;
   forceBackfill?: boolean;
@@ -689,16 +777,16 @@ export async function syncAllAccounts(opts?: {
 
   const settled = await Promise.allSettled(
     accounts.map(async (acc) => {
-      // 1) Sync INBOX FIRST so latest Gmail/Work emails arrive immediately!
+      // Phase 1: Sync INBOX FIRST so latest Gmail/Work emails arrive immediately!
       const inboxSummary = await syncFolderIncremental(acc.id, 'INBOX', opts?.limit, opts);
       return inboxSummary;
     })
   );
 
-  // 2) Refresh folder trees sequentially AFTER INBOX commits (zero DB lock contention!)
+  // Phase 2: Sync Sent, Drafts, Trash, Archive, Junk & Custom folders sequentially using the SAME syncWindowDays!
   void (async () => {
     for (const acc of accounts) {
-      await withTimeout(syncAccountFolders(acc.id), 18_000, `${acc.email} folders`).catch(() => {});
+      await syncAllFoldersForAccount(acc.id, opts).catch(() => {});
     }
   })();
 
@@ -718,12 +806,42 @@ export async function syncAllAccounts(opts?: {
 
 export async function syncSentFolderAfterDispatch(accountId: string): Promise<void> {
   try {
-    const sent = await findSpecialFolder(accountId, 'sent');
-    if (sent) {
-      await syncFolderIncremental(accountId, sent.fullName, 25);
+    let sent = await findSpecialFolder(accountId, 'sent');
+    if (!sent) {
+      await syncAccountFolders(accountId).catch(() => {});
+      sent = await findSpecialFolder(accountId, 'sent');
+    }
+    if (!sent) return;
+    const sentName = sent.fullName;
+    // Brief delay so SMTP server / IMAP APPEND finishes indexing in Sent
+    await new Promise((r) => setTimeout(r, 900));
+    const first = await syncFolderIncremental(accountId, sentName, 30);
+    folderSyncedListener?.(accountId, sentName);
+
+    // Follow-up reconcile for slower servers (Gmail / IceWarp / RediffmailPro) if Sent hadn't indexed yet!
+    if (first.newMessages === 0) {
+      setTimeout(() => {
+        void syncFolderIncremental(accountId, sentName, 30)
+          .then(() => {
+            folderSyncedListener?.(accountId, sentName);
+          })
+          .catch(() => {});
+      }, 3500);
     }
   } catch {
     // Non-fatal background refresh of Sent folder
+  }
+}
+
+export async function syncDraftsFolderAfterSave(accountId: string): Promise<void> {
+  try {
+    const drafts = await findSpecialFolder(accountId, 'drafts');
+    if (!drafts) return;
+    await new Promise((r) => setTimeout(r, 700));
+    await syncFolderIncremental(accountId, drafts.fullName, 25);
+    folderSyncedListener?.(accountId, drafts.fullName);
+  } catch {
+    // Non-fatal background refresh of Drafts folder
   }
 }
 

@@ -1,3 +1,4 @@
+import { isSafeExternalUrl } from '../utils/htmlSanitizer';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SfMailIcon } from './SfMailIcons';
@@ -314,7 +315,9 @@ const ContactCardSheetModalInner: React.FC<Props> = ({
   const handleOpenUrl = (rawUrl: string) => {
     void Haptics.selectionAsync();
     const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
-    void Linking.openURL(url).catch(() => {});
+    if (isSafeExternalUrl(url, { allowHttp: true, allowMailtoTel: true, blockPrivateIps: true })) {
+      void Linking.openURL(url).catch(() => {});
+    }
   };
 
   const isBrandApp = activePoster?.kind === 'brand_app';

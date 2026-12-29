@@ -340,12 +340,18 @@ export async function sendGmailApiEmail(
     subject: string;
     textBody: string;
     htmlBody?: string;
+    inlineImages?: Array<{ contentId: string; fileName: string; mimeType: string; base64: string }>;
     attachments?: Array<{ fileName: string; mimeType: string; base64: string }>;
+    priority?: 'high' | 'normal' | 'low';
+    sensitivity?: 'normal' | 'personal' | 'private' | 'confidential';
   }
 ): Promise<{ messageId: string }> {
   const atts = payload.attachments ?? [];
-  const mixedBoundary = `mymail_mix_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const altBoundary = `mymail_alt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const inlineImgs = payload.inlineImages ?? [];
+  const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const mixedBoundary = `mymail_mix_${uid}`;
+  const relBoundary = `mymail_rel_${uid}`;
+  const altBoundary = `mymail_alt_${uid}`;
   const hasHtml = Boolean(payload.htmlBody && payload.htmlBody.trim());
 
   const headers = [
@@ -353,12 +359,63 @@ export async function sendGmailApiEmail(
     ...(payload.cc?.length ? [`Cc: ${payload.cc.join(', ')}`] : []),
     ...(payload.bcc?.length ? [`Bcc: ${payload.bcc.join(', ')}`] : []),
     `Subject: ${payload.subject}`,
+    ...(payload.priority === 'high'
+      ? ['X-Priority: 1', 'Importance: high', 'Priority: urgent']
+      : payload.priority === 'low'
+        ? ['X-Priority: 5', 'Importance: low', 'Priority: non-urgent']
+        : []),
+    ...(payload.sensitivity === 'personal'
+      ? ['Sensitivity: Personal']
+      : payload.sensitivity === 'private'
+        ? ['Sensitivity: Private']
+        : payload.sensitivity === 'confidential'
+          ? ['Sensitivity: Company-Confidential']
+          : []),
     'MIME-Version: 1.0',
   ];
+
+  // Build HTML section: `multipart/related` when inline CID images exist, else plain `text/html`
+  const buildHtmlSection = (): { contentTypeHeader: string; body: string } => {
+    if (inlineImgs.length === 0) {
+      return {
+        contentTypeHeader: 'Content-Type: text/html; charset="UTF-8"',
+        body: payload.htmlBody ?? '',
+      };
+    }
+    const relParts: string[] = [
+      [
+        `--${relBoundary}`,
+        'Content-Type: text/html; charset="UTF-8"',
+        '',
+        payload.htmlBody ?? '',
+      ].join('\r\n'),
+    ];
+    for (const img of inlineImgs) {
+      const safeName = img.fileName.replace(/["\r\n]/g, '_');
+      const wrappedB64 = img.base64.replace(/\s+/g, '').replace(/.{1,76}/g, '$&\r\n').trim();
+      relParts.push(
+        [
+          `--${relBoundary}`,
+          `Content-Type: ${img.mimeType || 'image/png'}; name="${safeName}"`,
+          `Content-Disposition: inline; filename="${safeName}"`,
+          `Content-ID: <${img.contentId}>`,
+          'Content-Transfer-Encoding: base64',
+          '',
+          wrappedB64,
+        ].join('\r\n')
+      );
+    }
+    relParts.push(`--${relBoundary}--`);
+    return {
+      contentTypeHeader: `Content-Type: multipart/related; boundary="${relBoundary}"`,
+      body: relParts.join('\r\n'),
+    };
+  };
 
   let mimeBody = '';
   if (atts.length === 0) {
     if (hasHtml) {
+      const htmlSec = buildHtmlSection();
       headers.push(`Content-Type: multipart/alternative; boundary="${altBoundary}"`);
       mimeBody = [
         `--${altBoundary}`,
@@ -366,9 +423,9 @@ export async function sendGmailApiEmail(
         '',
         payload.textBody,
         `--${altBoundary}`,
-        'Content-Type: text/html; charset="UTF-8"',
+        htmlSec.contentTypeHeader,
         '',
-        payload.htmlBody ?? '',
+        htmlSec.body,
         `--${altBoundary}--`,
       ].join('\r\n');
     } else {
@@ -379,6 +436,7 @@ export async function sendGmailApiEmail(
     headers.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`);
     const parts: string[] = [];
     if (hasHtml) {
+      const htmlSec = buildHtmlSection();
       parts.push(
         [
           `--${mixedBoundary}`,
@@ -389,9 +447,9 @@ export async function sendGmailApiEmail(
           '',
           payload.textBody,
           `--${altBoundary}`,
-          'Content-Type: text/html; charset="UTF-8"',
+          htmlSec.contentTypeHeader,
           '',
-          payload.htmlBody ?? '',
+          htmlSec.body,
           `--${altBoundary}--`,
         ].join('\r\n')
       );
@@ -407,7 +465,7 @@ export async function sendGmailApiEmail(
     }
     for (const att of atts) {
       const safeName = att.fileName.replace(/["\r\n]/g, '_');
-      const wrappedB64 = att.base64.replace(/.{1,76}/g, '$&\r\n').trim();
+      const wrappedB64 = att.base64.replace(/\s+/g, '').replace(/.{1,76}/g, '$&\r\n').trim();
       parts.push(
         [
           `--${mixedBoundary}`,
@@ -430,4 +488,3 @@ export async function sendGmailApiEmail(
   });
   return { messageId: res.id };
 }
-

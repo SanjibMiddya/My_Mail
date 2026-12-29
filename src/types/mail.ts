@@ -236,6 +236,8 @@ export interface NormalizedMessageBody {
 }
 
 export type ComposeMode = 'new' | 'reply' | 'reply_all' | 'forward';
+export type MailPriorityLevel = 'high' | 'normal' | 'low';
+export type MailSensitivityLevel = 'normal' | 'personal' | 'private' | 'confidential';
 export type ImageResizePreset = 'small' | 'medium' | 'large' | 'actual';
 
 export interface ComposeAttachment {
@@ -261,6 +263,8 @@ export interface ComposeDraft {
   inReplyTo: string;
   referencesHdr: string;
   attachments: ComposeAttachment[];
+  priority?: MailPriorityLevel;
+  sensitivity?: MailSensitivityLevel;
   updatedAt: number;
 }
 
@@ -277,6 +281,8 @@ export interface OutboxQueueItem {
   inReplyTo: string;
   referencesHdr: string;
   scheduledAt: number | null;
+  priority?: MailPriorityLevel;
+  sensitivity?: MailSensitivityLevel;
   status: 'pending' | 'scheduled' | 'sending' | 'failed';
   retryCount: number;
   lastError: string | null;

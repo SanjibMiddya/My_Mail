@@ -27,10 +27,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
       - name: Setup Java 17
@@ -40,7 +40,7 @@ jobs:
           java-version: '17'
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci
 
       - name: TypeScript Verification
         run: npx tsc --noEmit
@@ -57,6 +57,12 @@ jobs:
           echo "apk_name=MyMail-${TAG}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Expo Prebuild (Android)
+        env:
+          APP_ENV: production
+          EXPO_NO_TELEMETRY: '1'
+          EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID }}
+          EXPO_PUBLIC_MS_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_MS_CLIENT_ID }}
+          EXPO_PUBLIC_MS_TENANT_ID: ${{ secrets.EXPO_PUBLIC_MS_TENANT_ID }}
         run: npx expo prebuild --platform android --clean --non-interactive
 
       - name: Configure Release Signing (optional Secrets)
@@ -85,13 +91,24 @@ jobs:
           '''
           if "signingConfigs {" in txt and "release {" not in txt.split("signingConfigs {")[1].split("buildTypes {")[0]:
               txt = txt.replace("signingConfigs {", "signingConfigs {" + signing_block, 1)
-              txt = txt.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
+              import re as _re
+              txt = _re.sub(
+                  r"(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug",
+                  r"\1signingConfig signingConfigs.release",
+                  txt,
+                  count=1,
+              )
               p.write_text(txt, encoding="utf-8")
           PY
 
       - name: Build Android Release APK
         env:
+          APP_ENV: production
           GRADLE_OPTS: "-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+          EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID }}
+          EXPO_PUBLIC_MS_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_MS_CLIENT_ID }}
+          EXPO_PUBLIC_MS_TENANT_ID: ${{ secrets.EXPO_PUBLIC_MS_TENANT_ID }}
         run: |
           cd android
           chmod +x gradlew
@@ -105,6 +122,8 @@ jobs:
             exit 1
           fi
           cp "$APK_SRC" "${{ steps.meta.outputs.apk_name }}"
+          sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256"
+          cat "${{ steps.meta.outputs.apk_name }}.sha256"
           ls -lh "${{ steps.meta.outputs.apk_name }}"
 
       - name: Publish GitHub Release
@@ -116,3 +135,4 @@ jobs:
           generate_release_notes: true
           files: |
             ${{ steps.meta.outputs.apk_name }}
+            ${{ steps.meta.outputs.apk_name }}.sha256

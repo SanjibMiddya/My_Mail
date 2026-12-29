@@ -1,6 +1,10 @@
+import { getAngusMailModule, isAngusMailNativeAvailable } from '../../modules/angus-mail';
+import { hydrateGlassStyleFromDb } from '../theme/glassPreset';
+import { formatDateTimeFull, hydrateTimeFormatFromDb } from '../utils/timeFormat';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Appearance,
   AppState,
   BackHandler,
   useWindowDimensions,
@@ -21,9 +25,12 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  Easing,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { dismissUndoSendHyperIsland, showUndoSendHyperIsland } from '../../modules/liquid-glass';
 import { AppLockOverlay } from '../components/AppLockOverlay';
 import { AppUpdateGlassModal } from '../components/AppUpdateGlassModal';
 import { DraftCardDeckModal } from '../components/DraftCardDeckModal';
@@ -84,18 +91,65 @@ import { ThreadReaderModal } from './ThreadReaderModal';
 
 const IOS_NAV_SPRING = { damping: 26, stiffness: 360, mass: 0.85 } as const;
 
+function useKeepMounted(active: boolean, delayMs = 260): boolean {
+  const [keep, setKeep] = useState(active);
+  useEffect(() => {
+    if (active) {
+      setKeep(true);
+      return undefined;
+    }
+    const t = setTimeout(() => setKeep(false), delayMs);
+    return () => clearTimeout(t);
+  }, [active, delayMs]);
+  return active || keep;
+}
+
 export const AppleMailApp: React.FC = () => {
   const insets = useSafeAreaInsets();
   const winDims = useWindowDimensions();
   const screenW = winDims.width;
-  const systemScheme = useColorScheme();
+  const hookSystemScheme = useColorScheme();
+  const [liveSystemScheme, setLiveSystemScheme] = useState<MailThemeMode>(() => {
+    const initial = Appearance.getColorScheme() ?? hookSystemScheme;
+    return initial === 'dark' ? 'dark' : 'light';
+  });
+  const lastSystemSchemeRef = useRef<MailThemeMode>(liveSystemScheme);
   const [overrideMode, setOverrideMode] = useState<MailThemeMode | null>(null);
+
+  const syncSystemScheme = useCallback((rawScheme: string | null | undefined) => {
+    if (rawScheme !== 'light' && rawScheme !== 'dark') return;
+    if (rawScheme !== lastSystemSchemeRef.current) {
+      lastSystemSchemeRef.current = rawScheme;
+      setLiveSystemScheme(rawScheme);
+      // Phone system theme changed -> immediately sync app & clear any old manual override!
+      setOverrideMode(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncSystemScheme(hookSystemScheme);
+  }, [hookSystemScheme, syncSystemScheme]);
+
+  useEffect(() => {
+    syncSystemScheme(Appearance.getColorScheme());
+    const t = setTimeout(() => syncSystemScheme(Appearance.getColorScheme()), 160);
+    const sub = Appearance.addChangeListener(({ colorScheme }) => {
+      syncSystemScheme(colorScheme);
+    });
+    return () => {
+      clearTimeout(t);
+      sub.remove();
+    };
+  }, [syncSystemScheme]);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxEverMounted, setInboxEverMounted] = useState(false);
   const [bootResolved, setBootResolved] = useState(false);
+  const launchOpacity = useSharedValue(0);
   const [avatarCacheReady, setAvatarCacheReady] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const renderAddAccountSheet = useKeepMounted(showAddAccount, 270);
   const [showSettings, setShowSettings] = useState(false);
+  const renderSettingsSheet = useKeepMounted(showSettings, 270);
   const [settingsRoute, setSettingsRoute] = useState<SettingsRoute>('root');
   const [settingsAccountId, setSettingsAccountId] = useState<string | null>(null);
 
@@ -127,6 +181,7 @@ export const AppleMailApp: React.FC = () => {
   // Multi-Draft Stack + Minimizable Sheet
   const [openDrafts, setOpenDrafts] = useState<ComposeDraft[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+  const renderComposeSheet = useKeepMounted(activeDraftId !== null, 270);
   const [showDraftStackPicker, setShowDraftStackPicker] = useState(false);
   const [readerListIds, setReaderListIds] = useState<string[]>([]);
 
@@ -135,9 +190,12 @@ export const AppleMailApp: React.FC = () => {
   const [undoRemainingSec, setUndoRemainingSec] = useState(0);
   const undoTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const activeMode: MailThemeMode =
-    overrideMode ?? (systemScheme === 'light' ? 'light' : 'dark');
+  const activeMode: MailThemeMode = overrideMode ?? liveSystemScheme;
   const isDark = activeMode === 'dark';
+  const handleToggleTheme = useCallback(() => {
+    const nextMode: MailThemeMode = isDark ? 'light' : 'dark';
+    setOverrideMode(nextMode === liveSystemScheme ? null : nextMode);
+  }, [isDark, liveSystemScheme]);
   const theme = APPLE_MAIL_THEMES[activeMode];
 
   const {
@@ -331,18 +389,23 @@ export const AppleMailApp: React.FC = () => {
 
   const minimizedDraftBarH = Math.max(insets.bottom, 10) + 46;
 
+  const launchRevealStyle = useAnimatedStyle(() => ({
+    opacity: launchOpacity.value,
+  }), []);
+
   const rootCardRecessionStyle = useAnimatedStyle(() => {
     const topRadius = interpolate(sheetRecession.value, [0, 1], [0, 26], Extrapolation.CLAMP);
     const botRadius = Math.max(
       topRadius,
-      interpolate(draftDockProgress.value, [0, 1], [0, 26], Extrapolation.CLAMP)
+      interpolate(draftDockProgress.value, [0, 1], [0, 20], Extrapolation.CLAMP)
     );
-    const activeElevation = Math.max(sheetRecession.value, draftDockProgress.value);
+    // Border & dim haze apply ONLY when a modal card sheet recedes the stage — NEVER for minimized draft bar!
+    const sheetActive = sheetRecession.value > 0.02;
     return {
       marginBottom: interpolate(
         draftDockProgress.value,
         [0, 1],
-        [0, minimizedDraftBarH + 10],
+        [0, minimizedDraftBarH + 8],
         Extrapolation.CLAMP
       ),
       transform: [
@@ -362,17 +425,14 @@ export const AppleMailApp: React.FC = () => {
       borderTopRightRadius: topRadius,
       borderBottomLeftRadius: botRadius,
       borderBottomRightRadius: botRadius,
-      borderWidth: activeElevation > 0.02 ? 1 : 0,
+      borderWidth: sheetActive ? 1 : 0,
       borderColor: isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.08)',
     };
   });
 
-  const stageElevationTintStyle = useAnimatedStyle(() => {
-    const activeElevation = Math.max(sheetRecession.value, draftDockProgress.value);
-    return {
-      opacity: isDark ? interpolate(activeElevation, [0, 1], [0, 0.055], Extrapolation.CLAMP) : 0,
-    };
-  });
+  const stageElevationTintStyle = useAnimatedStyle(() => ({
+    opacity: isDark ? interpolate(sheetRecession.value, [0, 1], [0, 0.055], Extrapolation.CLAMP) : 0,
+  }));
 
   const minimizedDockAnimStyle = useAnimatedStyle(() => ({
     opacity: interpolate(draftDockProgress.value, [0, 0.45, 1], [0, 0.85, 1], Extrapolation.CLAMP),
@@ -401,10 +461,21 @@ export const AppleMailApp: React.FC = () => {
   }, [initialized, avatarCacheReady, bootResolved, accounts.length, navProgress]);
 
   useEffect(() => {
+    if (initialized && bootResolved) {
+      launchOpacity.value = withTiming(1, {
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+      });
+    }
+  }, [initialized, bootResolved, launchOpacity]);
+
+  useEffect(() => {
     void (async () => {
       try {
         // Hydrate SQLite avatar disk cache + winners immediately (0ms blocking delay!) and sync device contacts in background
         void syncDeviceContactsCache().catch(() => {});
+        void hydrateTimeFormatFromDb().catch(() => {});
+        void hydrateGlassStyleFromDb().catch(() => {});
         await Promise.all([
           hydrateAvatarCachesFromDb()
             .catch(() => {})
@@ -453,6 +524,8 @@ export const AppleMailApp: React.FC = () => {
           backgroundedAtRef.current = Date.now();
         }
       } else if (nextState === 'active') {
+        syncSystemScheme(Appearance.getColorScheme());
+        setTimeout(() => syncSystemScheme(Appearance.getColorScheme()), 180);
         const elapsedSec =
           backgroundedAtRef.current !== null
             ? (Date.now() - backgroundedAtRef.current) / 1000
@@ -473,7 +546,7 @@ export const AppleMailApp: React.FC = () => {
       }
     });
     return () => sub.remove();
-  }, [settings.biometricLockEnabled, settings.pinLockEnabled, settings.lockTimeoutSeconds, resumeForegroundSync]);
+  }, [settings.biometricLockEnabled, settings.pinLockEnabled, settings.lockTimeoutSeconds, resumeForegroundSync, syncSystemScheme]);
 
   const handleTriggerUpdateFromNotification = useCallback((rel: AppReleaseInfo | null) => {
     if (rel) {
@@ -608,6 +681,88 @@ export const AppleMailApp: React.FC = () => {
     return () => sub.remove();
   }, [accounts]);
 
+  // Android Native Share Sheet receiver (`ACTION_SEND` / `ACTION_SEND_MULTIPLE` from Gallery, Files, WhatsApp, PDF viewers)
+  useEffect(() => {
+    if (accounts.length === 0 || !isAngusMailNativeAvailable()) return undefined;
+
+    type NativeShareFile = { uri?: string; fileName?: string; mimeType?: string; sizeBytes?: number };
+    type NativeSharePayload = { subject?: string; text?: string; to?: string[]; files?: NativeShareFile[] };
+
+    const openDraftFromShare = (payload: NativeSharePayload | null | undefined) => {
+      if (!payload) return;
+      const sharedFiles = Array.isArray(payload.files) ? payload.files : [];
+      const sharedText = typeof payload.text === 'string' ? payload.text : '';
+      const sharedSubj = typeof payload.subject === 'string' ? payload.subject : '';
+      const sharedTo = Array.isArray(payload.to)
+        ? payload.to.filter((x): x is string => typeof x === 'string' && x.includes('@'))
+        : [];
+      if (!sharedText.trim() && !sharedSubj.trim() && sharedTo.length === 0 && sharedFiles.length === 0) {
+        return;
+      }
+
+      const attachments: ComposeAttachment[] = sharedFiles
+        .filter((f) => typeof f.uri === 'string' && f.uri.length > 0)
+        .map((f) => {
+          const mime = f.mimeType || 'application/octet-stream';
+          return {
+            id: Crypto.randomUUID(),
+            uri: f.uri!,
+            fileName: f.fileName || 'attachment',
+            mimeType: mime,
+            sizeBytes: typeof f.sizeBytes === 'number' ? f.sizeBytes : 0,
+            isImage: mime.startsWith('image/'),
+          };
+        });
+
+      const targetAcc = accounts.find((a) => a.id === settings.defaultAccountId) ?? accounts[0];
+      if (!targetAcc) return;
+      const fresh: ComposeDraft = {
+        id: Crypto.randomUUID(),
+        accountId: targetAcc.id,
+        mode: 'new',
+        to: sharedTo,
+        cc: [],
+        bcc: [],
+        subject: sharedSubj,
+        bodyText: sharedText,
+        bodyHtml: '',
+        quotedHtml: '',
+        inReplyTo: '',
+        referencesHdr: '',
+        attachments,
+        updatedAt: Date.now(),
+      };
+      setOpenDrafts((prev) => [fresh, ...prev]);
+      setActiveDraftId(fresh.id);
+      void upsertLocalDraft(fresh).catch(() => {});
+    };
+
+    const nativeAny = getAngusMailModule() as unknown as Record<string, any>;
+    const checkPendingShare = () => {
+      if (typeof nativeAny?.consumePendingShareIntent === 'function') {
+        void Promise.resolve(nativeAny.consumePendingShareIntent())
+          .then((res) => openDraftFromShare(res as NativeSharePayload | null))
+          .catch(() => {});
+      }
+    };
+
+    checkPendingShare();
+    const shareSub =
+      typeof nativeAny?.addListener === 'function'
+        ? (nativeAny.addListener('onShareIntentReceived', (ev: NativeSharePayload) => {
+            openDraftFromShare(ev);
+          }) as { remove?: () => void } | null)
+        : null;
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') checkPendingShare();
+    });
+
+    return () => {
+      shareSub?.remove?.();
+      appSub.remove();
+    };
+  }, [accounts, settings.defaultAccountId]);
+
   useEffect(() => {
     const id = setInterval(() => {
       void Promise.all([
@@ -739,7 +894,7 @@ export const AppleMailApp: React.FC = () => {
       if (!/^fwd?:/i.test(subject)) subject = `Fwd: ${subject}`;
     }
 
-    const quotedHtml = `<div>On ${new Date(msg.receivedAt).toLocaleString()}, ${msg.fromName} &lt;${msg.fromEmail}&gt; wrote:</div><br/>${msg.textHtml || msg.textPlain.replace(/\n/g, '<br/>')}`;
+    const quotedHtml = `<div>On ${formatDateTimeFull(msg.receivedAt)}, ${msg.fromName} &lt;${msg.fromEmail}&gt; wrote:</div><br/>${msg.textHtml || msg.textPlain.replace(/\n/g, '<br/>')}`;
 
     const attachOriginal = async (includeAtts: boolean) => {
       const forwardedAtts: ComposeAttachment[] = [];
@@ -873,17 +1028,25 @@ export const AppleMailApp: React.FC = () => {
     };
     setPendingUndo(job);
     setUndoRemainingSec(delaySec);
+    const recipientLabel = draft.to[0] || 'Email';
+    let lastIslandSec: number = delaySec;
+    showUndoSendHyperIsland(recipientLabel, delaySec, delaySec);
 
     clearUndoInterval();
     undoTimerRef.current = setInterval(() => {
       const rem = Math.ceil((executeAt - Date.now()) / 1000);
       if (rem <= 0) {
         clearUndoInterval();
+        dismissUndoSendHyperIsland();
         setPendingUndo(null);
         setUndoRemainingSec(0);
         void executeDispatch(draft, null);
       } else {
         setUndoRemainingSec(rem);
+        if (rem !== lastIslandSec) {
+          lastIslandSec = rem;
+          showUndoSendHyperIsland(recipientLabel, rem, delaySec);
+        }
       }
     }, 250);
   };
@@ -892,6 +1055,7 @@ export const AppleMailApp: React.FC = () => {
     if (!pendingUndo) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     clearUndoInterval();
+    dismissUndoSendHyperIsland();
     const restored = pendingUndo.draft;
     setPendingUndo(null);
     setUndoRemainingSec(0);
@@ -901,9 +1065,9 @@ export const AppleMailApp: React.FC = () => {
 
   if (!initialized || !bootResolved) {
     return (
-      <SafeAreaView style={[styles.centerWrap, { backgroundColor: theme.canvas }]}>
-        <ActivityIndicator size="large" color={theme.accentBlue} />
-      </SafeAreaView>
+      <View style={[styles.root, { backgroundColor: isDark ? '#000000' : '#FFFFFF' }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+      </View>
     );
   }
 
@@ -911,10 +1075,10 @@ export const AppleMailApp: React.FC = () => {
   const activeGlassGroup = inboxOpen ? 'mail_inbox' : 'mail_boxes';
 
   return (
-    <View style={[styles.root, { backgroundColor: '#000000' }]}>
+    <View style={[styles.root, { backgroundColor: anyCardSheetOpen || isDark ? '#000000' : '#FFFFFF' }]}>
       <StatusBar style={isDark || anyCardSheetOpen ? 'light' : 'dark'} />
 
-      <Animated.View style={[styles.recedeStage, { backgroundColor: theme.canvas }, rootCardRecessionStyle]}>
+      <Animated.View style={[styles.recedeStage, { backgroundColor: theme.canvas }, rootCardRecessionStyle, launchRevealStyle]}>
       {/* Layer 1: Mailboxes Root Screen (always mounted for 120fps iOS Parallax Push/Pop) */}
       <Animated.View style={[styles.root, mailboxesParallaxStyle]}>
         <MailboxesScreen
@@ -922,7 +1086,7 @@ export const AppleMailApp: React.FC = () => {
           hasMinimizedDrafts={minimizedDrafts.length > 0}
           onSelectMailbox={pushToInbox}
           onAddAccount={() => setShowAddAccount(true)}
-          onToggleTheme={() => setOverrideMode(isDark ? 'light' : 'dark')}
+          onToggleTheme={handleToggleTheme}
           onOpenSettings={(route, accId) => openSettingsAt(route ?? 'root', accId ?? null)}
           onComposePress={() => openNewCompose()}
           appVersion={appVersion}
@@ -950,6 +1114,7 @@ export const AppleMailApp: React.FC = () => {
             previewLines={settings.previewLines}
             showToCcLabels={settings.showToCcLabels}
             showContactPhotosSetting={settings.showContactPhotos}
+            showInboxAttachmentChips={Boolean(settings.showInboxAttachmentChips)}
             askBeforeDeleting={settings.askBeforeDeleting}
             organizeByThread={settings.organizeByThread}
             syncWindowDays={settings.syncWindowDays}
@@ -977,7 +1142,7 @@ export const AppleMailApp: React.FC = () => {
             onOpenSettings={(accId, route) =>
               openSettingsAt(route ?? (accId ? 'account_detail' : 'root'), accId ?? null)
             }
-            onToggleTheme={() => setOverrideMode(isDark ? 'light' : 'dark')}
+            onToggleTheme={handleToggleTheme}
             appVersion={appVersion}
             updateAvailableVersion={availableRelease?.version ?? null}
             checkingUpdate={checkingUpdate}
@@ -1121,7 +1286,7 @@ export const AppleMailApp: React.FC = () => {
       />
 
       {/* Authentic iOS 26 Card Sheet for Add Account */}
-      {showAddAccount && (
+      {renderAddAccountSheet && (
         <IosCardSheet
           visible={showAddAccount}
           theme={theme}
@@ -1200,7 +1365,7 @@ export const AppleMailApp: React.FC = () => {
       />
 
       {/* Full Minimizable Apple Mail Compose Sheet */}
-      {activeDraft !== null && (
+      {renderComposeSheet && (
         <ComposeSheetModal
           visible={activeDraft !== null}
           parentRecession={sheetRecession}
@@ -1216,7 +1381,7 @@ export const AppleMailApp: React.FC = () => {
       )}
 
       {/* Settings Screen (Next pass will sculpt its options & UI separately) */}
-      {showSettings && (
+      {renderSettingsSheet && (
         <SettingsScreen
           visible={showSettings}
           initialRoute={settingsRoute}

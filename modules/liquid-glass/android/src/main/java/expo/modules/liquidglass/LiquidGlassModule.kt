@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioManager
@@ -219,7 +220,7 @@ half4 main(float2 fragCoord) {
   // 5. True 3D Chromatic vs Neutral Glass Tint (ZERO white-washout in Light Mode, RICH sapphire depth on Blue pills!)
   float tintChroma = max(uTintColor.r, max(uTintColor.g, uTintColor.b)) - min(uTintColor.r, min(uTintColor.g, uTintColor.b));
   if (uTintColor.a > 0.001) {
-    float ta = clamp(uTintColor.a, 0.0, 0.94);
+    float ta = clamp(uTintColor.a, 0.0, 1.0);
     if (tintChroma > 0.18) {
       // Chromatic glass (e.g. Apple Blue Done/Send/Filter): rich saturated 3D jewel core + glass luminance
       float3 deepTint = uTintColor.rgb * (uDark > 0.5 ? 0.92 : 0.88);
@@ -557,7 +558,7 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
 
   var tintAlpha: Float = 0f
     set(value) {
-      val c = value.coerceIn(0f, 0.95f)
+      val c = value.coerceIn(0f, 1.0f)
       if (field != c) { field = c; effectDirty = true; invalidate() }
     }
 
@@ -1079,6 +1080,66 @@ class LiquidGlassBackdropModule : Module() {
       AppUpdaterHelper.openInstallPermissionSettings(ctx)
     }
 
+    Function("showUpdateHyperIsland") { version: String, percent: Int, statusText: String ->
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.showUpdateIsland(ctx, version, percent, statusText)
+    }
+
+    Function("dismissUpdateHyperIsland") {
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.dismissUpdateIsland(ctx)
+    }
+
+    Function("showOtpHyperIsland") { sender: String, otpCode: String, expiresAtMs: Double ->
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.showOtpIsland(ctx, sender, otpCode, expiresAtMs.toLong())
+    }
+
+    Function("dismissOtpHyperIsland") {
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.dismissOtpIsland(ctx)
+    }
+
+    Function("setAppIconStyle") { styleId: String ->
+      val ctx = appContext.reactContext ?: return@Function false
+      AppIconHelper.setAppIcon(ctx, styleId)
+    }
+
+    Function("getAppIconStyle") {
+      val ctx = appContext.reactContext ?: return@Function "m1"
+      AppIconHelper.getActiveAppIcon(ctx)
+    }
+
+    Function("showUndoSendHyperIsland") { recipient: String, remainingSec: Int, totalSec: Int ->
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.showUndoSendIsland(ctx, recipient, remainingSec, totalSec)
+    }
+
+    Function("dismissUndoSendHyperIsland") {
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.dismissUndoSendIsland(ctx)
+    }
+
+    Function("showTransferHyperIsland") { fileName: String, percent: Int, isUpload: Boolean ->
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.showTransferIsland(ctx, fileName, percent, isUpload)
+    }
+
+    Function("dismissTransferHyperIsland") {
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.dismissTransferIsland(ctx)
+    }
+
+    Function("showSyncHyperIsland") { folderName: String, percent: Int ->
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.showSyncIsland(ctx, folderName, percent)
+    }
+
+    Function("dismissSyncHyperIsland") {
+      val ctx = appContext.reactContext ?: return@Function false
+      HyperIslandHelper.dismissSyncIsland(ctx)
+    }
+
     AsyncFunction("installApk") { uriStr: String ->
       val ctx = appContext.reactContext
         ?: return@AsyncFunction mapOf("ok" to false, "status" to "no_context", "error" to "Context unavailable")
@@ -1168,15 +1229,14 @@ float sdRoundRect(float2 p, float2 b, float r) {
   return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-// Cubic polynomial smooth-minimum returning (distance, blendFactor h in [0..1] from A to B)
+// Surface-tension quadratic liquid metaball smooth-min (pronounced glistening meniscus neck!)
 float2 sminCubic(float a, float b, float k) {
   if (k <= 0.001) {
     return (a < b) ? float2(a, 0.0) : float2(b, 1.0);
   }
-  float h = max(k - abs(a - b), 0.0) / k;
-  float m = h * h * h * 0.5;
-  float s = m * k * (1.0 / 3.0);
-  return (a < b) ? float2(a - s, m) : float2(b - s, 1.0 - m);
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  float d = mix(b, a, h) - k * h * (1.0 - h);
+  return float2(d, 1.0 - h);
 }
 
 float2 evalField(float2 pos) {
@@ -1326,8 +1386,8 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     bridgeAnimator?.cancel()
     val start = progress
     val anim = ValueAnimator.ofFloat(start, target).apply {
-      duration = if (target > start) 440L else 320L
-      interpolator = if (target > start) OvershootInterpolator(1.05f) else DecelerateInterpolator(1.6f)
+      duration = if (target > start) 380L else 320L
+      interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
       addUpdateListener { va ->
         progress = (va.animatedValue as Float)
       }
@@ -1506,14 +1566,16 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     val cxB = if (pClamped < 0.005f) cxA else startCxB + (endCxB - startCxB) * p
     val halfB = if (pClamped < 0.005f) halfH * 0.45f else bubD * 0.5f
 
-    // Liquid metaball meniscus radius K peaks smoothly mid-split and pinches cleanly at p ~ 0.84!
-    val kNorm = if (pClamped > 0.005f && pClamped < 0.85f) {
-      val t = pClamped / 0.85f
-      kotlin.math.sin(t * Math.PI).toFloat().coerceAtLeast(0f)
+    // Pronounced Apple Liquid Glass surface-tension neck: stretches thick mid-pull, thins & snaps at p ~ 0.86!
+    val kNorm = if (pClamped > 0.005f && pClamped < 0.86f) {
+      val t = pClamped / 0.86f
+      val arch = kotlin.math.sin(t * Math.PI).toFloat().coerceAtLeast(0f)
+      kotlin.math.pow(arch.toDouble(), 0.72).toFloat()
     } else {
       0f
     }
-    val smoothK = (24f * dens) * kNorm
+    val smoothK = (44f * dens) * kNorm
+    val stretchDrop = (bubD * 0.14f) * kNorm
 
     // Interpolate BOTH RGB & alpha of Bubble B from TintA -> TintB so collapsed pill is 100% uniform glass!
     val bR = tintA[0] + (tintB[0] - tintA[0]) * pSmooth
@@ -1524,7 +1586,7 @@ class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : Exp
     shader.setFloatUniform("uSize", width.toFloat(), height.toFloat())
     shader.setFloatUniform("uRectA", cxA, cy, halfWA, halfH)
     shader.setFloatUniform("uRadiusA", halfH)
-    shader.setFloatUniform("uRectB", cxB, cy, halfB, halfB)
+    shader.setFloatUniform("uRectB", cxB, cy, halfB + stretchDrop, halfB - stretchDrop * 0.35f)
     shader.setFloatUniform("uRadiusB", halfB)
     shader.setFloatUniform("uSmoothK", smoothK)
     shader.setFloatUniform("uDark", if (isDark) 1f else 0f)

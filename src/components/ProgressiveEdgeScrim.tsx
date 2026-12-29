@@ -1,3 +1,4 @@
+import { useGlassStyleMode } from '../theme/glassPreset';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -53,11 +54,12 @@ interface Props {
  */
 export const ProgressiveEdgeScrim: React.FC<Props> = React.memo(
   ({ theme, edge, height, grouped = false, surfaceColor, bottomOffset = 0, groupId }) => {
+    const glassStyleMode = useGlassStyleMode();
     const isDark = theme.mode === 'dark';
     const resolvedHex = surfaceColor ?? (grouped ? theme.canvasGrouped : theme.canvas);
     const fallbackRgb = isDark ? '0,0,0' : grouped ? '242,242,247' : '255,255,255';
     const rgb = hexToRgbTriplet(resolvedHex, fallbackRgb);
-    const showNativeBlur = HAS_NATIVE_GLASS && Boolean(groupId);
+    const showNativeBlur = HAS_NATIVE_GLASS && Boolean(groupId) && glassStyleMode !== 'solid';
     const useSinglePassEdgeFade = showNativeBlur && HAS_NATIVE_EDGE_FADE;
 
     const colors: [string, string, string, string, string, string, string, string] =

@@ -5,6 +5,8 @@ import type {
   ComposeDraft,
   EmailParticipant,
   MailMessage,
+  MailPriorityLevel,
+  MailSensitivityLevel,
   OutboxQueueItem,
 } from '../types/mail';
 
@@ -251,6 +253,8 @@ export async function enqueueOutboxItem(params: {
   inReplyTo: string;
   referencesHdr: string;
   scheduledAt: number | null;
+  priority?: MailPriorityLevel;
+  sensitivity?: MailSensitivityLevel;
 }): Promise<OutboxQueueItem> {
   const db = await getDatabase();
   const id = Crypto.randomUUID();
@@ -262,8 +266,8 @@ export async function enqueueOutboxItem(params: {
     `INSERT INTO outbox_queue (
       id, account_id, to_json, cc_json, bcc_json,
       subject, text_body, html_body, attachments_json,
-      in_reply_to, references_hdr, scheduled_at, status, retry_count, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?);`,
+      in_reply_to, references_hdr, scheduled_at, status, retry_count, created_at, priority, sensitivity
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?);`,
     [
       id,
       params.accountId,
@@ -279,6 +283,8 @@ export async function enqueueOutboxItem(params: {
       params.scheduledAt,
       status,
       now,
+      params.priority ?? 'normal',
+      params.sensitivity ?? 'normal',
     ]
   );
 
@@ -299,6 +305,8 @@ export async function enqueueOutboxItem(params: {
     retryCount: 0,
     lastError: null,
     createdAt: now,
+    priority: params.priority ?? 'normal',
+    sensitivity: params.sensitivity ?? 'normal',
   };
 }
 
@@ -321,6 +329,8 @@ export async function listOutboxQueue(): Promise<OutboxQueueItem[]> {
     retry_count: number;
     last_error: string | null;
     created_at: number;
+    priority?: string | null;
+    sensitivity?: string | null;
   }>('SELECT * FROM outbox_queue ORDER BY created_at DESC;');
 
   return rows.map((r) => ({
@@ -340,6 +350,8 @@ export async function listOutboxQueue(): Promise<OutboxQueueItem[]> {
     retryCount: r.retry_count,
     lastError: r.last_error,
     createdAt: r.created_at,
+    priority: (r.priority as MailPriorityLevel) || 'normal',
+    sensitivity: (r.sensitivity as MailSensitivityLevel) || 'normal',
   }));
 }
 

@@ -14,14 +14,14 @@ import {
   isLiquidGlassNativeAvailable,
   LiquidGlassSurface,
 } from '../../modules/liquid-glass';
-import { getMenuGlassOptics, getPillGlassOptics } from '../theme/glassPreset';
+import { getMenuGlassOptics, getPillGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 
-const MORPH_SPRING = { damping: 21, stiffness: 360, mass: 0.72 } as const;
+const MORPH_SPRING = { damping: 28, stiffness: 360, mass: 0.72 } as const;
 const PILL_SLIDE_SPRING = { damping: 24, stiffness: 460, mass: 0.5 } as const;
 const PILL_OPACITY_SPRING = { damping: 22, stiffness: 420, mass: 0.55 } as const;
-const TACTILE_SPRING = { damping: 18, stiffness: 450, mass: 0.6 } as const;
+const TACTILE_SPRING = { damping: 28, stiffness: 450, mass: 0.6 } as const;
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
 const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
 
@@ -208,9 +208,9 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
   }));
 
   const expandedContentStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0.32, 0.90], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(progress.value, [0.10, 0.52], [0, 1], Extrapolation.CLAMP),
     transform: [
-      { translateY: interpolate(progress.value, [0.32, 1], [-8, 0], Extrapolation.CLAMP) },
+      { translateY: interpolate(progress.value, [0.10, 0.72], [-6, 0], Extrapolation.CLAMP) },
     ],
   }));
 
@@ -220,6 +220,7 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
   }));
 
   const glassInk = theme.textPrimary;
+  const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
   const collapsedOptics = getPillGlassOptics(isDark, false, '');
   const expandedOptics = getMenuGlassOptics(isDark);
 

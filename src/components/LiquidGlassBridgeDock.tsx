@@ -1,3 +1,4 @@
+import { getPillGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
@@ -18,7 +19,7 @@ import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
 import { SfMailIcon } from './SfMailIcons';
 
 const HAS_BRIDGE = isLiquidGlassBridgeAvailable();
-const BRIDGE_SPRING = { damping: 20, stiffness: 300, mass: 0.72 } as const;
+const BRIDGE_SPRING = { damping: 16, stiffness: 185, mass: 0.92 } as const;
 
 interface ReaderBridgeDockProps {
   theme: MailThemeTokens;
@@ -32,7 +33,7 @@ interface ReaderBridgeDockProps {
   onReplyLongPress: () => void;
 }
 
-const PILL_W = 148;
+const PILL_W = 128;
 const PILL_H = 46;
 const BUBBLE_D = 46;
 const SPLIT_GAP = 14;
@@ -50,18 +51,16 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
   onReplyPress,
   onReplyLongPress,
 }) => {
+  const glassStyleMode = useGlassStyleMode();
   const isDark = theme.mode === 'dark';
+  const pillOptics = getPillGlassOptics(isDark, false, '');
   const progressSV = useSharedValue(trashArmed ? 1 : 0);
 
   useEffect(() => {
-    if (trashArmed) {
-      progressSV.value = withSpring(1, BRIDGE_SPRING);
-    } else {
-      progressSV.value = withTiming(0, {
-        duration: 310,
-        easing: Easing.bezier(0.28, 0.84, 0.42, 1),
-      });
-    }
+    progressSV.value = withTiming(trashArmed ? 1 : 0, {
+      duration: trashArmed ? 380 : 320,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+    });
   }, [trashArmed, progressSV]);
 
   const totalW = PAD_LEFT + PILL_W + SPLIT_GAP + BUBBLE_D + 22;
@@ -73,12 +72,11 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
   const detachedTrashStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: interpolate(progressSV.value, [0, 1], [startX, endX]) },
-      { scale: interpolate(progressSV.value, [0, 0.5, 1], [0.96, 1.06, 1]) },
     ],
   }));
 
   const cancelBadgeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progressSV.value, [0.25, 0.75], [0, 1]),
+    opacity: interpolate(progressSV.value, [0.42, 0.85], [0, 1]),
     transform: [{ scale: interpolate(progressSV.value, [0.35, 1], [0.6, 1]) }],
   }));
 
@@ -90,7 +88,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
     ],
   }));
 
-  if (!HAS_BRIDGE) {
+  if (!HAS_BRIDGE || glassStyleMode !== 'liquid') {
     // Smooth Reanimated spring fallback until new Dev Client / Release APK is built with native AGSL Bridge
     return (
       <View style={styles.fallbackRow}>
@@ -108,7 +106,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
             }}
             style={styles.dockBtn}
           >
-            <SfMailIcon name="folder" size={21.5} color={glassInk} />
+            <SfMailIcon name="folder" size={21} color={glassInk} />
           </Pressable>
 
           <Pressable
@@ -122,7 +120,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
             }}
             style={styles.dockBtn}
           >
-            <SfMailIcon name="reply" size={22} color={glassInk} />
+            <SfMailIcon name="reply" size={21.5} color={glassInk} />
           </Pressable>
 
           <Pressable
@@ -168,8 +166,8 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
         pillHeight={PILL_H}
         bubbleSize={BUBBLE_D}
         splitGap={SPLIT_GAP}
-        tintColorA={isDark ? '#1E2028' : '#0F172A'}
-        tintAlphaA={isDark ? 0.24 : 0.12}
+        tintColorA={isDark ? pillOptics.tintColor : '#F4F7FC'}
+        tintAlphaA={isDark ? Math.min(0.42, pillOptics.tintAlpha) : 0.10}
         tintColorB="#FF3B30"
         tintAlphaB={isDark ? 0.68 : 0.74}
         style={StyleSheet.absoluteFill}
@@ -179,7 +177,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
         pointerEvents="box-none"
         style={[
           styles.pillIconsRow,
-          { left: PAD_LEFT + 4, top: PAD_TOP, height: PILL_H },
+          { left: PAD_LEFT + 7, top: PAD_TOP, height: PILL_H },
         ]}
       >
         <Pressable
@@ -189,7 +187,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
           }}
           style={styles.dockBtn}
         >
-          <SfMailIcon name="folder" size={21.5} color={glassInk} />
+          <SfMailIcon name="folder" size={21} color={glassInk} />
         </Pressable>
 
         <Pressable
@@ -203,7 +201,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
           }}
           style={styles.dockBtn}
         >
-          <SfMailIcon name="reply" size={22} color={glassInk} />
+          <SfMailIcon name="reply" size={21.5} color={glassInk} />
         </Pressable>
 
         {trashArmed && (
@@ -242,7 +240,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
         >
           <SfMailIcon
             name="trash"
-            size={21}
+            size={20.5}
             color={trashArmed ? '#FFFFFF' : theme.destructiveRed}
           />
         </Pressable>
@@ -267,11 +265,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 0,
   },
   dockBtn: {
-    width: 44,
-    height: 44,
+    width: 38,
+    height: 46,
     alignItems: 'center',
     justifyContent: 'center',
   },

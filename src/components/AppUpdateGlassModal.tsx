@@ -1,3 +1,4 @@
+import { dismissUpdateHyperIsland, showUpdateHyperIsland } from '../../modules/liquid-glass';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -66,6 +67,7 @@ const AppUpdateGlassModalInner: React.FC<Props> = ({
     percent: 0,
   });
   const [downloadedUri, setDownloadedUri] = useState<string | null>(null);
+  const lastIslandPctRef = useRef(-10);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [animatingEntry, setAnimatingEntry] = useState(false);
 
@@ -108,14 +110,23 @@ const AppUpdateGlassModalInner: React.FC<Props> = ({
 
     setPhase('downloading');
     setProgress({ receivedBytes: 0, totalBytes: release.apkSizeBytes, percent: 0 });
+    lastIslandPctRef.current = 0;
+    showUpdateHyperIsland(release.version, 0, 'Starting download...');
 
     try {
       const localUri = await downloadReleaseApkInApp(release, (p) => {
         setProgress(p);
+        if (p.percent === 100 || p.percent - lastIslandPctRef.current >= 4) {
+          lastIslandPctRef.current = p.percent;
+          showUpdateHyperIsland(release.version, p.percent, `Downloading ${p.percent}%`);
+        }
       });
       setDownloadedUri(localUri);
+      showUpdateHyperIsland(release.version, 100, 'Ready to install');
       await runInstall(localUri);
+      dismissUpdateHyperIsland();
     } catch (err) {
+      dismissUpdateHyperIsland();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setPhase('error');
       setErrorMsg(err instanceof Error ? err.message : 'Download failed. Please try again.');

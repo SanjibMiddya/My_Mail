@@ -12,4 +12,4 @@ export {
   type LiquidGlassSurfaceProps,
 } from './src/LiquidGlassView';
 export * from './src/MailDocumentBridge';
-
+export * from './src/HyperIslandBridge';

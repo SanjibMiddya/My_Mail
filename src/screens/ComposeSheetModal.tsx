@@ -24,10 +24,16 @@ import Animated, {
   FadeOut,
   FadeOutDown,
   LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
 import { WebView } from 'react-native-webview';
-import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
+import { isLiquidGlassNativeAvailable, LiquidGlassBackdrop, LiquidGlassSurface } from '../../modules/liquid-glass';
+import { getMenuGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
+
+const HAS_NATIVE_COMPOSE_GLASS = isLiquidGlassNativeAvailable();
+const NativeComposeGlass = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
 import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMailGlass';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
 import { IosCardSheet } from '../components/IosCardSheet';
@@ -37,6 +43,7 @@ import {
   type PickerInitialTab,
 } from '../components/MailAttachmentPickerSheet';
 import { normalizeSignatureToHtml } from '../components/RichSignatureEditor';
+import { sanitizeEmailHtml } from '../utils/htmlSanitizer';
 import { SenderAvatar } from '../components/SenderAvatar';
 import {
   lookupSyncedContact,
@@ -54,6 +61,8 @@ import type {
   ComposeDraft,
   EmailParticipant,
   MailAccount,
+  MailPriorityLevel,
+  MailSensitivityLevel,
 } from '../types/mail';
 import { formatBytes } from '../utils/fsBridge';
 
@@ -128,6 +137,39 @@ function computeSchedulePreset(preset: '1h' | 'tonight' | 'tomorrow' | 'monday')
   return d.getTime();
 }
 
+function formatScheduleChipLabel(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return `Today, ${timeStr}`;
+  const tom = new Date(now);
+  tom.setDate(tom.getDate() + 1);
+  const isTomorrow =
+    d.getFullYear() === tom.getFullYear() &&
+    d.getMonth() === tom.getMonth() &&
+    d.getDate() === tom.getDate();
+  if (isTomorrow) return `Tomorrow, ${timeStr}`;
+  const dayStr = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  return `${dayStr}, ${timeStr}`;
+}
+
+function formatPriorityLabel(p?: MailPriorityLevel): string {
+  if (p === 'high') return 'High';
+  if (p === 'low') return 'Low';
+  return 'Normal';
+}
+
+function formatSensitivityLabel(s?: MailSensitivityLevel): string {
+  if (s === 'personal') return 'Personal';
+  if (s === 'private') return 'Private';
+  if (s === 'confidential') return 'Confidential';
+  return 'Normal';
+}
+
 function buildComposeEditorHtml(params: {
   initialBodyHtml: string;
   initialBodyText: string;
@@ -156,6 +198,7 @@ function buildComposeEditorHtml(params: {
 <html>
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid: https:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none';" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -292,13 +335,13 @@ function buildComposeEditorHtml(params: {
       } catch (e) {}
     }
 
-    bodyEl.innerHTML = ${JSON.stringify(bodySeed)};
-    var initSig = ${JSON.stringify(normalizeSignatureToHtml(signatureHtml))};
+    bodyEl.innerHTML = ${JSON.stringify(sanitizeEmailHtml(bodySeed))};
+    var initSig = ${JSON.stringify(sanitizeEmailHtml(normalizeSignatureToHtml(signatureHtml)))};
     sigEl.innerHTML = initSig;
     sanitizeBrokenImages(sigEl);
     if (!initSig) sigEl.classList.add('hidden');
 
-    var initQuote = ${JSON.stringify(quotedHtml || '')};
+    var initQuote = ${JSON.stringify(sanitizeEmailHtml(quotedHtml || ''))};
     if (initQuote) {
       quoteSec.classList.remove('hidden');
       quoteContent.innerHTML = initQuote;
@@ -330,9 +373,15 @@ function buildComposeEditorHtml(params: {
       }));
     }
 
+    var emitTimer = null;
+    function scheduleEmitState() {
+      if (emitTimer) clearTimeout(emitTimer);
+      emitTimer = setTimeout(function() { emitTimer = null; emitState(); }, 140);
+    }
     document.addEventListener('selectionchange', saveSelection);
-    bodyEl.addEventListener('input', function() { saveSelection(); emitState(); });
-    bodyEl.addEventListener('keyup', function() { saveSelection(); emitState(); });
+    bodyEl.addEventListener('input', function() { saveSelection(); scheduleEmitState(); });
+    bodyEl.addEventListener('keyup', function() { saveSelection(); scheduleEmitState(); });
+    bodyEl.addEventListener('blur', function() { if (emitTimer) { clearTimeout(emitTimer); emitTimer = null; } emitState(); });
     bodyEl.addEventListener('mouseup', function() { saveSelection(); emitState(); });
     bodyEl.addEventListener('touchend', function() { setTimeout(saveSelection, 20); });
     bodyEl.addEventListener('focus', function() {
@@ -408,6 +457,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
 }) => {
   const webRef = useRef<ComponentRef<typeof WebView> | null>(null);
 
+  const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
   const [toInput, setToInput] = useState('');
   const [ccInput, setCcInput] = useState('');
   const [bccInput, setBccInput] = useState('');
@@ -445,7 +495,18 @@ export const ComposeSheetModal: React.FC<Props> = ({
   const [fmtAlign, setFmtAlign] = useState<TextAlignMode>('left');
 
   const [showSendLaterModal, setShowSendLaterModal] = useState(false);
+  const [showMessageOptionsMenu, setShowMessageOptionsMenu] = useState(false);
+  const [showPriorityMenu, setShowPriorityMenu] = useState(false);
+  const [showSensitivityMenu, setShowSensitivityMenu] = useState(false);
+  const [scheduledAtMs, setScheduledAtMs] = useState<number | null>(null);
   const [showDraftClosePopover, setShowDraftClosePopover] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [preSendWarn, setPreSendWarn] = useState<{
+    kind: 'missing_attachment' | 'empty_subject';
+    draftToSend: ComposeDraft;
+    scheduledAtMs: number | null;
+  } | null>(null);
+  const subjectInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [missingRecipientAlert, setMissingRecipientAlert] = useState(false);
   const [composeNotice, setComposeNotice] = useState<{ title: string; subtitle: string } | null>(null);
   const [pickerSheetTab, setPickerSheetTab] = useState<PickerInitialTab | null>(null);
@@ -468,9 +529,14 @@ export const ComposeSheetModal: React.FC<Props> = ({
       setShowFontMenu(false);
       setShowCcBcc(false);
       setShowFromPicker(false);
+      setShowMessageOptionsMenu(false);
+      setShowPriorityMenu(false);
+      setShowSensitivityMenu(false);
+      setScheduledAtMs(null);
       setPickerSheetTab(null);
       return;
     }
+    setScheduledAtMs(null);
     const nextSubj = draft?.subject ?? '';
     setLocalSubject(nextSubj);
     localSubjectRef.current = nextSubj;
@@ -869,6 +935,42 @@ export const ComposeSheetModal: React.FC<Props> = ({
     };
   };
 
+  const dispatchSendWithSmartChecks = (
+    scheduledAtMs: number | null,
+    opts?: { skipAttachmentCheck?: boolean; skipSubjectCheck?: boolean }
+  ) => {
+    const finalDraft = prepareFinalDraft();
+    if (!finalDraft) return;
+
+    // Strip quoted reply lines before checking whether the user mentioned an attachment
+    const freshBodyOnly = (finalDraft.bodyText || '')
+      .split(/\r?\n/)
+      .filter((ln) => !ln.trim().startsWith('>') && !/^On\s.+wrote:\s*$/i.test(ln.trim()))
+      .join(' ');
+    const combinedText = `${finalDraft.subject} ${freshBodyOnly}`;
+    const mentionsAttachment =
+      /\b(?:attach(?:ed|ing|ment|ments)?|enclosed|enclosing|pfa|please\s+find\s+(?:the\s+)?attach(?:ed|ment)?|find\s+attached|see\s+attached|herewith)\b/i.test(
+        combinedText
+      );
+
+    if (!opts?.skipAttachmentCheck && finalDraft.attachments.length === 0 && mentionsAttachment) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      Keyboard.dismiss();
+      setPreSendWarn({ kind: 'missing_attachment', draftToSend: finalDraft, scheduledAtMs });
+      return;
+    }
+
+    if (!opts?.skipSubjectCheck && finalDraft.subject.trim().length === 0) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      Keyboard.dismiss();
+      setPreSendWarn({ kind: 'empty_subject', draftToSend: finalDraft, scheduledAtMs });
+      return;
+    }
+
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    onSend(finalDraft, scheduledAtMs);
+  };
+
   const handleCloseAction = () => {
     const hasContent =
       draft.to.length > 0 ||
@@ -961,13 +1063,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
             useNativeBackdrop={false}
             size={36}
             active={canSend}
-            onPress={() => {
-              const finalDraft = prepareFinalDraft();
-              if (finalDraft) {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                onSend(finalDraft, null);
-              }
-            }}
+            onPress={() => dispatchSendWithSmartChecks(scheduledAtMs)}
             onLongPress={() => {
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
               setShowSendLaterModal(true);
@@ -1015,33 +1111,6 @@ export const ComposeSheetModal: React.FC<Props> = ({
               />
             </View>
           </View>
-
-          {suggestions.length > 0 && activeField === 'to' && (
-            <Animated.ScrollView entering={FadeIn.duration(150)}
-              overScrollMode="never"
-              keyboardShouldPersistTaps="always"
-              style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
-            >
-              {suggestions.map((s) => (
-                <Pressable
-                  key={s.email}
-                  onPress={() => commitRecipient('to', s.email, s.name)}
-                  style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
-                >
-                  <SenderAvatar email={s.email} name={s.name} size={32} />
-                  <View style={{ flex: 1 }}>
-                    <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-                      {s.name}
-                    </Text>
-                    <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
-                      {s.email}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-            </Animated.ScrollView>
-          )}
-
           {!showCcBcc ? (
             <Pressable
               onPress={() => {
@@ -1059,8 +1128,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
             </Pressable>
           ) : (
             <Animated.View
-              entering={FadeIn.duration(180)}
-              layout={LinearTransition.springify().damping(24).stiffness(300)}
+              entering={FadeIn.duration(160)}
             >
               <View style={[styles.fieldRow, { borderBottomColor: theme.separator }]}>
                 <Text style={[styles.fieldLabel, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
@@ -1091,33 +1159,6 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   />
                 </View>
               </View>
-
-              {suggestions.length > 0 && activeField === 'cc' && (
-                <Animated.ScrollView entering={FadeIn.duration(150)}
-                  overScrollMode="never"
-                  keyboardShouldPersistTaps="always"
-                  style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
-                >
-                  {suggestions.map((s) => (
-                    <Pressable
-                      key={s.email}
-                      onPress={() => commitRecipient('cc', s.email, s.name)}
-                      style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
-                    >
-                      <SenderAvatar email={s.email} name={s.name} size={32} />
-                      <View style={{ flex: 1 }}>
-                        <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-                          {s.name}
-                        </Text>
-                        <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
-                          {s.email}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ))}
-                </Animated.ScrollView>
-              )}
-
               <View style={[styles.fieldRow, { borderBottomColor: theme.separator }]}>
                 <Text style={[styles.fieldLabel, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
                   Bcc:
@@ -1147,33 +1188,6 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   />
                 </View>
               </View>
-
-              {suggestions.length > 0 && activeField === 'bcc' && (
-                <Animated.ScrollView entering={FadeIn.duration(150)}
-                  overScrollMode="never"
-                  keyboardShouldPersistTaps="always"
-                  style={[styles.autocompleteBox, { backgroundColor: theme.sheetCard, borderColor: theme.separator }]}
-                >
-                  {suggestions.map((s) => (
-                    <Pressable
-                      key={s.email}
-                      onPress={() => commitRecipient('bcc', s.email, s.name)}
-                      style={[styles.suggestRow, { borderBottomColor: theme.separator, flexDirection: 'row', alignItems: 'center', gap: 10 }]}
-                    >
-                      <SenderAvatar email={s.email} name={s.name} size={32} />
-                      <View style={{ flex: 1 }}>
-                        <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-                          {s.name}
-                        </Text>
-                        <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
-                          {s.email}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ))}
-                </Animated.ScrollView>
-              )}
-
               <Pressable
                 onPress={() => {
                   void Haptics.selectionAsync();
@@ -1205,6 +1219,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
               Subject:
             </Text>
             <TextInput
+              ref={subjectInputRef}
               value={localSubject}
               onFocus={() => setActiveField(null)}
               onChangeText={handleSubjectChange}
@@ -1213,6 +1228,123 @@ export const ComposeSheetModal: React.FC<Props> = ({
               style={[styles.subjectInput, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}
             />
           </View>
+
+          {/* Active Message Options Pills (Schedule email · Priority · Sensitivity) */}
+          {(scheduledAtMs !== null ||
+            (draft.priority && draft.priority !== 'normal') ||
+            (draft.sensitivity && draft.sensitivity !== 'normal')) && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.msgOptStrip}
+            >
+              {scheduledAtMs !== null && (
+                <View style={[styles.msgOptChip, { backgroundColor: 'rgba(10,132,255,0.16)' }]}>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setShowSendLaterModal(true);
+                    }}
+                    style={styles.msgOptChipMain}
+                  >
+                    <SfMailIcon name="time-outline" size={13} color={theme.accentBlue} />
+                    <Text style={[styles.msgOptChipText, { color: theme.accentBlue, fontFamily: SF_FONT.semibold }]}>
+                      {formatScheduleChipLabel(scheduledAtMs)}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setScheduledAtMs(null);
+                    }}
+                    hitSlop={6}
+                  >
+                    <SfMailIcon name="close-circle" size={14} color={theme.accentBlue} />
+                  </Pressable>
+                </View>
+              )}
+
+              {draft.priority && draft.priority !== 'normal' && (
+                <View
+                  style={[
+                    styles.msgOptChip,
+                    {
+                      backgroundColor:
+                        draft.priority === 'high'
+                          ? 'rgba(255,59,48,0.16)'
+                          : isDark
+                            ? 'rgba(255,255,255,0.10)'
+                            : 'rgba(118,118,128,0.14)',
+                    },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setShowPriorityMenu(true);
+                    }}
+                    style={styles.msgOptChipMain}
+                  >
+                    <SfMailIcon
+                      name="flag"
+                      size={12.5}
+                      color={draft.priority === 'high' ? theme.destructiveRed : theme.textSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.msgOptChipText,
+                        {
+                          color: draft.priority === 'high' ? theme.destructiveRed : theme.textSecondary,
+                          fontFamily: SF_FONT.semibold,
+                        },
+                      ]}
+                    >
+                      {formatPriorityLabel(draft.priority)} Priority
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onChangeDraft({ ...draft, priority: 'normal', updatedAt: Date.now() });
+                    }}
+                    hitSlop={6}
+                  >
+                    <SfMailIcon
+                      name="close-circle"
+                      size={14}
+                      color={draft.priority === 'high' ? theme.destructiveRed : theme.textSecondary}
+                    />
+                  </Pressable>
+                </View>
+              )}
+
+              {draft.sensitivity && draft.sensitivity !== 'normal' && (
+                <View style={[styles.msgOptChip, { backgroundColor: 'rgba(175,82,222,0.16)' }]}>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setShowSensitivityMenu(true);
+                    }}
+                    style={styles.msgOptChipMain}
+                  >
+                    <SfMailIcon name="alert-circle" size={13} color="#AF52DE" />
+                    <Text style={[styles.msgOptChipText, { color: '#AF52DE', fontFamily: SF_FONT.semibold }]}>
+                      {formatSensitivityLabel(draft.sensitivity)}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onChangeDraft({ ...draft, sensitivity: 'normal', updatedAt: Date.now() });
+                    }}
+                    hitSlop={6}
+                  >
+                    <SfMailIcon name="close-circle" size={14} color="#AF52DE" />
+                  </Pressable>
+                </View>
+              )}
+            </ScrollView>
+          )}
 
           {/* Compact Staged Attachments Strip */}
           {draft.attachments.length > 0 && (
@@ -1265,7 +1397,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
           {composeWebReady && (
           <WebView
             ref={webRef}
-            originWhitelist={['*']}
+            originWhitelist={['about:blank', 'data:*']}
+            allowFileAccess={false}
+            onShouldStartLoadWithRequest={(req) => !req.url || req.url === 'about:blank' || req.url.startsWith('data:text/html')}
             source={{ html: editorInitialHtml }}
             androidLayerType="hardware"
             javaScriptEnabled
@@ -1308,6 +1442,96 @@ export const ComposeSheetModal: React.FC<Props> = ({
 
         </View>
         </LiquidGlassBackdrop>
+
+        {/* Floating iOS 27 Option C Liquid Glass Contact Autocomplete Menu (ZERO layout bounce!) */}
+        {suggestions.length > 0 && activeField !== null && (
+          <Animated.View
+            entering={FadeIn.duration(140)}
+            style={[
+              styles.floatingSuggestOuter,
+              {
+                top: activeField === 'to' ? 96 : activeField === 'cc' ? 140 : 184,
+                boxShadow: isDark
+                  ? '0px 18px 42px -4px rgba(0, 0, 0, 0.85), 0px 4px 14px -2px rgba(0, 0, 0, 0.60)'
+                  : '0px 16px 36px -4px rgba(15, 23, 42, 0.22), 0px 4px 12px -2px rgba(15, 23, 42, 0.12)',
+              } as any,
+            ]}
+          >
+            <View
+              style={[
+                styles.floatingSuggestCard,
+                {
+                  borderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.13)',
+                  backgroundColor: HAS_NATIVE_COMPOSE_GLASS
+                    ? 'transparent'
+                    : isDark
+                      ? 'rgba(28, 30, 38, 0.96)'
+                      : 'rgba(255, 255, 255, 0.97)',
+                },
+              ]}
+            >
+              {HAS_NATIVE_COMPOSE_GLASS && (() => {
+                const mOpt = getMenuGlassOptics(isDark);
+                return (
+                  <NativeComposeGlass
+                    groupId="mail_compose"
+                    isDark={isDark}
+                    cornerRadius={20}
+                    blurRadius={mOpt.blurRadius}
+                    refraction={mOpt.refraction}
+                    chromatic={mOpt.chromatic}
+                    edgeReflection={mOpt.edgeReflection}
+                    vibrancy={mOpt.vibrancy}
+                    frost={mOpt.frost}
+                    tintColor={mOpt.tintColor}
+                    tintAlpha={mOpt.tintAlpha}
+                    interactive={false}
+                    liveTrack={false}
+                    adaptiveContrast={false}
+                    style={StyleSheet.absoluteFill}
+                  />
+                );
+              })()}
+              <ScrollView
+                overScrollMode="never"
+                keyboardShouldPersistTaps="always"
+                style={{ maxHeight: 210 }}
+              >
+                {suggestions.map((s, idx) => (
+                  <Pressable
+                    key={s.email}
+                    onPress={() => commitRecipient(activeField, s.email, s.name)}
+                    style={({ pressed }) => [
+                      styles.suggestRow,
+                      {
+                        borderBottomColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)',
+                        borderBottomWidth: idx === suggestions.length - 1 ? 0 : StyleSheet.hairlineWidth,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        backgroundColor: pressed
+                          ? isDark
+                            ? 'rgba(255,255,255,0.08)'
+                            : 'rgba(0,0,0,0.05)'
+                          : 'transparent',
+                      },
+                    ]}
+                  >
+                    <SenderAvatar email={s.email} name={s.name} size={30} />
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={[styles.suggestName, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
+                        {s.name}
+                      </Text>
+                      <Text numberOfLines={1} style={[styles.suggestEmail, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
+                        {s.email}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          </Animated.View>
+        )}
 
         <ProgressiveEdgeScrim theme={theme} edge="bottom" height={58} surfaceColor={theme.sheetSurface} groupId="mail_compose" />
 
@@ -1353,7 +1577,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
             >
               <SfMailIcon
                 name="sparkles"
-                size={18.5}
+                size={19}
                 color={showWritingTools ? '#AF52DE' : theme.accentBlue}
               />
             </Pressable>
@@ -1362,24 +1586,14 @@ export const ComposeSheetModal: React.FC<Props> = ({
               onPress={() => {
                 void Haptics.selectionAsync();
                 Keyboard.dismiss();
-                setPickerSheetTab('media');
+                setShowFormatBar(false);
+                setShowWritingTools(false);
+                setShowAttachMenu((v) => !v);
               }}
-              style={styles.accBtn}
-            >
-              <SfMailIcon name="images-outline" size={19.5} color={theme.accentBlue} />
-            </Pressable>
-
-            <Pressable onPress={() => void handleDirectCameraCapture()} style={styles.accBtn}>
-              <SfMailIcon name="camera-outline" size={19.5} color={theme.accentBlue} />
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                Keyboard.dismiss();
-                setPickerSheetTab('documents');
-              }}
-              style={styles.accBtn}
+              style={[
+                styles.accBtn,
+                showAttachMenu && { backgroundColor: 'rgba(10,132,255,0.20)' },
+              ]}
             >
               <SfMailIcon name="attach" size={20} color={theme.accentBlue} />
             </Pressable>
@@ -1395,11 +1609,33 @@ export const ComposeSheetModal: React.FC<Props> = ({
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
-                setShowSendLaterModal(true);
+                Keyboard.dismiss();
+                setShowFormatBar(false);
+                setShowWritingTools(false);
+                setShowAttachMenu(false);
+                setShowMessageOptionsMenu((v) => !v);
               }}
-              style={styles.accBtn}
+              style={[
+                styles.accBtn,
+                showMessageOptionsMenu && { backgroundColor: 'rgba(10,132,255,0.20)' },
+              ]}
             >
-              <SfMailIcon name="time-outline" size={19.5} color={theme.accentBlue} />
+              <View style={{ position: 'relative' }}>
+                <SfMailIcon name="time-outline" size={19.5} color={theme.accentBlue} />
+                {(scheduledAtMs !== null ||
+                  (draft.priority && draft.priority !== 'normal') ||
+                  (draft.sensitivity && draft.sensitivity !== 'normal')) && (
+                  <View
+                    style={[
+                      styles.optActiveDot,
+                      {
+                        backgroundColor:
+                          draft.priority === 'high' ? theme.destructiveRed : theme.accentBlue,
+                      },
+                    ]}
+                  />
+                )}
+              </View>
             </Pressable>
 
             <Pressable
@@ -1846,8 +2082,10 @@ export const ComposeSheetModal: React.FC<Props> = ({
           visible={showDraftClosePopover}
           theme={theme}
           groupId="mail_compose"
-          anchorTop={54}
+          anchorTop={8}
           anchorLeft={14}
+          compactWidth={198}
+          alignLeft
           onClose={() => setShowDraftClosePopover(false)}
           items={[
             {
@@ -1869,55 +2107,255 @@ export const ComposeSheetModal: React.FC<Props> = ({
           ]}
         />
 
-        {/* Send Later Glass Popover */}
+        {/* Paperclip Option C Liquid Glass Attach Menu */}
+        <IosGlassPopover
+          visible={showAttachMenu}
+          theme={theme}
+          groupId="mail_compose"
+          anchorBottom={62}
+          anchorLeft={14}
+          compactWidth={206}
+          alignLeft
+          onClose={() => setShowAttachMenu(false)}
+          items={[
+            {
+              id: 'attach_photo',
+              label: 'Photo & Video',
+              icon: 'images-outline',
+              onPress: () => setPickerSheetTab('media'),
+            },
+            {
+              id: 'attach_camera',
+              label: 'Take Photo',
+              icon: 'camera-outline',
+              onPress: () => void handleDirectCameraCapture(),
+            },
+            {
+              id: 'attach_file',
+              label: 'Attach File',
+              icon: 'document-text-outline',
+              onPress: () => setPickerSheetTab('documents'),
+            },
+          ]}
+        />
+
+        {/* OfficeMail-Style Pre-Send Smart Warning Popover (Missing Attachment / Empty Subject) */}
+        <IosGlassPopover
+          visible={preSendWarn !== null}
+          theme={theme}
+          groupId="mail_compose"
+          centered
+          pillLayout
+          title={preSendWarn?.kind === 'missing_attachment' ? 'Missing Attachment?' : 'No Subject'}
+          subtitle={
+            preSendWarn?.kind === 'missing_attachment'
+              ? 'You mentioned an attachment, but no files are attached.'
+              : 'This message has no subject. Do you want to send it anyway?'
+          }
+          onClose={() => setPreSendWarn(null)}
+          items={
+            preSendWarn?.kind === 'missing_attachment'
+              ? [
+                  {
+                    id: 'add_att',
+                    label: 'Add Attachment',
+                    primary: true,
+                    onPress: () => setShowAttachMenu(true),
+                  },
+                  {
+                    id: 'send_anyway_att',
+                    label: 'Send Anyway',
+                    onPress: () => {
+                      const sched = preSendWarn.scheduledAtMs;
+                      setTimeout(() => dispatchSendWithSmartChecks(sched, { skipAttachmentCheck: true }), 80);
+                    },
+                  },
+                  { id: 'cancel_att', label: 'Cancel', onPress: () => {} },
+                ]
+              : [
+                  {
+                    id: 'add_subj',
+                    label: 'Add Subject',
+                    primary: true,
+                    onPress: () => {
+                      setTimeout(() => subjectInputRef.current?.focus(), 120);
+                    },
+                  },
+                  {
+                    id: 'send_anyway_subj',
+                    label: 'Send Anyway',
+                    onPress: () => {
+                      if (preSendWarn) {
+                        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                        onSend(preSendWarn.draftToSend, preSendWarn.scheduledAtMs);
+                      }
+                    },
+                  },
+                ]
+          }
+        />
+
+        {/* Message Options Liquid Glass Popover (Schedule email · Priority · Sensitivity) */}
+        <IosGlassPopover
+          visible={showMessageOptionsMenu}
+          theme={theme}
+          groupId="mail_compose"
+          anchorBottom={62}
+          anchorRight={14}
+          compactWidth={246}
+          alignLeft
+          title="Message Options"
+          onClose={() => setShowMessageOptionsMenu(false)}
+          items={[
+            {
+              id: 'opt_schedule',
+              label: 'Schedule email',
+              subtitle: scheduledAtMs !== null ? formatScheduleChipLabel(scheduledAtMs) : 'Off',
+              icon: 'time-outline',
+              primary: scheduledAtMs !== null,
+              onPress: () => setTimeout(() => setShowSendLaterModal(true), 90),
+            },
+            {
+              id: 'opt_priority',
+              label: 'Priority',
+              subtitle: formatPriorityLabel(draft.priority),
+              icon: 'flag',
+              destructive: draft.priority === 'high',
+              primary: draft.priority === 'low',
+              onPress: () => setTimeout(() => setShowPriorityMenu(true), 90),
+            },
+            {
+              id: 'opt_sensitivity',
+              label: 'Sensitivity',
+              subtitle: formatSensitivityLabel(draft.sensitivity),
+              icon: 'alert-circle',
+              primary: Boolean(draft.sensitivity && draft.sensitivity !== 'normal'),
+              onPress: () => setTimeout(() => setShowSensitivityMenu(true), 90),
+            },
+          ]}
+        />
+
+        {/* Schedule Email Glass Popover */}
         <IosGlassPopover
           visible={showSendLaterModal}
           theme={theme}
-          title="Send Later"
+          title="Schedule Email"
+          subtitle={
+            scheduledAtMs !== null
+              ? `Scheduled for ${formatScheduleChipLabel(scheduledAtMs)}`
+              : 'Choose when this email should be sent.'
+          }
           centered
+          alignLeft
           onClose={() => setShowSendLaterModal(false)}
           items={[
+            ...(scheduledAtMs !== null
+              ? [
+                  {
+                    id: 'sched_off',
+                    label: 'Turn Off Schedule',
+                    subtitle: 'Send immediately when you tap Send',
+                    icon: 'close' as const,
+                    destructive: true,
+                    onPress: () => setScheduledAtMs(null),
+                  },
+                ]
+              : []),
             {
               id: '1h',
-              label: 'Send in 1 Hour',
-              icon: 'time-outline',
+              label: 'In 1 Hour',
+              subtitle: formatScheduleChipLabel(computeSchedulePreset('1h')),
+              icon: 'time-outline' as const,
               primary: true,
-              onPress: () => {
-                const finalDraft = prepareFinalDraft();
-                if (finalDraft) onSend(finalDraft, computeSchedulePreset('1h'));
-              },
+              onPress: () => setScheduledAtMs(computeSchedulePreset('1h')),
             },
             {
               id: 'tonight',
-              label: 'Send Tonight (9:00 PM)',
-              icon: 'moon-outline',
+              label: 'Tonight (9:00 PM)',
+              subtitle: formatScheduleChipLabel(computeSchedulePreset('tonight')),
+              icon: 'moon-outline' as const,
               primary: true,
-              onPress: () => {
-                const finalDraft = prepareFinalDraft();
-                if (finalDraft) onSend(finalDraft, computeSchedulePreset('tonight'));
-              },
+              onPress: () => setScheduledAtMs(computeSchedulePreset('tonight')),
             },
             {
               id: 'tomorrow',
-              label: 'Send Tomorrow (8:00 AM)',
-              icon: 'sunny-outline',
+              label: 'Tomorrow (8:00 AM)',
+              subtitle: formatScheduleChipLabel(computeSchedulePreset('tomorrow')),
+              icon: 'sunny-outline' as const,
               primary: true,
-              onPress: () => {
-                const finalDraft = prepareFinalDraft();
-                if (finalDraft) onSend(finalDraft, computeSchedulePreset('tomorrow'));
-              },
+              onPress: () => setScheduledAtMs(computeSchedulePreset('tomorrow')),
             },
             {
               id: 'monday',
-              label: 'Send Next Monday (8:00 AM)',
-              icon: 'calendar-outline',
+              label: 'Next Monday (8:00 AM)',
+              subtitle: formatScheduleChipLabel(computeSchedulePreset('monday')),
+              icon: 'calendar-outline' as const,
               primary: true,
-              onPress: () => {
-                const finalDraft = prepareFinalDraft();
-                if (finalDraft) onSend(finalDraft, computeSchedulePreset('monday'));
-              },
+              onPress: () => setScheduledAtMs(computeSchedulePreset('monday')),
             },
           ]}
+        />
+
+        {/* Priority Picker Glass Popover */}
+        <IosGlassPopover
+          visible={showPriorityMenu}
+          theme={theme}
+          title="Priority"
+          subtitle="Set importance level for recipients."
+          centered
+          alignLeft
+          onClose={() => setShowPriorityMenu(false)}
+          items={(
+            [
+              { id: 'high', label: 'High', subtitle: 'Marks email as High Importance / Urgent' },
+              { id: 'normal', label: 'Normal', subtitle: 'Standard delivery priority' },
+              { id: 'low', label: 'Low', subtitle: 'Marks email as Low Importance' },
+            ] as const
+          ).map((opt) => {
+            const active = (draft.priority ?? 'normal') === opt.id;
+            return {
+              id: `prio_${opt.id}`,
+              label: opt.label,
+              subtitle: opt.subtitle,
+              icon: active ? ('checkmark' as const) : undefined,
+              destructive: opt.id === 'high' && active,
+              primary: active && opt.id !== 'high',
+              onPress: () => {
+                onChangeDraft({ ...draft, priority: opt.id, updatedAt: Date.now() });
+              },
+            };
+          })}
+        />
+
+        {/* Sensitivity Picker Glass Popover */}
+        <IosGlassPopover
+          visible={showSensitivityMenu}
+          theme={theme}
+          title="Sensitivity"
+          subtitle="Adds standard Sensitivity header to this email."
+          centered
+          alignLeft
+          onClose={() => setShowSensitivityMenu(false)}
+          items={(
+            [
+              { id: 'normal', label: 'Normal', subtitle: 'Default sensitivity' },
+              { id: 'personal', label: 'Personal', subtitle: 'Intended for recipient personally' },
+              { id: 'private', label: 'Private', subtitle: 'Private — do not forward or share' },
+              { id: 'confidential', label: 'Confidential', subtitle: 'Company-Confidential header' },
+            ] as const
+          ).map((opt) => {
+            const active = (draft.sensitivity ?? 'normal') === opt.id;
+            return {
+              id: `sens_${opt.id}`,
+              label: opt.label,
+              subtitle: opt.subtitle,
+              icon: active ? ('checkmark' as const) : undefined,
+              primary: active,
+              onPress: () => {
+                onChangeDraft({ ...draft, sensitivity: opt.id, updatedAt: Date.now() });
+              },
+            };
+          })}
         />
 
         <IosGlassPopover
@@ -2003,6 +2441,18 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  floatingSuggestOuter: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 55,
+    borderRadius: 20,
+  },
+  floatingSuggestCard: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
   autocompleteBox: {
     maxHeight: 224,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -2015,6 +2465,25 @@ const styles = StyleSheet.create({
   suggestName: { fontSize: 14.5, fontWeight: '600' },
   suggestEmail: { fontSize: 12.5, marginTop: 1 },
   subjectInput: { flex: 1, fontSize: 15.5, fontWeight: '600', paddingVertical: 3 },
+  msgOptStrip: { paddingHorizontal: 14, paddingTop: 7, paddingBottom: 3, gap: 7 },
+  msgOptChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  msgOptChipMain: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  msgOptChipText: { fontSize: 12, fontWeight: '600', includeFontPadding: false },
+  optActiveDot: {
+    position: 'absolute',
+    top: -2,
+    right: -3,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
   attachRow: { paddingHorizontal: 14, paddingVertical: 8, gap: 8 },
   attachPill: {
     flexDirection: 'row',
@@ -2041,15 +2510,15 @@ const styles = StyleSheet.create({
   },
   accessoryPillCompact: {
     height: 42,
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
   },
   accessoryContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 0,
   },
   accBtn: {
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 12,
     alignItems: 'center',

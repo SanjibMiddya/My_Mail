@@ -1,3 +1,4 @@
+import { formatMailListDate, useTimeFormat } from '../utils/timeFormat';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
@@ -124,6 +125,7 @@ interface Props {
   previewLines: 0 | 1 | 2 | 3;
   toCcBadge?: 'To' | 'Cc' | null;
   otpCode?: string | null;
+  attachmentChips?: Array<{ id: string; fileName: string; mimeType: string; sizeBytes: number }>;
   swipeRightAction?: SwipeActionType;
   swipeLeftAction?: SwipeActionType;
   editMode: boolean;
@@ -150,6 +152,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
     previewLines,
     toCcBadge,
     otpCode,
+    attachmentChips,
     swipeRightAction = 'toggle_seen',
     swipeLeftAction = 'trash',
     editMode,
@@ -171,6 +174,18 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
     const hapticArmed = useSharedValue(false);
     const rowPressed = useSharedValue(0);
     const [otpCopied, setOtpCopied] = useState(false);
+    const pressHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const clearPressHighlight = useCallback(() => {
+      if (pressHighlightTimerRef.current) {
+        clearTimeout(pressHighlightTimerRef.current);
+        pressHighlightTimerRef.current = null;
+      }
+      rowPressed.value = withSpring(0, { damping: 28, stiffness: 420, mass: 0.7 });
+    }, [rowPressed]);
+    useEffect(() => () => {
+      if (pressHighlightTimerRef.current) clearTimeout(pressHighlightTimerRef.current);
+    }, []);
+    const timeFormat = useTimeFormat();
 
     const handleCopyOtpPill = useCallback(() => {
       if (!otpCode) return;
@@ -250,6 +265,8 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
           .activeOffsetX([-12, 12])
           .failOffsetY([-10, 10])
           .onStart(() => {
+            rowPressed.value = 0;
+            runOnJS(clearPressHighlight)();
             startX.value = translateX.value;
             hapticArmed.value = false;
             runOnJS(notifyOpened)();
@@ -447,11 +464,14 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
           >
             <Pressable
               onPressIn={() => {
-                rowPressed.value = withSpring(1, { damping: 18, stiffness: 450, mass: 0.6 });
+                if (pressHighlightTimerRef.current) clearTimeout(pressHighlightTimerRef.current);
+                // 85ms delay so vertical scroll & pull-to-refresh NEVER trigger false row highlight!
+                pressHighlightTimerRef.current = setTimeout(() => {
+                  pressHighlightTimerRef.current = null;
+                  rowPressed.value = withSpring(1, { damping: 28, stiffness: 420, mass: 0.7 });
+                }, 115);
               }}
-              onPressOut={() => {
-                rowPressed.value = withSpring(0, { damping: 18, stiffness: 450, mass: 0.6 });
-              }}
+              onPressOut={clearPressHighlight}
               onPress={() => {
                 if (Math.abs(translateX.value) > 4) {
                   closeRow();
@@ -467,7 +487,8 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 onLongPress(message);
               }}
-              delayLongPress={320}
+              unstable_pressDelay={110}
+              delayLongPress={340}
               style={styles.rowInner}
             >
               <Animated.View
@@ -541,7 +562,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                       <SfMailIcon name="time" size={12} color={theme.archivePurple} />
                     ) : null}
                     <Text style={[styles.dateText, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
-                      {formatAppleMailDate(message.receivedAt)}
+                      {formatMailListDate(message.receivedAt, timeFormat)}
                     </Text>
                     {message.threadCount > 1 && (
                       <View
@@ -657,6 +678,72 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                         {otpCopied ? `Copied: ${otpCode}` : `OTP: ${otpCode}`}
                       </Text>
                     </Pressable>
+                  </View>
+                ) : null}
+
+                {attachmentChips && attachmentChips.length > 0 ? (
+                  <View style={styles.attChipsRow}>
+                    {attachmentChips.slice(0, 2).map((chip) => {
+                      const lowerMime = (chip.mimeType || '').toLowerCase();
+                      const isPdf = lowerMime === 'application/pdf' || /\.pdf$/i.test(chip.fileName);
+                      const isImg = lowerMime.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(chip.fileName);
+                      const accent = isPdf ? '#FF453A' : isImg ? '#30D158' : theme.accentBlue;
+                      return (
+                        <View
+                          key={chip.id}
+                          style={[
+                            styles.attChipPill,
+                            {
+                              backgroundColor:
+                                theme.mode === 'dark'
+                                  ? 'rgba(255,255,255,0.07)'
+                                  : 'rgba(118,118,128,0.10)',
+                              borderColor:
+                                theme.mode === 'dark'
+                                  ? 'rgba(255,255,255,0.12)'
+                                  : 'rgba(0,0,0,0.08)',
+                            },
+                          ]}
+                        >
+                          <SfMailIcon
+                            name={isImg ? 'images-outline' : 'document-text-outline'}
+                            size={12.5}
+                            color={accent}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.attChipText,
+                              { color: theme.textSecondary, fontFamily: SF_FONT.medium },
+                            ]}
+                          >
+                            {chip.fileName}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                    {attachmentChips.length > 2 ? (
+                      <View
+                        style={[
+                          styles.attChipOverflow,
+                          {
+                            backgroundColor:
+                              theme.mode === 'dark'
+                                ? 'rgba(255,255,255,0.08)'
+                                : 'rgba(118,118,128,0.12)',
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.attChipText,
+                            { color: theme.textSecondary, fontFamily: SF_FONT.semibold },
+                          ]}
+                        >
+                          +{attachmentChips.length - 2}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
@@ -805,6 +892,31 @@ const styles = StyleSheet.create({
     paddingVertical: 4.5,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  attChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  attChipPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4.5,
+    maxWidth: 142,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  attChipOverflow: {
+    paddingHorizontal: 7,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+  },
+  attChipText: {
+    fontSize: 11.5,
+    includeFontPadding: false,
   },
   otpCopyText: {
     fontSize: 12.5,

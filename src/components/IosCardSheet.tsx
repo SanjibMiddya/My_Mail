@@ -56,8 +56,8 @@ const IosCardSheetInner: React.FC<IosCardSheetProps> = ({
   const screenHRef = useRef(screenH);
   screenHRef.current = screenH;
 
-  const translateY = useSharedValue(visible ? 0 : screenH);
-  const backdropOpacity = useSharedValue(visible ? 1 : 0);
+  const translateY = useSharedValue(screenH);
+  const backdropOpacity = useSharedValue(0);
 
   const cardTop = Math.max(insets.top + topOffsetExtra, 46);
   const sheetBg = backgroundColor ?? theme.sheetSurface;
@@ -87,6 +87,9 @@ const IosCardSheetInner: React.FC<IosCardSheetProps> = ({
       const raf = requestAnimationFrame(() => {
         translateY.value = withSpring(0, IOS_SHEET_OPEN_SPRING);
         backdropOpacity.value = withTiming(1, { duration: 220, easing: IOS_SHEET_CLOSE_EASE });
+        if (parentRecession) {
+          parentRecession.value = withSpring(1, IOS_SHEET_OPEN_SPRING);
+        }
       });
       return () => cancelAnimationFrame(raf);
     }

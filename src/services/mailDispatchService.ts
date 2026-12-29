@@ -1,5 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { getAngusMailModule, isAngusMailNativeAvailable } from '../../modules/angus-mail';
+import { dismissTransferHyperIsland, showTransferHyperIsland } from '../../modules/liquid-glass';
 import { findSpecialFolder, getAccountById } from '../db/database';
 import {
   deleteOutboxItem,
@@ -8,7 +9,7 @@ import {
   markAttachmentDownloaded,
   updateOutboxItemState,
 } from '../db/phase3Db';
-import type { ComposeDraft, MailAttachment, MailMessage } from '../types/mail';
+import type { ComposeDraft, MailAttachment, MailMessage, MailPriorityLevel, MailSensitivityLevel } from '../types/mail';
 import { getCacheRootUri, readFileAsBase64, sanitizeFileName, writeBase64ToFile } from '../utils/fsBridge';
 import {
   downloadExchangeEwsAttachment,
@@ -16,7 +17,65 @@ import {
 } from './protocols/exchangeEwsAdapter';
 import { sendGmailApiEmail } from './protocols/gmailApiAdapter';
 import { sendMsGraphEmail } from './protocols/msGraphAdapter';
-import { buildImapNativeConfig, resolveActiveSecret, syncSentFolderAfterDispatch } from './syncEngine';
+import { buildImapNativeConfig, resolveActiveSecret, syncDraftsFolderAfterSave, syncSentFolderAfterDispatch } from './syncEngine';
+
+export interface InlineCidImage {
+  contentId: string;
+  fileName: string;
+  mimeType: string;
+  base64: string;
+}
+
+/**
+ * Pass 50: Extract embedded `data:image/...;base64,...` (signature logos, inline pictures)
+ * into RFC-2387 `cid:` attachments so Gmail, Outlook, IceWarp, RediffmailPro & Apple Mail
+ * NEVER strip or break the sender's signature logo!
+ */
+export function extractInlineDataImages(htmlBody: string): {
+  htmlBody: string;
+  inlineImages: InlineCidImage[];
+} {
+  if (!htmlBody || !/data:image\//i.test(htmlBody)) {
+    return { htmlBody, inlineImages: [] };
+  }
+  const inlineImages: InlineCidImage[] = [];
+  const dedupeMap = new Map<string, string>();
+  const stamp = Date.now().toString(36);
+  let seq = 0;
+
+  const rewritten = htmlBody.replace(
+    /(src\s*=\s*["'])(data:(image\/[a-z0-9.+-]+);base64,([^"']+))(["'])/gi,
+    (_full, prefix: string, _dataUri: string, rawMime: string, rawB64: string, suffix: string) => {
+      const cleanB64 = rawB64.replace(/\s+/g, '');
+      if (cleanB64.length < 16) return _full;
+      const mimeLower = rawMime.toLowerCase() === 'image/jpg' ? 'image/jpeg' : rawMime.toLowerCase();
+      const dedupeKey = `${mimeLower}:${cleanB64.slice(0, 64)}:${cleanB64.length}`;
+      let cid = dedupeMap.get(dedupeKey);
+      if (!cid) {
+        seq += 1;
+        const ext =
+          mimeLower.includes('jpeg')
+            ? 'jpg'
+            : mimeLower.includes('gif')
+              ? 'gif'
+              : mimeLower.includes('webp')
+                ? 'webp'
+                : 'png';
+        cid = `sig_logo_${stamp}_${seq}@mymail.local`;
+        dedupeMap.set(dedupeKey, cid);
+        inlineImages.push({
+          contentId: cid,
+          fileName: `signature_logo_${seq}.${ext}`,
+          mimeType: mimeLower,
+          base64: cleanB64,
+        });
+      }
+      return `${prefix}cid:${cid}${suffix}`;
+    }
+  );
+
+  return { htmlBody: rewritten, inlineImages };
+}
 
 export function composeDraftToHtml(draft: ComposeDraft, signatureHtml: string): {
   textBody: string;
@@ -56,6 +115,8 @@ async function transmitRenderedEmail(params: {
   attachments: ComposeDraft['attachments'];
   inReplyTo: string;
   referencesHdr: string;
+  priority?: MailPriorityLevel;
+  sensitivity?: MailSensitivityLevel;
 }): Promise<void> {
   const account = await getAccountById(params.accountId);
   if (!account) {
@@ -73,14 +134,18 @@ async function transmitRenderedEmail(params: {
         // Skip unreadable attachment
       }
     }
+    const extractedGmail = extractInlineDataImages(params.htmlBody);
     await sendGmailApiEmail(token, {
       to: params.to,
       cc: params.cc,
       bcc: params.bcc,
       subject: params.subject,
       textBody: params.textBody,
-      htmlBody: params.htmlBody,
+      htmlBody: extractedGmail.htmlBody,
+      inlineImages: extractedGmail.inlineImages,
       attachments: encodedAtts,
+      priority: params.priority,
+      sensitivity: params.sensitivity,
     });
     return;
   }
@@ -96,13 +161,17 @@ async function transmitRenderedEmail(params: {
         // Skip unreadable attachment
       }
     }
+    const extractedGraph = extractInlineDataImages(params.htmlBody);
     await sendMsGraphEmail(token, {
       to: params.to,
       cc: params.cc,
       bcc: params.bcc,
       subject: params.subject,
-      htmlBody: params.htmlBody,
+      htmlBody: extractedGraph.htmlBody,
+      inlineImages: extractedGraph.inlineImages,
       attachments: encodedAtts,
+      priority: params.priority,
+      sensitivity: params.sensitivity,
     });
     return;
   }
@@ -116,19 +185,25 @@ async function transmitRenderedEmail(params: {
         secret,
         authType: account.authType,
       },
-      {
-        to: params.to,
-        cc: params.cc,
-        bcc: params.bcc,
-        subject: params.subject,
-        htmlBody: params.htmlBody,
-        attachments: params.attachments.map((a) => ({
-          uri: a.uri,
-          fileName: a.fileName,
-          mimeType: a.mimeType,
-        })),
-        saveOnly: false,
-      }
+      (() => {
+        const extractedEws = extractInlineDataImages(params.htmlBody);
+        return {
+          to: params.to,
+          cc: params.cc,
+          bcc: params.bcc,
+          subject: params.subject,
+          htmlBody: extractedEws.htmlBody,
+          inlineImages: extractedEws.inlineImages,
+          attachments: params.attachments.map((a) => ({
+            uri: a.uri,
+            fileName: a.fileName,
+            mimeType: a.mimeType,
+          })),
+          saveOnly: false,
+          priority: params.priority,
+          sensitivity: params.sensitivity,
+        };
+      })()
     );
     return;
   }
@@ -140,7 +215,10 @@ async function transmitRenderedEmail(params: {
   const config = await buildImapNativeConfig(account);
   const sentFolder = await findSpecialFolder(account.id, 'sent');
 
-  await native.sendEmail(config, {
+  const smtpPayload: Parameters<typeof native.sendEmail>[1] & {
+    priority?: MailPriorityLevel;
+    sensitivity?: MailSensitivityLevel;
+  } = {
     fromEmail: account.email,
     fromName: account.displayName,
     to: params.to,
@@ -151,13 +229,16 @@ async function transmitRenderedEmail(params: {
     htmlBody: params.htmlBody,
     inReplyTo: params.inReplyTo,
     references: params.referencesHdr,
+    priority: params.priority ?? 'normal',
+    sensitivity: params.sensitivity ?? 'normal',
     appendToFolder:
       account.provider === 'gmail' ? '' : (sentFolder?.fullName ?? ''),
     attachments: params.attachments.map((a) => ({
       path: a.uri,
       fileName: a.fileName,
     })),
-  });
+  };
+  await native.sendEmail(config, smtpPayload);
 }
 
 export async function dispatchDraftNow(draft: ComposeDraft): Promise<{ sent: boolean; queued: boolean }> {
@@ -179,6 +260,8 @@ export async function dispatchDraftNow(draft: ComposeDraft): Promise<{ sent: boo
       attachments: draft.attachments,
       inReplyTo: draft.inReplyTo,
       referencesHdr: draft.referencesHdr,
+      priority: draft.priority,
+      sensitivity: draft.sensitivity,
     });
     void syncSentFolderAfterDispatch(draft.accountId);
     return { sent: true, queued: false };
@@ -196,6 +279,8 @@ export async function dispatchDraftNow(draft: ComposeDraft): Promise<{ sent: boo
       inReplyTo: draft.inReplyTo,
       referencesHdr: draft.referencesHdr,
       scheduledAt: null,
+      priority: draft.priority,
+      sensitivity: draft.sensitivity,
     });
     throw err;
   }
@@ -219,6 +304,8 @@ export async function scheduleDraftSendLater(
     inReplyTo: draft.inReplyTo,
     referencesHdr: draft.referencesHdr,
     scheduledAt: scheduledAtMs,
+    priority: draft.priority,
+    sensitivity: draft.sensitivity,
   });
 }
 
@@ -246,6 +333,7 @@ export async function syncDraftToServer(draft: ComposeDraft): Promise<void> {
           saveOnly: true,
         }
       );
+      void syncDraftsFolderAfterSave(draft.accountId);
       return;
     }
 
@@ -266,6 +354,7 @@ export async function syncDraftToServer(draft: ComposeDraft): Promise<void> {
         inReplyTo: draft.inReplyTo,
         references: draft.referencesHdr,
       });
+      void syncDraftsFolderAfterSave(draft.accountId);
     }
   } catch {
     // Local draft already persisted in SQLite
@@ -299,9 +388,12 @@ export async function flushDueOutboxQueue(): Promise<number> {
         attachments: item.attachments,
         inReplyTo: item.inReplyTo,
         referencesHdr: item.referencesHdr,
+        priority: item.priority,
+        sensitivity: item.sensitivity,
       });
       await deleteOutboxItem(item.id);
       sentCount += 1;
+      void syncSentFolderAfterDispatch(item.accountId);
     } catch (err) {
       await updateOutboxItemState(
         item.id,
@@ -360,7 +452,8 @@ export async function downloadAttachmentFile(
   const destUri = `${dirUri}${att.accountId.slice(0, 8)}_${att.uid}_${att.partIndex}_${safeName}`;
 
   let finalPath = destUri;
-
+  showTransferHyperIsland(att.fileName || 'Attachment', 28, false);
+  try {
   if (account.protocol === 'imap' && isAngusMailNativeAvailable()) {
     const native = getAngusMailModule();
     const config = await buildImapNativeConfig(account);
@@ -423,8 +516,12 @@ export async function downloadAttachmentFile(
     throw new Error('Attachment download is unavailable for this account.');
   }
 
+  showTransferHyperIsland(att.fileName || 'Attachment', 100, false);
   await markAttachmentDownloaded(att.id, finalPath, userOpened);
   return finalPath;
+  } finally {
+    setTimeout(() => dismissTransferHyperIsland(), 900);
+  }
 }
 
 export async function fetchRawMessageSource(msg: MailMessage): Promise<string> {

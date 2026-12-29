@@ -56,7 +56,7 @@ if (!TaskManager.isTaskDefined(MY_MAIL_BG_SYNC_TASK)) {
       await flushDueOutboxQueue();
       await purgeExpiredOtpMessages().catch(() => 0);
       await syncAllAccounts();
-      await prefetchAllInboxesBodies(10).catch(() => {});
+      await prefetchAllInboxesBodies(3).catch(() => {});
 
       const afterUnread = await queryMessages(
         { kind: 'smart', smartId: 'unread', title: 'Unread' },

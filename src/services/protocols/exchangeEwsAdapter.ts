@@ -330,21 +330,27 @@ export async function sendOrSaveExchangeEwsEmail(
     bcc?: string[];
     subject: string;
     htmlBody: string;
+    inlineImages?: Array<{ contentId: string; fileName: string; mimeType: string; base64: string }>;
     attachments?: Array<{ uri: string; fileName: string; mimeType: string }>;
     saveOnly?: boolean;
+    priority?: 'high' | 'normal' | 'low';
+    sensitivity?: 'normal' | 'personal' | 'private' | 'confidential';
   }
 ): Promise<{ itemId: string }> {
   const disposition = payload.saveOnly ? 'SaveOnly' : 'SendAndSaveCopy';
   const targetFolder = payload.saveOnly ? 'drafts' : 'sentitems';
+  const hasAnyAtts = Boolean((payload.attachments?.length ?? 0) > 0 || (payload.inlineImages?.length ?? 0) > 0);
 
   const createXml = await ewsSoapRequest(
     creds,
-    `<m:CreateItem MessageDisposition="${payload.attachments?.length ? 'SaveOnly' : disposition}">
+    `<m:CreateItem MessageDisposition="${hasAnyAtts ? 'SaveOnly' : disposition}">
       <m:SavedItemFolderId><t:DistinguishedFolderId Id="${targetFolder}" /></m:SavedItemFolderId>
       <m:Items>
         <t:Message>
           <t:Subject>${xmlEscape(payload.subject)}</t:Subject>
+          ${payload.sensitivity && payload.sensitivity !== 'normal' ? `<t:Sensitivity>${payload.sensitivity === 'confidential' ? 'Confidential' : payload.sensitivity === 'private' ? 'Private' : 'Personal'}</t:Sensitivity>` : ''}
           <t:Body BodyType="HTML">${xmlEscape(payload.htmlBody)}</t:Body>
+          ${payload.priority && payload.priority !== 'normal' ? `<t:Importance>${payload.priority === 'high' ? 'High' : 'Low'}</t:Importance>` : ''}
           ${buildRecipientsXml('ToRecipients', payload.to)}
           ${buildRecipientsXml('CcRecipients', payload.cc)}
           ${buildRecipientsXml('BccRecipients', payload.bcc)}
@@ -356,14 +362,26 @@ export async function sendOrSaveExchangeEwsEmail(
   const itemId = extractAttr(createXml, 'ItemId', 'Id');
   const changeKey = extractAttr(createXml, 'ItemId', 'ChangeKey');
 
-  if (payload.attachments && payload.attachments.length > 0 && itemId) {
+  if (hasAnyAtts && itemId) {
     const attNodes: string[] = [];
-    for (const att of payload.attachments) {
+    for (const img of payload.inlineImages ?? []) {
+      attNodes.push(
+        `<t:FileAttachment>
+          <t:Name>${xmlEscape(img.fileName)}</t:Name>
+          <t:ContentType>${xmlEscape(img.mimeType || 'image/png')}</t:ContentType>
+          <t:ContentId>${xmlEscape(img.contentId)}</t:ContentId>
+          <t:IsInline>true</t:IsInline>
+          <t:Content>${img.base64}</t:Content>
+        </t:FileAttachment>`
+      );
+    }
+    for (const att of payload.attachments ?? []) {
       const b64 = await readFileAsBase64(att.uri);
       attNodes.push(
         `<t:FileAttachment>
           <t:Name>${xmlEscape(att.fileName)}</t:Name>
           <t:ContentType>${xmlEscape(att.mimeType || 'application/octet-stream')}</t:ContentType>
+          <t:IsInline>false</t:IsInline>
           <t:Content>${b64}</t:Content>
         </t:FileAttachment>`
       );

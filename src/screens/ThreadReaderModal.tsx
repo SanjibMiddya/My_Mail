@@ -1,3 +1,4 @@
+import { formatDateTimeFull, formatDateTimeShort, useTimeFormat } from '../utils/timeFormat';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -6,9 +7,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import * as Linking from 'expo-linking';
 import * as Haptics from 'expo-haptics';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
@@ -53,6 +56,7 @@ import type { ComposeMode, MailAttachment, MailFolder, MailMessage } from '../ty
 import type { BrowserMode, ThreadOrderMode } from '../types/settings';
 import { formatBytes } from '../utils/fsBridge';
 import { cleanEmailSnippet, formatRecipientClean, formatSenderDisplayName } from '../utils/mailTextFormat';
+import { escapeHtmlText, isSafeExternalUrl, sanitizeEmailHtml } from '../utils/htmlSanitizer';
 
 interface Props {
   visible: boolean;
@@ -111,8 +115,11 @@ function buildReaderHtml(params: {
   msg: MailMessage;
   useDarkInversion: boolean;
   stripTrackers: boolean;
+  viewportWidth: number;
+  fitWideTables: boolean;
 }): string {
-  const { msg, useDarkInversion, stripTrackers } = params;
+  const { msg, useDarkInversion, stripTrackers, viewportWidth, fitWideTables } = params;
+  const safeVw = Math.max(280, Math.floor(viewportWidth || 360));
   let body = (msg.textHtml || '').trim();
   const isPlainOnly = !body;
 
@@ -129,13 +136,14 @@ function buildReaderHtml(params: {
       const escapedCid = cleanCid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       body = body.replace(new RegExp(`cid:${escapedCid}`, 'gi'), dataUri);
     }
+    body = sanitizeEmailHtml(body);
     if (stripTrackers) {
       body = stripTrackingPixelsOnly(body).cleaned;
     }
   }
 
   const csp =
-    "default-src 'self' 'unsafe-inline' data: cid: file: https: http:; script-src 'unsafe-inline';";
+    "default-src 'none'; img-src data: cid: https: http:; style-src 'unsafe-inline'; font-src data: https:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none';";
 
   const themeCss = useDarkInversion
     ? `
@@ -150,6 +158,7 @@ function buildReaderHtml(params: {
       }
       a { color: #4DA3FF !important; }
       hr { border: none; border-top: 1px solid rgba(255,255,255,0.16); }
+      .mm-table-scroll { border: 1px solid rgba(255,255,255,0.16); }
     `
     : `
       :root { color-scheme: light; }
@@ -158,6 +167,7 @@ function buildReaderHtml(params: {
         color: #1C1C1E !important;
       }
       a { color: #007AFF; }
+      .mm-table-scroll { border: 1px solid rgba(15,23,42,0.12); }
     `;
 
   return `<!DOCTYPE html>
@@ -165,32 +175,45 @@ function buildReaderHtml(params: {
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="${csp}" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>
-  * { box-sizing: border-box; }
+  *, *::before, *::after { box-sizing: border-box; }
   html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+    overflow-y: hidden !important;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 15.5px;
-    line-height: 1.56;
+    line-height: 1.54;
+    overflow-wrap: anywhere;
     word-wrap: break-word;
-    overflow-wrap: break-word;
-    overflow-x: hidden;
-    overflow-y: hidden;
+    -webkit-text-size-adjust: 100%;
   }
   #mymail-root {
-    padding: 8px 14px 20px 14px;
+    padding: 8px 14px 24px 14px;
     min-height: 60px;
-    width: 100%;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: hidden !important;
   }
-  img {
+  p, div, span, li, a, blockquote, h1, h2, h3, h4, h5, h6 {
     max-width: 100%;
-    height: auto;
+    overflow-wrap: anywhere;
+    word-wrap: break-word;
+  }
+  img, video, svg, iframe {
+    max-width: 100% !important;
+    height: auto !important;
     object-fit: contain;
   }
-  pre { white-space: pre-wrap; overflow-x: auto; }
+  pre, code {
+    max-width: 100% !important;
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+  }
   .mymail-quote-btn {
     display: inline-block;
     margin: 10px 0 4px 0;
@@ -205,6 +228,68 @@ function buildReaderHtml(params: {
     cursor: pointer;
   }
   .mymail-quote-hidden { display: none !important; }
+  /* Pass 48: Clean Mobile Multi-Column Table Host (Swipe Horizontally OR 1-Tap Fit Screen — ZERO clipping!) */
+  .mm-table-host {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 10px 0 !important;
+  }
+  .mm-table-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 6px 2px;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 11.5px;
+    opacity: 0.80;
+  }
+  .mm-table-btn {
+    border: 1px solid rgba(10, 132, 255, 0.48);
+    background: rgba(10, 132, 255, 0.16);
+    color: #0A84FF;
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .mm-table-scroll {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    touch-action: pan-x pan-y !important;
+    overscroll-behavior-x: contain;
+    display: block !important;
+    border-radius: 10px;
+  }
+  .mm-table-scroll.mm-fit-screen {
+    overflow-x: hidden !important;
+  }
+  .mm-table-inner {
+    display: inline-block;
+    min-width: 100%;
+    vertical-align: top;
+  }
+  .mm-table-scroll table {
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border-collapse: collapse !important;
+  }
+  .mm-table-scroll td, .mm-table-scroll th {
+    font-size: 12.5px !important;
+    line-height: 1.35 !important;
+    padding: 6px 8px !important;
+    white-space: nowrap !important;
+    max-width: 240px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html.mm-zoomed, html.mm-zoomed body, html.mm-zoomed #mymail-root {
+    overflow-x: visible !important;
+  }
   ${themeCss}
 </style>
 </head>
@@ -212,10 +297,11 @@ function buildReaderHtml(params: {
 <div id="mymail-root">${body}</div>
 <script>
   (function() {
-    var lastH = 0;
     var root = document.getElementById('mymail-root');
-
     var IS_DARK = ${useDarkInversion ? 'true' : 'false'};
+    var lastPostedH = 0;
+    var readySent = false;
+    var rafPending = false;
 
     function parseRgb(str) {
       if (!str || str === 'transparent' || str === 'rgba(0, 0, 0, 0)') return null;
@@ -230,53 +316,77 @@ function buildReaderHtml(params: {
       try {
         var container = scopeEl || root;
         var all = container.querySelectorAll('*');
-        for (var i = 0; i < all.length; i++) {
+        var limit = Math.min(all.length, 1400);
+        var edits = [];
+        for (var i = 0; i < limit; i++) {
           var el = all[i];
           var tag = el.tagName;
-          if (tag === 'IMG' || tag === 'SVG' || tag === 'PATH' || tag === 'SCRIPT' || tag === 'STYLE') continue;
-          if (el.hasAttribute('bgcolor')) {
-            el.removeAttribute('bgcolor');
-          }
-          if (tag === 'FONT' && el.hasAttribute('color')) {
-            var fc = (el.getAttribute('color') || '').trim().toLowerCase();
-            if (fc === 'black' || fc === '#000' || fc === '#000000' || fc === '#111' || fc === '#222' || fc === '#222222' || fc === '#333' || fc === '#333333') {
-              el.removeAttribute('color');
-            }
-          }
+          if (tag === 'IMG' || tag === 'SVG' || tag === 'PATH' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'BUTTON') continue;
           var cs = window.getComputedStyle(el);
           var bg = parseRgb(cs.backgroundColor);
+          var nextBg = null;
           if (bg) {
             var bgLuma = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
-            if (bgLuma > 165) {
-              el.style.setProperty('background-color', '#000000', 'important');
-            } else if (bgLuma > 118) {
-              el.style.setProperty('background-color', '#16161A', 'important');
-            }
+            if (bgLuma > 165) nextBg = '#000000';
+            else if (bgLuma > 118) nextBg = '#16161A';
           }
           var fg = parseRgb(cs.color);
+          var nextFg = null;
           if (fg) {
             var r = fg[0], g = fg[1], b = fg[2];
             var fgLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             var sat = Math.max(r, g, b) - Math.min(r, g, b);
             if (fgLuma < 135) {
               if (sat < 48) {
-                el.style.setProperty('color', '#F2F2F7', 'important');
+                nextFg = '#F2F2F7';
               } else {
-                // Brighten dark saturated corporate colors (Outlook navy #1F497D, dark red, dark green)
                 var boost = Math.min(2.3, 175 / Math.max(fgLuma, 35));
-                var nr = Math.min(255, Math.round(r * boost + 38));
-                var ng = Math.min(255, Math.round(g * boost + 38));
-                var nb = Math.min(255, Math.round(b * boost + 38));
-                el.style.setProperty('color', 'rgb(' + nr + ',' + ng + ',' + nb + ')', 'important');
+                nextFg = 'rgb(' + Math.min(255, Math.round(r * boost + 38)) + ',' + Math.min(255, Math.round(g * boost + 38)) + ',' + Math.min(255, Math.round(b * boost + 38)) + ')';
               }
             }
           }
           var bc = parseRgb(cs.borderTopColor);
-          if (bc && (0.2126 * bc[0] + 0.7152 * bc[1] + 0.0722 * bc[2]) < 75) {
-            el.style.setProperty('border-color', 'rgba(255,255,255,0.20)', 'important');
+          var nextBorder = (bc && (0.2126 * bc[0] + 0.7152 * bc[1] + 0.0722 * bc[2]) < 75) ? 'rgba(255,255,255,0.22)' : null;
+          var dropBgAttr = el.hasAttribute('bgcolor');
+          var dropFontCol = tag === 'FONT' && el.hasAttribute('color') && /^(black|#000|#000000|#111|#222|#222222|#333|#333333)$/i.test((el.getAttribute('color') || '').trim());
+          if (nextBg || nextFg || nextBorder || dropBgAttr || dropFontCol) {
+            edits.push([el, nextBg, nextFg, nextBorder, dropBgAttr, dropFontCol]);
+          }
+        }
+        for (var j = 0; j < edits.length; j++) {
+          var item = edits[j];
+          var node = item[0];
+          if (item[4]) node.removeAttribute('bgcolor');
+          if (item[5]) node.removeAttribute('color');
+          if (item[1]) node.style.setProperty('background-color', item[1], 'important');
+          if (item[2]) node.style.setProperty('color', item[2], 'important');
+          if (item[3]) node.style.setProperty('border-color', item[3], 'important');
+        }
+      } catch (e) {}
+    }
+
+    function postHeight(force) {
+      if (!root) return;
+      try {
+        var r = root.getBoundingClientRect();
+        var visualH = Math.ceil(Math.max(r.height || 0, root.scrollHeight || 0, document.body.scrollHeight || 0, 80)) + 28;
+        if (force || !readySent || Math.abs(visualH - lastPostedH) >= 4) {
+          lastPostedH = visualH;
+          readySent = true;
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'height', height: visualH, ready: true }));
           }
         }
       } catch (e) {}
+    }
+
+    function scheduleMeasure(force) {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(function() {
+        rafPending = false;
+        postHeight(Boolean(force));
+      });
     }
 
     function collapseForwardedHeaders() {
@@ -284,7 +394,7 @@ function buildReaderHtml(params: {
         var blocks = root.querySelectorAll('div, p');
         for (var i = 0; i < blocks.length; i++) {
           var el = blocks[i];
-          if (el.id === 'mymail-root' || el.closest('.mymail-quote-hidden')) continue;
+          if (el.id === 'mymail-root' || el.closest('.mymail-quote-hidden') || el.closest('.mm-table-host')) continue;
           var txt = (el.textContent || '').trim();
           if (txt.length > 220 && /^From:/i.test(txt) && /Sent:/i.test(txt) && /To:/i.test(txt)) {
             if (el.querySelectorAll('img').length > 0) continue;
@@ -309,10 +419,9 @@ function buildReaderHtml(params: {
 
     function collapseEmptySpacers() {
       try {
-        // Collapse gigantic empty HTML spacer rows/cells (common in bank marketing emails like Axis Bank)
         var cells = root.querySelectorAll('td, tr, div');
         cells.forEach(function(el) {
-          if (el.id === 'mymail-root') return;
+          if (el.id === 'mymail-root' || el.closest('.mm-table-host')) return;
           if (el.querySelector('img, svg, table, a, p, h1, h2, h3')) return;
           var txt = (el.textContent || '').replace(/[\\s\\u00A0\\u200B\\u200A]+/g, '');
           if (txt.length === 0) {
@@ -329,57 +438,146 @@ function buildReaderHtml(params: {
       } catch (e) {}
     }
 
-    var fittedScale = 1;
-    var fittedVw = 0;
-    var rafPending = false;
-    var readySent = false;
+    var SAFE_VW = ${safeVw};
+    var FIT_WIDE = ${fitWideTables ? 'true' : 'false'};
+    var reportedWideW = 0;
+    var reportedWideCols = 0;
 
-    function fitToViewportAndPostHeight(forceRefit) {
+    function normalizeResponsiveLayout() {
       if (!root) return;
       try {
-        var vw = Math.max(window.innerWidth || document.documentElement.clientWidth || 360, 280);
-        if (forceRefit || fittedVw !== vw) {
-          fittedVw = vw;
-          root.style.zoom = '1';
-          root.style.width = '100%';
-          var maxW = root.scrollWidth;
-          var wideEls = root.querySelectorAll('table, img, div');
-          for (var wi = 0; wi < wideEls.length; wi++) {
-            var elW = wideEls[wi].scrollWidth;
-            if (elW > maxW && elW < 2600) maxW = elW;
+        var availW = Math.max(240, SAFE_VW - 28);
+        var maxTableW = 0;
+        var maxTableCols = 0;
+
+        // 1. Keep all normal text/paragraphs cleanly inside phone screen width (availW)
+        var blocks = root.querySelectorAll('div, section, article, main, p, blockquote, center, header, footer');
+        for (var i = 0; i < blocks.length; i++) {
+          var el = blocks[i];
+          if (el.closest('table') || el.closest('.mm-table-host')) continue;
+          var ml = parseFloat(window.getComputedStyle(el).marginLeft);
+          if (!isNaN(ml) && ml < 0) el.style.marginLeft = '0px';
+          if (!el.querySelector('table')) {
+            el.style.maxWidth = availW + 'px';
+            if (el.scrollWidth > availW + 4) {
+              el.style.width = availW + 'px';
+              el.style.minWidth = '0';
+            }
           }
-          if (maxW > vw + 4) {
-            fittedScale = Math.max(0.42, (vw - 2) / maxW);
-            root.style.width = maxW + 'px';
-            root.style.zoom = String(fittedScale);
-          } else {
-            fittedScale = 1;
+        }
+
+        // 2. Process tables: single-column -> 100% phone width; multi-column -> crisp native-scrollable sheet OR Fit Screen!
+        var tables = root.querySelectorAll('table');
+        for (var t = 0; t < tables.length; t++) {
+          var tbl = tables[t];
+          if (tbl.parentElement && tbl.parentElement.closest('table')) continue;
+          var maxCols = 0;
+          var rows = tbl.rows || [];
+          for (var r = 0; r < Math.min(rows.length, 10); r++) {
+            var cLen = rows[r].cells ? rows[r].cells.length : 0;
+            if (cLen > maxCols) maxCols = cLen;
+          }
+          if (maxCols <= 1) {
+            tbl.removeAttribute('width');
+            tbl.style.width = availW + 'px';
+            tbl.style.maxWidth = availW + 'px';
+            tbl.style.tableLayout = 'fixed';
+            continue;
+          }
+
+          tbl.removeAttribute('align');
+          tbl.removeAttribute('width');
+          tbl.style.marginLeft = '0px';
+          tbl.style.marginRight = '0px';
+          tbl.style.borderCollapse = 'collapse';
+          var cells = tbl.querySelectorAll('td, th, font, span, p');
+          for (var ci = 0; ci < cells.length; ci++) {
+            cells[ci].style.removeProperty('font-size');
+            if (cells[ci].hasAttribute('size')) cells[ci].removeAttribute('size');
+            if (cells[ci].hasAttribute('width')) cells[ci].removeAttribute('width');
+          }
+          var tdAll = tbl.querySelectorAll('td, th');
+          for (var ti = 0; ti < tdAll.length; ti++) {
+            tdAll[ti].style.fontSize = '12.5px';
+            tdAll[ti].style.lineHeight = '1.35';
+            tdAll[ti].style.padding = '6px 8px';
+            tdAll[ti].style.whiteSpace = 'nowrap';
+          }
+
+          // Wrap table once in .mm-table-host -> .mm-table-inner
+          var host = tbl.closest('.mm-table-host');
+          var inner = tbl.closest('.mm-table-inner');
+          if (!host || !inner) {
+            host = document.createElement('div');
+            host.className = 'mm-table-host';
+            inner = document.createElement('div');
+            inner.className = 'mm-table-inner';
+            tbl.parentNode.insertBefore(host, tbl);
+            host.appendChild(inner);
+            inner.appendChild(tbl);
+          }
+
+          inner.style.transform = '';
+          inner.style.transformOrigin = 'top left';
+          inner.style.width = 'auto';
+          host.style.height = '';
+          host.style.overflow = 'visible';
+
+          var rect = tbl.getBoundingClientRect();
+          var natW = Math.ceil(Math.max(tbl.scrollWidth || 0, tbl.offsetWidth || 0, rect.width || 0));
+          var natH = Math.ceil(Math.max(tbl.offsetHeight || 0, tbl.scrollHeight || 0, rect.height || 0, 40));
+
+          if (natW > availW + 8) {
+            if (natW > maxTableW) {
+              maxTableW = natW;
+              maxTableCols = maxCols;
+            }
+            if (FIT_WIDE) {
+              var scale = Math.min(1, Math.max(0.24, (availW - 2) / natW));
+              inner.style.width = natW + 'px';
+              inner.style.transform = 'scale(' + scale + ')';
+              host.style.width = availW + 'px';
+              host.style.height = Math.ceil(natH * scale) + 6 + 'px';
+              host.style.overflow = 'hidden';
+            } else {
+              host.style.width = natW + 'px';
+              host.style.height = '';
+              host.style.overflow = 'visible';
+            }
+          }
+        }
+
+        // Expand #mymail-root width ONLY when Full Size wide table is active so native <ScrollView horizontal> pans cleanly!
+        var targetRootW = (!FIT_WIDE && maxTableW > availW + 8) ? (maxTableW + 28) : SAFE_VW;
+        document.documentElement.style.width = targetRootW + 'px';
+        document.documentElement.style.maxWidth = targetRootW + 'px';
+        document.body.style.width = targetRootW + 'px';
+        document.body.style.maxWidth = targetRootW + 'px';
+        root.style.width = targetRootW + 'px';
+        root.style.maxWidth = targetRootW + 'px';
+
+        if (maxTableW !== reportedWideW || maxTableCols !== reportedWideCols) {
+          reportedWideW = maxTableW;
+          reportedWideCols = maxTableCols;
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(
+              JSON.stringify({
+                type: 'tableInfo',
+                wideWidth: maxTableW > availW + 8 ? (maxTableW + 28) : 0,
+                cols: maxTableCols,
+              })
+            );
           }
         }
       } catch (e) {}
-
-      var rect = root.getBoundingClientRect();
-      var visualH = Math.ceil(Math.max(rect.height || 0, document.body.scrollHeight || 100, 80)) + 12;
-      if (Math.abs(visualH - lastH) >= 4 || !readySent) {
-        lastH = visualH;
-        readySent = true;
-        if (window.ReactNativeWebView) {
-          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'height', height: visualH, ready: true }));
-        }
-      }
     }
 
-    function scheduleMeasure(forceRefit) {
-      if (rafPending) return;
-      rafPending = true;
-      requestAnimationFrame(function() {
-        rafPending = false;
-        fitToViewportAndPostHeight(Boolean(forceRefit));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', function() {
+        var sc = window.visualViewport.scale || 1;
+        document.documentElement.classList.toggle('mm-zoomed', sc > 1.04);
       });
     }
-
-    // Adapt dark colors BEFORE collapsing quotes so hidden subtrees are already styled!
-    adaptDarkColors();
 
     try {
       var quotes = document.querySelectorAll('blockquote, .gmail_quote, #appendonsend ~ div');
@@ -392,7 +590,10 @@ function buildReaderHtml(params: {
         btn.onclick = function() {
           var willShow = q.classList.contains('mymail-quote-hidden');
           q.classList.toggle('mymail-quote-hidden');
-          if (willShow) adaptDarkColors(q);
+          if (willShow) {
+            adaptDarkColors(q);
+            normalizeResponsiveLayout();
+          }
           setTimeout(function() { scheduleMeasure(true); }, 45);
         };
         q.parentNode.insertBefore(btn, q);
@@ -411,16 +612,19 @@ function buildReaderHtml(params: {
       }
     } catch (e) {}
 
-    adaptDarkColors();
     collapseForwardedHeaders();
     collapseEmptySpacers();
-    fitToViewportAndPostHeight(true);
+    normalizeResponsiveLayout();
+    adaptDarkColors();
+    postHeight(true);
+
     window.addEventListener('load', function() {
-      adaptDarkColors();
       collapseEmptySpacers();
+      normalizeResponsiveLayout();
       scheduleMeasure(true);
     });
-    setTimeout(function() { collapseEmptySpacers(); scheduleMeasure(false); }, 120);
+    setTimeout(function() { normalizeResponsiveLayout(); scheduleMeasure(true); }, 140);
+    setTimeout(function() { scheduleMeasure(true); }, 450);
   })();
 </script>
 </body>
@@ -438,17 +642,22 @@ interface MemoMailWebViewProps {
 
 const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
   ({ msg, useDarkInversion, stripTrackers, readerBg, height, onHeight }) => {
+    const { width: winW } = useWindowDimensions();
+    const screenW = Math.max(300, Math.floor(winW || 360));
     const [painted, setPainted] = useState(false);
     const [webReady, setWebReady] = useState(false);
+    const [wideTableWidth, setWideTableWidth] = useState(0);
+    const [fitWideTables, setFitWideTables] = useState(false);
 
     useEffect(() => {
-      const wt = setTimeout(() => setWebReady(true), 180);
+      const wt = setTimeout(() => setWebReady(true), 16);
       return () => clearTimeout(wt);
     }, []);
 
     useEffect(() => {
       setPainted(false);
-      // Failsafe reveal so body is ALWAYS visible even on unusual HTML
+      setWideTableWidth(0);
+      setFitWideTables(false);
       const t = setTimeout(() => setPainted(true), 220);
       return () => clearTimeout(t);
     }, [msg.id, useDarkInversion]);
@@ -459,10 +668,12 @@ const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
           msg,
           useDarkInversion,
           stripTrackers,
+          viewportWidth: screenW,
+          fitWideTables,
         }),
       }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [msg.id, msg.textHtml, msg.textPlain, useDarkInversion, stripTrackers]
+      [msg.id, msg.textHtml, msg.textPlain, useDarkInversion, stripTrackers, screenW, fitWideTables]
     );
 
     if (!webReady) {
@@ -476,41 +687,110 @@ const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
       );
     }
 
+    const hasWideTable = wideTableWidth > screenW + 8;
+    const effectiveWebW = hasWideTable && !fitWideTables ? wideTableWidth : screenW;
+
+    const webViewNode = (
+      <WebView
+        originWhitelist={['about:blank', 'data:*']}
+        allowFileAccess={false}
+        allowUniversalAccessFromFileURLs={false}
+        onShouldStartLoadWithRequest={(req) => {
+          const url = (req.url || '').trim();
+          if (!url || url === 'about:blank' || url.startsWith('data:text/html')) return true;
+          if (isSafeExternalUrl(url, { allowHttp: true, allowMailtoTel: true })) {
+            void Linking.openURL(url).catch(() => {});
+          }
+          return false;
+        }}
+        source={source}
+        androidLayerType="hardware"
+        overScrollMode="never"
+        showsHorizontalScrollIndicator={false}
+        showsVerticalScrollIndicator={false}
+        style={{
+          width: effectiveWebW,
+          height: Math.min(Math.max(height, 100), 24000),
+          backgroundColor: readerBg,
+          opacity: painted ? 1 : 0.01,
+        }}
+        scrollEnabled={false}
+        nestedScrollEnabled={false}
+        javaScriptEnabled
+        onLoadEnd={() => setPainted(true)}
+        onMessage={(ev) => {
+          try {
+            const data = JSON.parse(ev.nativeEvent.data) as {
+              type?: string;
+              height?: number;
+              ready?: boolean;
+              wideWidth?: number;
+              cols?: number;
+            };
+            if (data.ready) setPainted(true);
+            if (data.type === 'tableInfo' && typeof data.wideWidth === 'number') {
+              if (data.wideWidth > screenW + 8) {
+                setWideTableWidth(Math.ceil(data.wideWidth));
+              }
+              return;
+            }
+            if (data.type === 'height' && typeof data.height === 'number') {
+              onHeight(msg.id, Math.ceil(data.height) + 14);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
+      />
+    );
+
     return (
       <View style={{ width: '100%', backgroundColor: readerBg }}>
-        <WebView
-          originWhitelist={['*']}
-          source={source}
-          androidLayerType="hardware"
-          overScrollMode="never"
-          showsHorizontalScrollIndicator={false}
-          showsVerticalScrollIndicator={false}
-          style={{
-            width: '100%',
-            height: Math.min(Math.max(height, 100), 24000),
-            backgroundColor: readerBg,
-            opacity: painted ? 1 : 0.01,
-          }}
-          scrollEnabled={false}
-          nestedScrollEnabled={false}
-          javaScriptEnabled
-          onLoadEnd={() => setPainted(true)}
-          onMessage={(ev) => {
-            try {
-              const data = JSON.parse(ev.nativeEvent.data) as {
-                type?: string;
-                height?: number;
-                ready?: boolean;
-              };
-              if (data.ready) setPainted(true);
-              if (data.type === 'height' && typeof data.height === 'number') {
-                onHeight(msg.id, Math.ceil(data.height) + 14);
-              }
-            } catch {
-              // Ignore
-            }
-          }}
-        />
+        {hasWideTable && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              paddingHorizontal: 14,
+              paddingTop: 4,
+              paddingBottom: 8,
+            }}
+          >
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setFitWideTables((v) => !v);
+              }}
+              style={({ pressed }) => ({
+                paddingHorizontal: 12,
+                paddingVertical: 5,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: 'rgba(10, 132, 255, 0.48)',
+                backgroundColor: pressed ? 'rgba(10, 132, 255, 0.28)' : 'rgba(10, 132, 255, 0.16)',
+              })}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '600', color: '#0A84FF', fontFamily: SF_FONT.semibold }}>
+                {fitWideTables ? 'Full Size' : 'Fit Screen'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        {hasWideTable && !fitWideTables ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={true}
+            overScrollMode="never"
+            bounces={false}
+            contentContainerStyle={{ width: effectiveWebW }}
+          >
+            {webViewNode}
+          </ScrollView>
+        ) : (
+          webViewNode
+        )}
       </View>
     );
   }
@@ -541,6 +821,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
   onTrash,
 }) => {
   const insets = useSafeAreaInsets();
+  const timeFormat = useTimeFormat();
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler({
     onScroll: (ev) => {
@@ -567,8 +848,6 @@ export const ThreadReaderModal: React.FC<Props> = ({
   const [loadingMsgIds, setLoadingMsgIds] = useState<Set<string>>(new Set());
   const [attachmentsByMsg, setAttachmentsByMsg] = useState<Record<string, MailAttachment[]>>({});
   const [inlineBannerUris, setInlineBannerUris] = useState<Record<string, string>>({});
-  const [inlineBannerAspects, setInlineBannerAspects] = useState<Record<string, number>>({});
-  const [failedInlineIds, setFailedInlineIds] = useState<Set<string>>(new Set());
   const handleWebHeight = useCallback((mid: string, nextH: number) => {
     setCachedWebHeight(mid, nextH);
     setWebHeights((prev) =>
@@ -608,46 +887,17 @@ export const ThreadReaderModal: React.FC<Props> = ({
   const toggleVipSender = useMailStore((s) => s.toggleVipSender);
   const isDark = theme.mode === 'dark';
 
-  // Auto-resolve inline image banners (like `KYC Flyer-9.jpg`) into local cached URIs silently!
+  // NEVER auto-download attachments! Only hydrate local thumbnail URIs for files ALREADY downloaded by the user.
   const autoResolveInlineImages = async (
     atts: MailAttachment[],
     isActive: () => boolean
   ) => {
-    const imgs = atts.filter((a) => isImageAttachment(a));
-    for (const imgAtt of imgs) {
+    for (const imgAtt of atts) {
       if (!isActive()) return;
-      if (imgAtt.downloaded && imgAtt.localPath) {
+      if (isImageAttachment(imgAtt) && imgAtt.downloaded && imgAtt.localPath) {
         setInlineBannerUris((prev) =>
           prev[imgAtt.id] ? prev : { ...prev, [imgAtt.id]: imgAtt.localPath! }
         );
-        Image.getSize(
-          imgAtt.localPath,
-          (w, h) => {
-            if (isActive() && w > 0 && h > 0) {
-              setInlineBannerAspects((prev) => ({ ...prev, [imgAtt.id]: w / h }));
-            }
-          },
-          () => {}
-        );
-        continue;
-      }
-      try {
-        const uri = await downloadAttachmentFile(imgAtt, { markUserOpened: false });
-        if (!isActive()) return;
-        setInlineBannerUris((prev) => ({ ...prev, [imgAtt.id]: uri }));
-        Image.getSize(
-          uri,
-          (w, h) => {
-            if (isActive() && w > 0 && h > 0) {
-              setInlineBannerAspects((prev) => ({ ...prev, [imgAtt.id]: w / h }));
-            }
-          },
-          () => {}
-        );
-      } catch {
-        if (isActive()) {
-          setFailedInlineIds((prev) => new Set(prev).add(imgAtt.id));
-        }
       }
     }
   };
@@ -684,7 +934,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
 
       // If target body is ALREADY loaded in RAM or SQLite, only hydrate attachments silently (ZERO spinner!)
       const localTarget = effective.find((m) => m.id === targetId) ?? seedMsg;
-      if (localTarget.bodyLoaded) {
+      if (localTarget.bodyLoaded && (localTarget.textHtml || localTarget.textPlain)) {
         if (!instantRam?.attachments) {
           const atts = await listAllAttachmentsForMessage(targetId).catch(() => []);
           if (!active) return;
@@ -726,7 +976,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
 
     const deferTimer = setTimeout(() => {
       if (active) void loadThread();
-    }, 60);
+    }, 16);
     return () => {
       active = false;
       clearTimeout(deferTimer);
@@ -735,7 +985,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
 
   // Immediately absorb hydrated body if parent `mailStore.openMessage` finishes first!
   useEffect(() => {
-    if (!visible || !initialMessage || !initialMessage.bodyLoaded) return;
+    if (!visible || !initialMessage || !initialMessage.bodyLoaded || (!initialMessage.textHtml && !initialMessage.textPlain)) return;
     setThreadMessages((prev) => {
       const hit = prev.find((m) => m.id === initialMessage.id);
       if (hit && hit.bodyLoaded) return prev;
@@ -833,8 +1083,11 @@ export const ThreadReaderModal: React.FC<Props> = ({
           item.id === att.id ? { ...item, downloaded: true, localPath: uri } : item
         ),
       }));
-      setViewerAtt({ ...att, downloaded: true, localPath: uri });
-      setViewerUri(uri);
+      if (isImageAttachment(att)) {
+        setInlineBannerUris((prev) => ({ ...prev, [att.id]: uri }));
+      }
+      // Download ONLY on first tap — user taps again to open preview!
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       setReaderNotice({
         title: 'Download Failed',
@@ -849,12 +1102,15 @@ export const ThreadReaderModal: React.FC<Props> = ({
     if (!activeLatest) return;
     void Haptics.selectionAsync();
     try {
+      const safeBody = activeLatest.textHtml
+        ? sanitizeEmailHtml(activeLatest.textHtml)
+        : `<pre>${escapeHtmlText(activeLatest.textPlain || activeLatest.snippet)}</pre>`;
       const html = `<!DOCTYPE html><html><body style="font-family:-apple-system,sans-serif;padding:24px;">
-        <h2>${activeLatest.subject}</h2>
-        <p><strong>From:</strong> ${formatSenderDisplayName(activeLatest.fromName, activeLatest.fromEmail)} &lt;${activeLatest.fromEmail}&gt;</p>
-        <p><strong>Date:</strong> ${new Date(activeLatest.receivedAt).toLocaleString()}</p>
+        <h2>${escapeHtmlText(activeLatest.subject)}</h2>
+        <p><strong>From:</strong> ${escapeHtmlText(formatSenderDisplayName(activeLatest.fromName, activeLatest.fromEmail))} &lt;${escapeHtmlText(activeLatest.fromEmail)}&gt;</p>
+        <p><strong>Date:</strong> ${escapeHtmlText(formatDateTimeFull(activeLatest.receivedAt, timeFormat))}</p>
         <hr/>
-        ${activeLatest.textHtml || `<pre>${activeLatest.textPlain || activeLatest.snippet}</pre>`}
+        ${safeBody}
       </body></html>`;
       const { uri } = await Print.printToFileAsync({ html });
       const canShare = await Sharing.isAvailableAsync();
@@ -941,7 +1197,6 @@ export const ThreadReaderModal: React.FC<Props> = ({
 
             // Separate real downloadable file attachments from inline image banners!
             const htmlLower = (msg.textHtml || '').toLowerCase();
-            const inlineImageBanners: MailAttachment[] = [];
             const fileAttachments: MailAttachment[] = [];
 
             for (const att of allAtts) {
@@ -956,12 +1211,8 @@ export const ThreadReaderModal: React.FC<Props> = ({
                 // Already rendered inside HTML via cid: — NEVER show as download chip!
                 continue;
               }
-              if (isImageAttachment(att)) {
-                // Standalone corporate flyer / image attachment -> render inline as full-width visual banner!
-                inlineImageBanners.push(att);
-              } else if (!att.isInline) {
-                fileAttachments.push(att);
-              }
+              // Every non-CID attachment (photo or document) stays as a compact manual-download chip (NEVER auto-downloaded or giant banner!)
+              fileAttachments.push(att);
             }
 
             const unsubInfo = parseListUnsubscribe(msg);
@@ -1009,12 +1260,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                           { color: secondaryInk, fontFamily: SF_FONT.regular },
                         ]}
                       >
-                        {new Date(msg.receivedAt).toLocaleString([], {
-                          day: 'numeric',
-                          month: 'short',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
+                        {formatDateTimeShort(msg.receivedAt, timeFormat)}
                       </Text>
                     </View>
 
@@ -1155,9 +1401,21 @@ export const ThreadReaderModal: React.FC<Props> = ({
                             >
                               {busy ? (
                                 <ActivityIndicator size="small" color={theme.accentBlue} />
+                              ) : isImageAttachment(att) && (inlineBannerUris[att.id] || (att.downloaded && att.localPath)) ? (
+                                <Image
+                                  source={{ uri: inlineBannerUris[att.id] || att.localPath! }}
+                                  style={styles.attThumb}
+                                  resizeMode="cover"
+                                />
                               ) : (
                                 <SfMailIcon
-                                  name={att.downloaded ? 'document-text' : 'download-outline'}
+                                  name={
+                                    isImageAttachment(att)
+                                      ? 'images-outline'
+                                      : att.downloaded
+                                        ? 'document-text'
+                                        : 'download-outline'
+                                  }
                                   size={19}
                                   color={att.downloaded ? theme.successGreen : theme.accentBlue}
                                 />
@@ -1170,7 +1428,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
                                   {att.fileName}
                                 </Text>
                                 <Text style={[styles.attSize, { color: secondaryInk }]}>
-                                  {formatBytes(att.sizeBytes)}
+                                  {formatBytes(att.sizeBytes)} · {att.downloaded ? 'Tap to open' : 'Tap to download'}
                                 </Text>
                               </View>
                             </Pressable>
@@ -1193,71 +1451,6 @@ export const ThreadReaderModal: React.FC<Props> = ({
                         height={webHeight}
                         onHeight={handleWebHeight}
                       />
-                    )}
-
-                    {/* Auto-Rendered Inline Image Banners (KYC Flyers, Infographics, Photos) */}
-                    {inlineImageBanners.length > 0 && (
-                      <Animated.View entering={FadeIn.duration(200)} style={styles.inlineBannersWrap}>
-                        {inlineImageBanners.map((att) => {
-                          const localUri = inlineBannerUris[att.id];
-                          const aspect = inlineBannerAspects[att.id] ?? 1.25;
-                          return (
-                            <Pressable
-                              key={att.id}
-                              onPress={() => void handleTapAttachment(att)}
-                              style={[
-                                styles.inlineBannerCard,
-                                {
-                                  backgroundColor: useDarkInversion ? '#141416' : '#F2F2F7',
-                                },
-                              ]}
-                            >
-                              {localUri ? (
-                                <Image
-                                  source={{ uri: localUri }}
-                                  style={{
-                                    width: '100%',
-                                    aspectRatio: Math.max(0.45, Math.min(2.8, aspect)),
-                                  }}
-                                  resizeMode="contain"
-                                />
-                              ) : (
-                                <View style={styles.bannerPlaceholder}>
-                                  {failedInlineIds.has(att.id) ? (
-                                    <>
-                                      <SfMailIcon name="cloud-download-outline" size={18} color={theme.accentBlue} />
-                                      <Text
-                                        numberOfLines={1}
-                                        style={{
-                                          color: theme.accentBlue,
-                                          fontSize: 13,
-                                          fontFamily: SF_FONT.semibold,
-                                        }}
-                                      >
-                                        Tap to download {att.fileName}
-                                      </Text>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <ActivityIndicator size="small" color={theme.accentBlue} />
-                                      <Text
-                                        numberOfLines={1}
-                                        style={{
-                                          color: secondaryInk,
-                                          fontSize: 12.5,
-                                          fontFamily: SF_FONT.medium,
-                                        }}
-                                      >
-                                        Loading {att.fileName}...
-                                      </Text>
-                                    </>
-                                  )}
-                                </View>
-                              )}
-                            </Pressable>
-                          );
-                        })}
-                      </Animated.View>
                     )}
                   </Animated.View>
                 )}
@@ -1400,7 +1593,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
               onComposeNew();
             }}
           >
-            <SfMailIcon name="compose" size={22.5} color={glassInk} />
+            <SfMailIcon name="compose" size={22} color={glassInk} />
           </AppleGlassCircleButton>
         </View>
       )}
@@ -2056,7 +2249,6 @@ export const ThreadReaderModal: React.FC<Props> = ({
       />
       )}
 
-      {viewerAtt !== null && viewerUri !== null && (
       <AttachmentViewerModal
         visible={viewerAtt !== null && viewerUri !== null}
         attachment={viewerAtt}
@@ -2067,7 +2259,6 @@ export const ThreadReaderModal: React.FC<Props> = ({
           setViewerUri(null);
         }}
       />
-      )}
     </View>
   );
 };
@@ -2168,6 +2359,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 14,
   },
+  attThumb: { width: 38, height: 38, borderRadius: 8 },
   attName: { fontSize: 13.5, fontWeight: '600' },
   attSize: { fontSize: 11.5, marginTop: 1 },
   bodyLoader: { padding: 28, alignItems: 'center' },

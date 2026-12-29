@@ -1,3 +1,4 @@
+import { isSafeExternalUrl } from '../utils/htmlSanitizer';
 import { Linking } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { getAccountById } from '../db/database';
@@ -100,7 +101,10 @@ export async function executeUnsubscribe(
     if (browserMode === 'in_app') {
       await WebBrowser.openBrowserAsync(info.httpUrl);
     } else {
-      await Linking.openURL(info.httpUrl);
+      if (!isSafeExternalUrl(info.httpUrl, { allowHttp: true, blockPrivateIps: true })) {
+    throw new Error('Blocked unsafe unsubscribe URL.');
+  }
+  await Linking.openURL(info.httpUrl);
     }
     return 'Opened mailing list unsubscribe page.';
   }

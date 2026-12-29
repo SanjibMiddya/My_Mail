@@ -277,24 +277,54 @@ export async function sendMsGraphEmail(
     bcc?: string[];
     subject: string;
     htmlBody: string;
+    inlineImages?: Array<{ contentId: string; fileName: string; mimeType: string; base64: string }>;
     attachments?: Array<{ fileName: string; mimeType: string; base64: string }>;
+    priority?: 'high' | 'normal' | 'low';
+    sensitivity?: 'normal' | 'personal' | 'private' | 'confidential';
   }
 ): Promise<void> {
   const mapRec = (arr?: string[]) =>
     (arr ?? []).map((address) => ({ emailAddress: { address } }));
 
-  const graphAtts = (payload.attachments ?? []).map((a) => ({
-    '@odata.type': '#microsoft.graph.fileAttachment',
-    name: a.fileName,
-    contentType: a.mimeType || 'application/octet-stream',
-    contentBytes: a.base64,
-  }));
+  const graphAtts: Array<Record<string, unknown>> = [
+    ...(payload.inlineImages ?? []).map((img) => ({
+      '@odata.type': '#microsoft.graph.fileAttachment',
+      name: img.fileName,
+      contentType: img.mimeType || 'image/png',
+      contentBytes: img.base64,
+      isInline: true,
+      contentId: img.contentId,
+    })),
+    ...(payload.attachments ?? []).map((a) => ({
+      '@odata.type': '#microsoft.graph.fileAttachment',
+      name: a.fileName,
+      contentType: a.mimeType || 'application/octet-stream',
+      contentBytes: a.base64,
+      isInline: false,
+    })),
+  ];
 
   await graphFetch(accessToken, '/me/sendMail', {
     method: 'POST',
     body: JSON.stringify({
       message: {
         subject: payload.subject,
+        ...(payload.priority && payload.priority !== 'normal' ? { importance: payload.priority } : {}),
+        ...(payload.sensitivity && payload.sensitivity !== 'normal'
+          ? {
+              internetMessageHeaders: [
+                {
+                  name: 'Sensitivity',
+                  value:
+                    payload.sensitivity === 'confidential'
+                      ? 'Company-Confidential'
+                      : payload.sensitivity === 'private'
+                        ? 'Private'
+                        : 'Personal',
+                },
+              ],
+            }
+          : {}),
         body: { contentType: 'HTML', content: payload.htmlBody },
         toRecipients: mapRec(payload.to),
         ccRecipients: mapRec(payload.cc),

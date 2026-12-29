@@ -289,5 +289,45 @@ export async function listRecentDownloadedAttachments(
   }
 }
 
+export interface InboxAttachmentChip {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
 
-
+export async function listAttachmentPreviewsForMessages(
+  messageIds: string[]
+): Promise<Record<string, InboxAttachmentChip[]>> {
+  const uniqueIds = Array.from(new Set(messageIds.filter(Boolean))).slice(0, 80);
+  if (uniqueIds.length === 0) return {};
+  const db = await getDatabase();
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  try {
+    const rows = await db.getAllAsync<Record<string, unknown>>(
+      `SELECT id, message_id, file_name, mime_type, size_bytes
+       FROM attachments
+       WHERE message_id IN (${placeholders})
+         AND is_inline = 0
+         AND (content_id IS NULL OR content_id = '')
+       ORDER BY part_index ASC;`,
+      uniqueIds
+    );
+    const out: Record<string, InboxAttachmentChip[]> = {};
+    for (const r of rows) {
+      const mid = String(r.message_id ?? '');
+      if (!mid) continue;
+      const list = out[mid] ?? (out[mid] = []);
+      if (list.length >= 4) continue;
+      list.push({
+        id: String(r.id ?? `${mid}_${list.length}`),
+        fileName: String(r.file_name ?? 'Attachment'),
+        mimeType: String(r.mime_type ?? 'application/octet-stream'),
+        sizeBytes: Number(r.size_bytes ?? 0) || 0,
+      });
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}

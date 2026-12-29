@@ -40,3 +40,10 @@ yarn-error.*
 /ios
 /android
 .patch_backups/
+
+# Security audit & local secrets
+.env
+.env.*
+AUDIT.md
+*_audit_report.txt
+forensic_deep_audit_*.txt

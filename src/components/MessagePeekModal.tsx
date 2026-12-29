@@ -1,3 +1,4 @@
+import { formatDateTimeShort, useTimeFormat } from '../utils/timeFormat';
 import React, { useEffect, useState } from 'react';
 import {
   BackHandler,
@@ -15,7 +16,7 @@ import {
   isLiquidGlassNativeAvailable,
   LiquidGlassSurface,
 } from '../../modules/liquid-glass';
-import { getMenuGlassOptics } from '../theme/glassPreset';
+import { getMenuGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import { APPLE_FLAG_COLORS, SF_FONT, type MailThemeTokens } from '../theme/tokens';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
@@ -93,6 +94,8 @@ const MessagePeekModalInner: React.FC<Props> = ({
   onTrash,
   onBlockSender,
 }) => {
+  const timeFormat = useTimeFormat();
+  const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
   const [subSheet, setSubSheet] = useState<SubSheet>('actions');
   const [animatingEntry, setAnimatingEntry] = useState(false);
   const wasVisibleRef = React.useRef(false);
@@ -201,12 +204,7 @@ const MessagePeekModalInner: React.FC<Props> = ({
                 {formatSenderDisplayName(message.fromName, message.fromEmail)}
               </Text>
               <Text style={[styles.peekTime, { color: theme.textSecondary }]}>
-                {new Date(message.receivedAt).toLocaleString([], {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}
+                {formatDateTimeShort(message.receivedAt, timeFormat)}
               </Text>
             </View>
             <Text numberOfLines={2} style={[styles.peekSubject, { color: theme.textPrimary }]}>

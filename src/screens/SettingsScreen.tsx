@@ -1,5 +1,9 @@
+import { GlassStyleSlider } from '../components/GlassStyleSlider';
+import { GLASS_STYLE_LABELS, setGlassStyleMode, useGlassStyleMode } from '../theme/glassPreset';
+import { formatClockTime, formatHourLabel, setTimeFormatPreference, useTimeFormat } from '../utils/timeFormat';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,6 +20,7 @@ import {
   isLiquidGlassNativeAvailable,
   isLiquidGlassV4Available,
   LiquidGlassBackdrop,
+  setNativeAppIconStyle,
 } from '../../modules/liquid-glass';
 import {
   getAngusMailEngineVersion,
@@ -31,6 +36,7 @@ import { IosCardSheet } from '../components/IosCardSheet';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
 import { IosGlassPopover } from '../components/IosGlassPopover';
 import { IosSwitch } from '../components/IosSwitch';
+import { APP_ICON_PREVIEW_SOURCES } from '../constants/appIcons';
 import { MailAttachmentPickerSheet } from '../components/MailAttachmentPickerSheet';
 import { normalizeSignatureToHtml, RichSignatureEditor } from '../components/RichSignatureEditor';
 import { SfMailIcon, type SfMailIconName } from '../components/SfMailIcons';
@@ -62,7 +68,10 @@ import { useMailStore } from '../store/mailStore';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import { isWithinQuietHours } from '../utils/notificationPolicy';
 import {
+  APP_ICON_STYLES,
+  formatAppIconLabel,
   formatSyncWindowLabel,
+  type AppIconStyleId,
   SYNC_WINDOW_OPTIONS,
   type AppSettings,
   LockTimeoutSeconds,
@@ -96,6 +105,9 @@ export type SettingsRoute =
   | 'fetch'
   | 'inbox_view'
   | 'preview'
+  | 'time_format'
+  | 'glass_style'
+  | 'app_icon'
   | 'swipe'
   | 'swipe_left'
   | 'swipe_right'
@@ -145,6 +157,9 @@ const ROUTE_TITLES: Record<SettingsRoute, string> = {
   fetch: 'Fetch New Data',
   inbox_view: 'Inbox View',
   preview: 'Preview',
+  time_format: 'Time Format',
+  glass_style: 'Glass Style',
+  app_icon: 'App Icon',
   swipe: 'Swipe Options',
   swipe_left: 'Swipe Left',
   swipe_right: 'Swipe Right',
@@ -191,6 +206,8 @@ export const SettingsScreen: React.FC<Props> = ({
   onCheckUpdates,
   onClose,
 }) => {
+  const timeFormat = useTimeFormat();
+  const glassStyleMode = useGlassStyleMode();
   const {
     accounts,
     dbHealth,
@@ -251,6 +268,7 @@ export const SettingsScreen: React.FC<Props> = ({
 
   // PIN creation modal & iOS Glass info/confirm popover
   const [showPinSheet, setShowPinSheet] = useState(false);
+  const [pinSheetMode, setPinSheetMode] = useState<'set' | 'verify_disable'>('set');
   const [showRestorePicker, setShowRestorePicker] = useState(false);
   const [quietHourTarget, setQuietHourTarget] = useState<'start' | 'end' | null>(null);
   const [pinDraft, setPinDraft] = useState('');
@@ -402,6 +420,11 @@ export const SettingsScreen: React.FC<Props> = ({
         promptMessage: 'Verify Biometrics to Enable Lock',
       });
       if (!auth.success) return;
+    } else {
+      const auth = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Verify Biometrics to Disable Lock',
+      });
+      if (!auth.success) return;
     }
     patch({ biometricLockEnabled: val });
   };
@@ -411,19 +434,39 @@ export const SettingsScreen: React.FC<Props> = ({
       const existing = await getAppLockPin();
       if (!existing) {
         setPinDraft('');
+        setPinSheetMode('set');
         setShowPinSheet(true);
         return;
       }
       patch({ pinLockEnabled: true });
     } else {
-      await clearAppLockPin();
-      patch({ pinLockEnabled: false });
+      const existing = await getAppLockPin();
+      if (!existing) {
+        patch({ pinLockEnabled: false });
+        return;
+      }
+      setPinDraft('');
+      setPinSheetMode('verify_disable');
+      setShowPinSheet(true);
     }
   };
 
   const saveNewPin = async () => {
     if (!/^\d{4}$/.test(pinDraft)) {
       setNotice({ title: 'Invalid PIN', subtitle: 'Please enter exactly 4 digits.' });
+      return;
+    }
+    if (pinSheetMode === 'verify_disable') {
+      const existing = await getAppLockPin();
+      if (existing && pinDraft !== existing) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        setPinDraft('');
+        setNotice({ title: 'Incorrect PIN', subtitle: 'Enter your current 4-digit PIN to disable PIN Lock.' });
+        return;
+      }
+      await clearAppLockPin();
+      setShowPinSheet(false);
+      patch({ pinLockEnabled: false });
       return;
     }
     await saveAppLockPin(pinDraft);
@@ -560,9 +603,11 @@ export const SettingsScreen: React.FC<Props> = ({
             <>
               {/* Hero Header Card (iOS 26 Apps → Mail style) */}
               <View style={[styles.heroCard, { backgroundColor: theme.sheetCard }]}>
-                <View style={[styles.mailBadge, { backgroundColor: '#0A84FF' }]}>
-                  <SfMailIcon name="mail" size={28} color="#FFFFFF" />
-                </View>
+                <Image
+                  source={APP_ICON_PREVIEW_SOURCES[settings.appIconStyle ?? 'm1']}
+                  style={styles.mailBadgeImg}
+                  resizeMode="cover"
+                />
                 <Text
                   style={[
                     styles.heroName,
@@ -648,6 +693,31 @@ export const SettingsScreen: React.FC<Props> = ({
                   label="Show Contact Photos"
                   value={settings.showContactPhotos}
                   onValueChange={(v) => patch({ showContactPhotos: v })}
+                />
+                <SwitchRow
+                  theme={theme}
+                  label="Attachment Chips in Inbox"
+                  subtitle="Show compact file pills directly under inbox rows"
+                  value={Boolean(settings.showInboxAttachmentChips)}
+                  onValueChange={(v) => patch({ showInboxAttachmentChips: v })}
+                />
+                <NavRow
+                  theme={theme}
+                  label="Glass Style"
+                  value={GLASS_STYLE_LABELS[glassStyleMode]}
+                  onPress={() => pushRoute('glass_style')}
+                />
+                <NavRow
+                  theme={theme}
+                  label="App Icon"
+                  value={formatAppIconLabel(settings.appIconStyle)}
+                  onPress={() => pushRoute('app_icon')}
+                />
+                <NavRow
+                  theme={theme}
+                  label="Time Format"
+                  value={timeFormat === '24h' ? '24-Hour' : '12-Hour'}
+                  onPress={() => pushRoute('time_format')}
                 />
                 <NavRow
                   theme={theme}
@@ -794,6 +864,7 @@ export const SettingsScreen: React.FC<Props> = ({
                   const live = idleStatusByAccount[acc.id] ?? protocolLabel(acc.protocol);
                   return (
                     <Pressable
+            unstable_pressDelay={105}
                       key={acc.id}
                       onPress={() => {
                         setSelectedAccountId(acc.id);
@@ -967,7 +1038,7 @@ export const SettingsScreen: React.FC<Props> = ({
                     <NavRow
                       theme={theme}
                       label="From"
-                      value={formatHour(settings.quietHoursStart)}
+                      value={formatHourLabel(settings.quietHoursStart, timeFormat)}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         setQuietHourTarget('start');
@@ -976,7 +1047,7 @@ export const SettingsScreen: React.FC<Props> = ({
                     <NavRow
                       theme={theme}
                       label="To"
-                      value={formatHour(settings.quietHoursEnd)}
+                      value={formatHourLabel(settings.quietHoursEnd, timeFormat)}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         setQuietHourTarget('end');
@@ -1096,6 +1167,117 @@ export const SettingsScreen: React.FC<Props> = ({
                   />
                 ))}
               </View>
+            </>
+          )}
+
+          {/* ================= SUB-PAGE: TIME FORMAT ================= */}
+          {currentRoute === 'glass_style' && (
+            <>
+              <SectionHeader theme={theme} text="SURFACE APPEARANCE" />
+              <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+                <GlassStyleSlider
+                  theme={theme}
+                  value={glassStyleMode}
+                  onChange={(next) => void setGlassStyleMode(next)}
+                />
+              </View>
+              <Text style={{ fontSize: 12.5, lineHeight: 17, paddingHorizontal: 16, paddingTop: 8, color: theme.textSecondary }}>
+                Solid gives crisp opaque surfaces, Blur uses classic Android frosted blur, and Liquid Glass enables full iOS 27 optical refraction.
+              </Text>
+            </>
+          )}
+
+          {currentRoute === 'app_icon' && (
+            <>
+              <SectionHeader theme={theme} text="HOME SCREEN APP ICON" />
+              <View style={styles.iconGridWrap}>
+                {APP_ICON_STYLES.map((opt) => {
+                  const selected = (settings.appIconStyle ?? 'm1') === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => {
+                        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        patch({ appIconStyle: opt.id });
+                        const switched = setNativeAppIconStyle(opt.id);
+                        setNotice({
+                          title: opt.name,
+                          subtitle: switched
+                            ? 'App icon updated. Your Android launcher will refresh the home screen icon shortly.'
+                            : 'Saved in Settings. Install the new Dev APK build to switch the home screen launcher icon natively.',
+                        });
+                      }}
+                      style={({ pressed }) => [
+                        styles.iconChoiceCard,
+                        {
+                          backgroundColor: theme.sheetCard,
+                          borderColor: selected ? theme.accentBlue : theme.separator,
+                          borderWidth: selected ? 2 : StyleSheet.hairlineWidth,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                      ]}
+                    >
+                      <Image
+                        source={APP_ICON_PREVIEW_SOURCES[opt.id]}
+                        style={styles.iconChoiceImg}
+                        resizeMode="cover"
+                      />
+                      <View style={styles.iconChoiceMeta}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.iconChoiceName,
+                              { color: theme.textPrimary, fontFamily: SF_FONT.semibold },
+                            ]}
+                          >
+                            {opt.name}
+                          </Text>
+                          {selected && <SfMailIcon name="checkmark" size={16} color={theme.accentBlue} />}
+                        </View>
+                        <Text
+                          numberOfLines={2}
+                          style={[
+                            styles.iconChoiceSub,
+                            { color: theme.textSecondary, fontFamily: SF_FONT.regular },
+                          ]}
+                        >
+                          {opt.code} · {opt.subtitle}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <FooterNote
+                theme={theme}
+                text="Choose your home screen launcher icon (M1–M4). My Mail launches directly into your inbox with an instant, logo-free Apple Mail transition. Native launcher switching requires the new Dev APK build."
+              />
+            </>
+          )}
+
+          {currentRoute === 'time_format' && (
+            <>
+              <SectionHeader theme={theme} text="CLOCK FORMAT" />
+              <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
+                <CheckRow
+                  theme={theme}
+                  label="12-Hour"
+                  checked={timeFormat === '12h'}
+                  onPress={() => void setTimeFormatPreference('12h')}
+                />
+                <CheckRow
+                  theme={theme}
+                  label="24-Hour"
+                  checked={timeFormat === '24h'}
+                  isLast
+                  onPress={() => void setTimeFormatPreference('24h')}
+                />
+              </View>
+              <Text style={{ fontSize: 12.5, lineHeight: 17, paddingHorizontal: 16, paddingTop: 8, color: theme.textSecondary }}>
+                Applies immediately to sync status, inbox timestamps, message reader, replies, and Quiet Hours across the entire app.
+              </Text>
             </>
           )}
 
@@ -1939,7 +2121,7 @@ export const SettingsScreen: React.FC<Props> = ({
                         fontFamily: SF_FONT.semibold,
                       }}
                     >
-                      {formatHour(h)}
+                      {formatHourLabel(h, timeFormat)}
                     </Text>
                   </Pressable>
                 );
@@ -1964,7 +2146,7 @@ export const SettingsScreen: React.FC<Props> = ({
                 { color: theme.textPrimary, fontFamily: SF_FONT.displayBold },
               ]}
             >
-              Set 4-Digit App PIN
+              {pinSheetMode === 'verify_disable' ? 'Enter Current PIN to Disable' : 'Set 4-Digit App PIN'}
             </Text>
             <TextInput
               value={pinDraft}
@@ -1989,7 +2171,7 @@ export const SettingsScreen: React.FC<Props> = ({
               style={[styles.primaryPill, { backgroundColor: theme.accentBlue }]}
             >
               <Text style={[styles.primaryPillText, { fontFamily: SF_FONT.semibold }]}>
-                Save PIN
+                {pinSheetMode === 'verify_disable' ? 'Verify & Disable' : 'Save PIN'}
               </Text>
             </Pressable>
           </View>
@@ -2079,6 +2261,7 @@ const NavRow: React.FC<{
 }> = ({ theme, label, value, badgeIcon, badgeColor, isLast, onPress }) => (
   <View>
     <Pressable
+            unstable_pressDelay={105}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -2176,6 +2359,7 @@ const CheckRow: React.FC<{
 }> = ({ theme, label, subtitle, checked, isLast, onPress }) => (
   <View>
     <Pressable
+            unstable_pressDelay={105}
       onPress={() => {
         void Haptics.selectionAsync();
         onPress();
@@ -2307,6 +2491,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  mailBadgeImg: {
+    width: 58,
+    height: 58,
+    borderRadius: 15,
+    marginBottom: 2,
+  },
+  iconGridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  iconChoiceCard: {
+    width: '48%',
+    borderRadius: 20,
+    padding: 14,
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconChoiceImg: {
+    width: 78,
+    height: 78,
+    borderRadius: 19,
+  },
+  iconChoiceMeta: {
+    width: '100%',
+    gap: 2,
+  },
+  iconChoiceName: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    flex: 1,
+    includeFontPadding: false,
+  },
+  iconChoiceSub: {
+    fontSize: 11.5,
+    lineHeight: 15,
+  },
   mailBadge: {
     width: 54,
     height: 54,
@@ -2337,6 +2559,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   row: {
+    overflow: 'visible',
     minHeight: 48,
     paddingHorizontal: 16,
     paddingVertical: 10,

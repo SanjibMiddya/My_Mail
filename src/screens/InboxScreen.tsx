@@ -1,3 +1,4 @@
+import { reformatUpdatedLabel, useTimeFormat } from '../utils/timeFormat';
 import React, { type ComponentRef, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,7 +31,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LiquidGlassBackdrop } from '../../modules/liquid-glass';
+import { dismissOtpHyperIsland, LiquidGlassBackdrop, showOtpHyperIsland } from '../../modules/liquid-glass';
 import { AppleGlassCapsule, AppleGlassCircleButton } from '../components/AppleMailGlass';
 import {
   DEFAULT_INBOX_FILTERS,
@@ -61,6 +62,7 @@ import { SfMailIcon, type SfMailIconName } from '../components/SfMailIcons';
 import { ContactCardSheetModal, type ContactCardTarget } from '../components/ContactCardSheetModal';
 import { SwipeableMailRow } from '../components/SwipeableMailRow';
 import { queryMessages } from '../db/database';
+import { listAttachmentPreviewsForMessages, type InboxAttachmentChip } from '../db/phase4Db';
 import {
   buildFilterCacheKey,
   getCachedFolderBuckets,
@@ -181,6 +183,7 @@ interface Props {
   previewLines: PreviewLinesOption;
   showToCcLabels: boolean;
   showContactPhotosSetting: boolean;
+  showInboxAttachmentChips?: boolean;
   askBeforeDeleting: boolean;
   organizeByThread: boolean;
   syncWindowDays: SyncWindowDaysOption;
@@ -208,6 +211,7 @@ export const InboxScreen: React.FC<Props> = ({
   previewLines,
   showToCcLabels,
   showContactPhotosSetting,
+  showInboxAttachmentChips = false,
   askBeforeDeleting,
   organizeByThread,
   syncWindowDays,
@@ -227,6 +231,7 @@ export const InboxScreen: React.FC<Props> = ({
   onCheckUpdates,
 }) => {
   const insets = useSafeAreaInsets();
+  const timeFormat = useTimeFormat();
   const winDims = useWindowDimensions();
   const metrics = useMemo(
     () => computeMailLayoutMetrics(winDims.width, winDims.height, insets, hasMinimizedDrafts),
@@ -243,7 +248,6 @@ export const InboxScreen: React.FC<Props> = ({
   const searchMorph = useSharedValue(0);
   const listSlideX = useSharedValue(0);
   const pullOffsetY = useSharedValue(0);
-  const wasSyncingRef = useRef(false);
   const listOpacity = useSharedValue(1);
   const hydratedMsgIdsRef = useRef<Set<string>>(new Set());
 
@@ -274,9 +278,11 @@ export const InboxScreen: React.FC<Props> = ({
   const [aiHasKey, setAiHasKey] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const lastIslandOtpRef = useRef<string | null>(null);
   const [otpByMsgId, setOtpByMsgId] = useState<Record<string, OtpRecord>>(() =>
     getCachedOtpSnapshot()
   );
+  const [attChipsByMsgId, setAttChipsByMsgId] = useState<Record<string, InboxAttachmentChip[]>>({});
 
   const {
     accounts,
@@ -359,6 +365,11 @@ export const InboxScreen: React.FC<Props> = ({
   }, [filterCacheKey]);
 
   useEffect(() => {
+    const ramHit = getCachedFolderBuckets(filterCacheKey);
+    if (ramHit && organizeByThread) {
+      setFolderBuckets(ramHit);
+      return;
+    }
     let active = true;
     void queryMessages(activeFilter, { category: 'all', limit: 250, organizeByThread })
       .then((allRows) => {
@@ -371,7 +382,7 @@ export const InboxScreen: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [filterCacheKey, isSyncing, organizeByThread]);
+  }, [filterCacheKey, organizeByThread]);
 
   // Keep RAM buckets synced with optimistic triage mutations from store (<1ms!)
   useEffect(() => {
@@ -405,19 +416,19 @@ export const InboxScreen: React.FC<Props> = ({
     };
   }, [winDims.height]);
 
-  useEffect(() => {
-    if (isSyncing && !wasSyncingRef.current) {
-      pullOffsetY.value = withSequence(
-        withTiming(18, { duration: 150, easing: Easing.out(Easing.cubic) }),
-        withSpring(0, { damping: 18, stiffness: 260, mass: 0.85 })
-      );
-    }
-    wasSyncingRef.current = isSyncing;
-  }, [isSyncing, pullOffsetY]);
+
+
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const handleManualRefresh = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setManualRefreshing(true);
+    setTimeout(() => setManualRefreshing(false), 120);
+    void triggerSync();
+  }, [triggerSync]);
 
   const listTransitionStyle = useAnimatedStyle(() => ({
     opacity: listOpacity.value,
-    transform: [{ translateX: listSlideX.value }, { translateY: pullOffsetY.value }],
+    transform: [{ translateX: listSlideX.value }],
   }));
 
   // Track keyboard height cleanly for bottom-floating iOS 26 Search pill (`077`)
@@ -542,6 +553,35 @@ export const InboxScreen: React.FC<Props> = ({
     });
   }, [searchOpen, hasSearchQuery, searchResults, categoryBaseMessages, filterOn, filterState, vipSet, accountEmailSet]);
 
+  const attCandidateKey = useMemo(
+    () =>
+      showInboxAttachmentChips
+        ? displayedMessages
+            .filter((m) => m.hasAttachments)
+            .slice(0, 45)
+            .map((m) => m.id)
+            .join('|')
+        : '',
+    [showInboxAttachmentChips, displayedMessages]
+  );
+
+  useEffect(() => {
+    if (!showInboxAttachmentChips || !attCandidateKey) {
+      setAttChipsByMsgId({});
+      return;
+    }
+    let active = true;
+    const ids = attCandidateKey.split('|').filter(Boolean);
+    void listAttachmentPreviewsForMessages(ids)
+      .then((map) => {
+        if (active) setAttChipsByMsgId(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [showInboxAttachmentChips, attCandidateKey]);
+
   const orderedVisibleIds = useMemo(
     () => displayedMessages.map((m) => m.id),
     [displayedMessages]
@@ -552,13 +592,8 @@ export const InboxScreen: React.FC<Props> = ({
 
   const accountSubtitle = useMemo(() => {
     if (isSyncing) return 'Checking for Mail...';
-    if (activeFilter.kind === 'folder') {
-      const acc = accounts.find((a) => a.id === activeFilter.accountId);
-      const label = acc ? getAccountMailboxTitle(acc, accounts) : '';
-      return label ? `${label} · ${lastSyncLabel}` : lastSyncLabel;
-    }
-    return lastSyncLabel;
-  }, [isSyncing, activeFilter, accounts, lastSyncLabel]);
+    return reformatUpdatedLabel(lastSyncLabel, timeFormat);
+  }, [isSyncing, lastSyncLabel, timeFormat]);
 
   const onScroll = useAnimatedScrollHandler({
     onScroll: (ev) => {
@@ -842,7 +877,27 @@ export const InboxScreen: React.FC<Props> = ({
     const t = setTimeout(() => {
       void detectOtpsForMessagesBatch(displayedRef.current.slice(0, 25))
         .then((map) => {
-          if (active) setOtpByMsgId(map);
+          if (!active) return;
+          setOtpByMsgId(map);
+          const nowMs = Date.now();
+          const freshUnreadOtp = displayedRef.current
+            .filter((m) => !m.isSeen)
+            .map((m) => ({ msg: m, rec: map[m.id] }))
+            .find((x) => x.rec && x.rec.otpCode && x.rec.expiresAt > nowMs);
+          if (freshUnreadOtp && freshUnreadOtp.rec) {
+            const sig = `${freshUnreadOtp.msg.id}:${freshUnreadOtp.rec.otpCode}`;
+            if (lastIslandOtpRef.current !== sig) {
+              lastIslandOtpRef.current = sig;
+              showOtpHyperIsland(
+                freshUnreadOtp.msg.fromName || freshUnreadOtp.msg.fromEmail || 'My Mail',
+                freshUnreadOtp.rec.otpCode,
+                freshUnreadOtp.rec.expiresAt
+              );
+            }
+          } else if (lastIslandOtpRef.current !== null) {
+            lastIslandOtpRef.current = null;
+            dismissOtpHyperIsland();
+          }
         })
         .catch(() => {});
     }, 240);
@@ -961,7 +1016,7 @@ export const InboxScreen: React.FC<Props> = ({
       )}
 
       {!searchOpen && !editMode && isInboxLike && (instantCat === 'all' || instantCat === 'primary') && (
-        <PrioritySummaryCard
+                <PrioritySummaryCard
           theme={theme}
           items={prioritySummaryRows}
           loading={aiLoading}
@@ -1028,7 +1083,7 @@ export const InboxScreen: React.FC<Props> = ({
         }
       }
       return (
-        <SwipeableMailRow
+                <SwipeableMailRow
           message={item}
           theme={theme}
           isVip={vipSet.has(item.fromEmail.toLowerCase())}
@@ -1036,6 +1091,7 @@ export const InboxScreen: React.FC<Props> = ({
           previewLines={previewLines}
           toCcBadge={toCcBadge}
           otpCode={otpByMsgId[item.id]?.otpCode ?? null}
+          attachmentChips={showInboxAttachmentChips ? attChipsByMsgId[item.id] : undefined}
           swipeRightAction={swipeRightAction}
           swipeLeftAction={swipeLeftAction}
           editMode={editMode}
@@ -1062,6 +1118,8 @@ export const InboxScreen: React.FC<Props> = ({
       showContactPhotosSetting,
       previewLines,
       otpByMsgId,
+      showInboxAttachmentChips,
+      attChipsByMsgId,
       swipeRightAction,
       swipeLeftAction,
       editMode,
@@ -1099,15 +1157,18 @@ export const InboxScreen: React.FC<Props> = ({
           scrollEventThrottle={16}
           refreshControl={
             <RefreshControl
-              refreshing={isSyncing}
-              onRefresh={() => void triggerSync()}
-              tintColor={theme.accentBlue}
-              progressViewOffset={-320}
+              refreshing={manualRefreshing}
+              onRefresh={handleManualRefresh}
+              colors={['transparent']}
+              progressBackgroundColor="transparent"
+              tintColor="transparent"
+              progressViewOffset={-1000}
             />
           }
-          initialNumToRender={8}
-          maxToRenderPerBatch={6}
-          windowSize={5}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           updateCellsBatchingPeriod={32}
           keyboardShouldPersistTaps="handled"
           overScrollMode="never"

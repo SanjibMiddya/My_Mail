@@ -20,7 +20,7 @@ import {
   isLiquidGlassNativeAvailable,
   LiquidGlassSurface,
 } from '../../modules/liquid-glass';
-import { getPillGlassOptics } from '../theme/glassPreset';
+import { getPillGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import type { MailThemeTokens } from '../theme/tokens';
 
 const TACTILE_SPRING = { damping: 18, stiffness: 450, mass: 0.6 } as const;
@@ -106,7 +106,8 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
       return { outerStyle: restOuter, extractedPadding: padObj };
     }, [style]);
 
-    const baseOptics = getPillGlassOptics(isDark, isTinted, resolvedTintHex);
+    const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
+  const baseOptics = getPillGlassOptics(isDark, isTinted, resolvedTintHex);
     const optics = posterSurface && !isTinted
       ? isDark
         ? {

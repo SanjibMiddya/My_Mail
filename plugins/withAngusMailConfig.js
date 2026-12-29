@@ -1,4 +1,6 @@
-const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+const { withAppBuildGradle, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
 
 const PACKAGING_MARKER = '// [MY_MAIL_ANGUS_PACKAGING]';
 const PACKAGING_BLOCK = `
@@ -75,6 +77,104 @@ function withMailtoIntentFilter(config) {
         data: [{ $: { 'android:scheme': 'mailto' } }],
       });
     }
+    const hasSendSingle = mainActivity['intent-filter'].some((f) =>
+      Array.isArray(f.action) && f.action.some((a) => a.$ && a.$['android:name'] === 'android.intent.action.SEND')
+    );
+    if (!hasSendSingle) {
+      mainActivity['intent-filter'].push({
+        action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
+        category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+        data: [{ $: { 'android:mimeType': '*/*' } }],
+      });
+    }
+    const hasSendMultiple = mainActivity['intent-filter'].some((f) =>
+      Array.isArray(f.action) && f.action.some((a) => a.$ && a.$['android:name'] === 'android.intent.action.SEND_MULTIPLE')
+    );
+    if (!hasSendMultiple) {
+      mainActivity['intent-filter'].push({
+        action: [{ $: { 'android:name': 'android.intent.action.SEND_MULTIPLE' } }],
+        category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+        data: [{ $: { 'android:mimeType': '*/*' } }],
+      });
+    }
+    return cfg;
+  });
+}
+
+
+function withAppIconDrawables(config) {
+  return withDangerousMod(config, [
+    'android',
+    async (cfg) => {
+      const projectRoot = cfg.modRequest.projectRoot;
+      const platformRoot = cfg.modRequest.platformProjectRoot;
+      const resDir = path.join(platformRoot, 'app', 'src', 'main', 'res', 'drawable-nodpi');
+      fs.mkdirSync(resDir, { recursive: true });
+      for (const name of ['ic_mymail_m1.png', 'ic_mymail_m2.png', 'ic_mymail_m3.png', 'ic_mymail_m4.png']) {
+        const src = path.join(projectRoot, 'assets', 'app-icons', name);
+        if (fs.existsSync(src)) {
+          fs.copyFileSync(src, path.join(resDir, name));
+        }
+      }
+      return cfg;
+    },
+  ]);
+}
+
+function withAppIconAliases(config) {
+  return withAndroidManifest(config, (cfg) => {
+    const app = cfg.modResults.manifest?.application?.[0];
+    if (!app || !Array.isArray(app.activity)) return cfg;
+    const mainActivity = app.activity.find(
+      (a) => a.$ && (a.$['android:name'] === '.MainActivity' || a.$['android:name']?.endsWith('.MainActivity'))
+    );
+    if (!mainActivity) return cfg;
+
+    // Enforce encrypted HTTPS/TLS traffic on Android (no cleartext HTTP)
+    if (process.env.APP_ENV !== 'development' && process.env.EAS_BUILD_PROFILE !== 'development') {
+      app.$ = app.$ || {};
+      app.$['android:usesCleartextTraffic'] = 'false';
+    }
+
+    // Move MAIN/LAUNCHER to .MainActivityM1..M4 aliases while keeping .MainActivity exported for Share/mailto/deep links
+    mainActivity.$['android:exported'] = 'true';
+    if (Array.isArray(mainActivity['intent-filter'])) {
+      mainActivity['intent-filter'] = mainActivity['intent-filter'].filter((f) => {
+        const isMain = Array.isArray(f.action) && f.action.some((a) => a.$?.['android:name'] === 'android.intent.action.MAIN');
+        const isLauncher = Array.isArray(f.category) && f.category.some((c) => c.$?.['android:name'] === 'android.intent.category.LAUNCHER');
+        return !(isMain && isLauncher);
+      });
+    }
+
+    app['activity-alias'] = app['activity-alias'] || [];
+    const aliases = [
+      { name: '.MainActivityM1', icon: '@drawable/ic_mymail_m1', enabled: 'true' },
+      { name: '.MainActivityM2', icon: '@drawable/ic_mymail_m2', enabled: 'false' },
+      { name: '.MainActivityM3', icon: '@drawable/ic_mymail_m3', enabled: 'false' },
+      { name: '.MainActivityM4', icon: '@drawable/ic_mymail_m4', enabled: 'false' },
+    ];
+    for (const al of aliases) {
+      const exists = app['activity-alias'].some((x) => x.$ && x.$['android:name'] === al.name);
+      if (!exists) {
+        app['activity-alias'].push({
+          $: {
+            'android:name': al.name,
+            'android:targetActivity': '.MainActivity',
+            'android:enabled': al.enabled,
+            'android:exported': 'true',
+            'android:icon': al.icon,
+            'android:roundIcon': al.icon,
+            'android:label': '@string/app_name',
+          },
+          'intent-filter': [
+            {
+              action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
+              category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
+            },
+          ],
+        });
+      }
+    }
     return cfg;
   });
 }
@@ -82,5 +182,7 @@ function withMailtoIntentFilter(config) {
 module.exports = function withAngusMailConfig(config) {
   config = withAngusPackaging(config);
   config = withMailtoIntentFilter(config);
+  config = withAppIconDrawables(config);
+  config = withAppIconAliases(config);
   return config;
 };

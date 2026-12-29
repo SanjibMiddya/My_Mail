@@ -333,25 +333,21 @@ const MailAttachmentPickerSheetInner: React.FC<Props> = ({
         >
         <View style={styles.root}>
         <View style={styles.headerRow}>
-          <Pressable
-            onPress={onClose}
-            style={({ pressed }) => [
-              styles.headerPlainPill,
-              {
-                backgroundColor: isDark
-                  ? pressed
-                    ? 'rgba(255,255,255,0.16)'
-                    : 'rgba(255,255,255,0.10)'
-                  : pressed
-                    ? 'rgba(118,118,128,0.20)'
-                    : 'rgba(118,118,128,0.12)',
-              },
-            ]}
-          >
-            <Text style={[styles.headerBtnText, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>
-              Cancel
-            </Text>
-          </Pressable>
+          {/* Cancel Liquid Glass */}
+            <AppleGlassCapsule
+              theme={theme}
+              groupId="mail_picker"
+              useNativeBackdrop={false}
+              borderRadius={18}
+              interactive
+              onPress={onClose}
+              style={{ height: 34, paddingHorizontal: 14 }}
+              contentStyle={{ alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Text style={{ fontSize: 14.5, fontWeight: '600', color: theme.textPrimary, fontFamily: SF_FONT.semibold }}>
+                Cancel
+              </Text>
+            </AppleGlassCapsule>
 
           <View pointerEvents="none" style={styles.headerTitleAbs}>
             <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.textPrimary, fontFamily: SF_FONT.semibold }]}>

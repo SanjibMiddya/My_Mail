@@ -1,18 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeIn,
-  FadeOut,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withSequence,
-  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Line, LinearGradient as SvgGrad, Path, Stop } from 'react-native-svg';
@@ -40,7 +37,9 @@ interface Props {
   onConfigureAi: () => void;
 }
 
-const EXPAND_SPRING = { damping: 26, stiffness: 320, mass: 0.78 } as const;
+// Smooth iOS ease-in-out curve: gentle gradual start -> buttery 120Hz glide -> soft settle!
+const EXPAND_EASE = Easing.bezier(0.35, 0.0, 0.20, 1.0);
+const FADE_EASE = Easing.out(Easing.cubic);
 
 const AppleIntelligenceRing: React.FC<{ size?: number; spinning?: boolean }> = ({
   size = 18,
@@ -65,7 +64,7 @@ const AppleIntelligenceRing: React.FC<{ size?: number; spinning?: boolean }> = (
 
   const spinStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${spin.value}deg` }],
-  }));
+  }), []);
 
   return (
     <Animated.View style={spinStyle}>
@@ -126,7 +125,7 @@ const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
 
   const rimGlowStyle = useAnimatedStyle(() => ({
     opacity: interpolate(pulse.value, [0, 1], subtle ? [0.22, 0.56] : [0.42, 0.94]),
-  }));
+  }), [subtle]);
 
   const orbLeftStyle = useAnimatedStyle(() => ({
     opacity: interpolate(pulse.value, [0, 1], subtle ? [0.14, 0.30] : [0.28, 0.58]),
@@ -134,7 +133,7 @@ const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
       { translateX: interpolate(drift.value, [0, 1], [-18, 28]) },
       { scale: interpolate(pulse.value, [0, 1], [0.92, 1.14]) },
     ],
-  }));
+  }), [subtle]);
 
   const orbRightStyle = useAnimatedStyle(() => ({
     opacity: interpolate(pulse.value, [0, 1], subtle ? [0.14, 0.30] : [0.28, 0.56]),
@@ -142,7 +141,7 @@ const AiInnerGlowOverlay: React.FC<{ isDark: boolean; subtle?: boolean }> = ({
       { translateX: interpolate(drift.value, [0, 1], [20, -26]) },
       { scale: interpolate(pulse.value, [0, 1], [1.10, 0.90]) },
     ],
-  }));
+  }), [subtle]);
 
   const innerFrameInset = 1.5;
 
@@ -217,7 +216,7 @@ const GlowSkeletonRows: React.FC<{ isDark: boolean }> = ({ isDark }) => {
 
   const barStyle = useAnimatedStyle(() => ({
     opacity: shimmer.value,
-  }));
+  }), []);
 
   const barBg = isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(118, 118, 128, 0.14)';
   const accentBg = isDark ? 'rgba(175, 82, 222, 0.20)' : 'rgba(175, 82, 222, 0.13)';
@@ -268,59 +267,157 @@ const GlowSkeletonRows: React.FC<{ isDark: boolean }> = ({ isDark }) => {
 export const PrioritySummaryCard: React.FC<Props> = React.memo(
   ({ theme, items, loading, hasApiKey, aiError, onOpenMessage, onRefresh, onConfigureAi }) => {
     const [collapsed, setCollapsed] = useState(false);
-    const [measuredBodyH, setMeasuredBodyH] = useState(0);
-    const bodyHeightSV = useSharedValue(0);
-    const bodyOpacitySV = useSharedValue(1);
-    const isMeasuredSV = useSharedValue(0);
-    const isDark = theme.mode === 'dark';
+    const collapsedRef = useRef(false);
+    const headerHRef = useRef(44);
+    const fullHRef = useRef(0);
+    const hasRevealedRef = useRef(false);
+    const pendingRevealRef = useRef(false);
+    const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const raf1Ref = useRef<number>(0);
+    const raf2Ref = useRef<number>(0);
+    const itemsLenRef = useRef(items.length);
+    itemsLenRef.current = items.length;
 
+    // 100% UI-thread Reanimated SharedValues — starts at 0px cleanly!
+    const cardHeightSV = useSharedValue(0);
+    const cardMarginSV = useSharedValue(0);
+    const cardOpacitySV = useSharedValue(0);
+    const bodyOpacitySV = useSharedValue(0.35);
+    const bodySlideSV = useSharedValue(-14);
+
+    const isDark = theme.mode === 'dark';
     const hasBodyContent = items.length > 0 || loading;
 
-    const handleBodyLayout = (ev: LayoutChangeEvent) => {
-      const h = Math.ceil(ev.nativeEvent.layout.height);
-      // Only lock height measurement once REAL content (> 28px) is laid out -> ZERO 0px/4px collapse trap!
-      if (h <= 28) return;
-      if (Math.abs(h - measuredBodyH) >= 2) {
-        setMeasuredBodyH(h);
-        if (isMeasuredSV.value === 0) {
-          isMeasuredSV.value = 1;
-          bodyHeightSV.value = collapsed ? 0 : h;
-          bodyOpacitySV.value = collapsed ? 0 : 1;
-        } else if (!collapsed) {
-          bodyHeightSV.value = withSpring(h, EXPAND_SPRING);
+    const clearPendingReveal = () => {
+      pendingRevealRef.current = false;
+      if (revealTimerRef.current) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      if (raf1Ref.current) {
+        cancelAnimationFrame(raf1Ref.current);
+        raf1Ref.current = 0;
+      }
+      if (raf2Ref.current) {
+        cancelAnimationFrame(raf2Ref.current);
+        raf2Ref.current = 0;
+      }
+    };
+
+    const launchInitialExpand = () => {
+      pendingRevealRef.current = false;
+      if (hasRevealedRef.current) return;
+      const targetH = collapsedRef.current ? headerHRef.current : fullHRef.current;
+      if (targetH <= 40) return;
+      hasRevealedRef.current = true;
+      // Card becomes visible immediately (90ms) so user sees EVERY pixel unrolling smoothly from 0px!
+      cardOpacitySV.value = withTiming(1, { duration: 90, easing: FADE_EASE });
+      cardMarginSV.value = withTiming(8, { duration: 520, easing: EXPAND_EASE });
+      cardHeightSV.value = withTiming(targetH, { duration: 540, easing: EXPAND_EASE });
+      bodyOpacitySV.value = withTiming(collapsedRef.current ? 0 : 1, {
+        duration: 240,
+        easing: FADE_EASE,
+      });
+      bodySlideSV.value = withTiming(collapsedRef.current ? -14 : 0, {
+        duration: 500,
+        easing: EXPAND_EASE,
+      });
+    };
+
+    useEffect(() => {
+      if (!hasBodyContent) {
+        clearPendingReveal();
+        hasRevealedRef.current = false;
+        fullHRef.current = 0;
+        cardHeightSV.value = withTiming(0, { duration: 300, easing: EXPAND_EASE });
+        cardMarginSV.value = withTiming(0, { duration: 300, easing: EXPAND_EASE });
+        cardOpacitySV.value = withTiming(0, { duration: 220, easing: FADE_EASE });
+        bodyOpacitySV.value = withTiming(0.35, { duration: 180, easing: FADE_EASE });
+        bodySlideSV.value = withTiming(-14, { duration: 280, easing: EXPAND_EASE });
+      }
+    }, [hasBodyContent, cardHeightSV, cardMarginSV, cardOpacitySV, bodyOpacitySV, bodySlideSV]);
+
+    useEffect(() => () => clearPendingReveal(), []);
+
+    const handleHeaderLayout = (ev: LayoutChangeEvent) => {
+      const hh = Math.ceil(ev.nativeEvent.layout.height);
+      if (hh >= 32) {
+        headerHRef.current = hh;
+        if (hasRevealedRef.current && collapsedRef.current) {
+          cardHeightSV.value = withTiming(hh, { duration: 240, easing: EXPAND_EASE });
         }
       }
     };
 
-    useEffect(() => {
-      if (measuredBodyH <= 28) return;
-      if (collapsed) {
-        bodyOpacitySV.value = withTiming(0, { duration: 150, easing: Easing.out(Easing.cubic) });
-        bodyHeightSV.value = withTiming(0, { duration: 210, easing: Easing.bezier(0.25, 0.9, 0.35, 1) });
-      } else {
-        bodyOpacitySV.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
-        bodyHeightSV.value = withSpring(measuredBodyH, EXPAND_SPRING);
+    const handleFullCardLayout = (ev: LayoutChangeEvent) => {
+      const h = Math.ceil(ev.nativeEvent.layout.height);
+      if (!hasBodyContent || h <= 40) return;
+      if (Math.abs(h - fullHRef.current) < 2) return;
+      fullHRef.current = h;
+
+      if (!hasRevealedRef.current) {
+        // Wait for Inbox sync / avatar paints to settle BEFORE starting animation clock (ZERO skipped frames!)
+        // If only skeleton is showing (items === 0), wait 180ms so cached rows coalesce into ONE unbroken expand!
+        clearPendingReveal();
+        pendingRevealRef.current = true;
+        const settleMs = itemsLenRef.current > 0 ? 110 : 180;
+        revealTimerRef.current = setTimeout(() => {
+          revealTimerRef.current = null;
+          raf1Ref.current = requestAnimationFrame(() => {
+            raf2Ref.current = requestAnimationFrame(() => {
+              launchInitialExpand();
+            });
+          });
+        }, settleMs);
+      } else if (!collapsedRef.current) {
+        // Already open -> smooth resize when items update
+        cardHeightSV.value = withTiming(h, { duration: 380, easing: EXPAND_EASE });
+        bodyOpacitySV.value = withTiming(1, { duration: 240, easing: FADE_EASE });
+        bodySlideSV.value = withTiming(0, { duration: 360, easing: EXPAND_EASE });
       }
-    }, [collapsed, measuredBodyH, bodyHeightSV, bodyOpacitySV]);
+    };
 
-    const bodyClipStyle = useAnimatedStyle(() => {
-      if (isMeasuredSV.value === 0) {
-        return collapsed
-          ? { height: 0, opacity: 0, overflow: 'hidden' as const }
-          : { opacity: 1 };
+    const handleToggleCollapse = () => {
+      void Haptics.selectionAsync();
+      const nextCollapsed = !collapsedRef.current;
+      collapsedRef.current = nextCollapsed;
+      setCollapsed(nextCollapsed);
+      if (!hasRevealedRef.current && fullHRef.current > 40) {
+        clearPendingReveal();
+        hasRevealedRef.current = true;
+        cardOpacitySV.value = 1;
+        cardMarginSV.value = 8;
       }
-      return {
-        height: bodyHeightSV.value,
-        opacity: bodyOpacitySV.value,
-        overflow: 'hidden' as const,
-      };
-    });
+      const targetH = nextCollapsed
+        ? Math.max(40, headerHRef.current)
+        : Math.max(headerHRef.current, fullHRef.current);
+      if (targetH > 0) {
+        cardHeightSV.value = withTiming(targetH, {
+          duration: nextCollapsed ? 360 : 440,
+          easing: EXPAND_EASE,
+        });
+      }
+      bodyOpacitySV.value = withTiming(nextCollapsed ? 0 : 1, {
+        duration: nextCollapsed ? 220 : 320,
+        easing: FADE_EASE,
+      });
+      bodySlideSV.value = withTiming(nextCollapsed ? -12 : 0, {
+        duration: nextCollapsed ? 320 : 420,
+        easing: EXPAND_EASE,
+      });
+    };
 
-    const bodyInnerSlideStyle = useAnimatedStyle(() => ({
-      transform: [{ translateY: interpolate(bodyOpacitySV.value, [0, 1], [-8, 0]) }],
-    }));
+    const outerCardAnimStyle = useAnimatedStyle(() => ({
+      height: cardHeightSV.value,
+      marginTop: cardMarginSV.value,
+      marginBottom: cardMarginSV.value,
+      opacity: cardOpacitySV.value,
+    }), []);
 
-    if (!hasBodyContent) return null;
+    const bodyRevealStyle = useAnimatedStyle(() => ({
+      opacity: bodyOpacitySV.value,
+      transform: [{ translateY: bodySlideSV.value }],
+    }), []);
 
     const gradColors: [string, string, string, string] = isDark
       ? [
@@ -342,200 +439,207 @@ export const PrioritySummaryCard: React.FC<Props> = React.memo(
 
     return (
       <Animated.View
-        entering={FadeIn.duration(220)}
+        collapsable={false}
+        pointerEvents={hasBodyContent ? 'auto' : 'none'}
         style={[
           styles.cardOuter,
           {
             backgroundColor: baseSurface,
-            borderColor,
+            borderColor: hasBodyContent ? borderColor : 'transparent',
+            borderWidth: hasBodyContent ? StyleSheet.hairlineWidth : 0,
           },
+          outerCardAnimStyle,
         ]}
       >
-        {loading && <AiInnerGlowOverlay isDark={isDark} subtle={items.length > 0} />}
+        {hasBodyContent && (
+          <>
+            {loading && <AiInnerGlowOverlay isDark={isDark} subtle={items.length > 0} />}
 
-        <LinearGradient
-          pointerEvents="none"
-          colors={gradColors}
-          locations={[0, 0.36, 0.72, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
+            <LinearGradient
+              pointerEvents="none"
+              colors={gradColors}
+              locations={[0, 0.36, 0.72, 1]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
 
-        {/* Top Header */}
-        <View style={styles.headerRow}>
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setCollapsed((v) => !v);
-            }}
-            hitSlop={8}
-            style={[styles.headerLeft, { flex: 1 }]}
-          >
-            <AppleIntelligenceRing size={17} spinning={loading} />
-            <Text
-              style={[
-                styles.priorityTitle,
-                {
-                  color: isDark ? 'rgba(235,235,245,0.74)' : 'rgba(60,60,67,0.70)',
-                  fontFamily: SF_FONT.semibold,
-                },
-              ]}
+            <View
+              collapsable={false}
+              onLayout={handleFullCardLayout}
+              style={styles.absMeasureWrap}
             >
-              {loading && items.length === 0
-                ? 'SUMMARIZING...'
-                : `PRIORITY${items.length > 0 ? ` · ${items.length}` : ''}`}
-            </Text>
-            <SmoothRotatingChevron expanded={!collapsed} collapsedAngleDeg={-90} expandedAngleDeg={0}>
-              <SfMailIcon name="chevron-down" size={13.5} color={subtleInk} />
-            </SmoothRotatingChevron>
-          </Pressable>
-
-          <View style={styles.headerRight}>
-            {!loading && (
-              <>
-                {!hasApiKey ? (
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      onConfigureAi();
-                    }}
-                    style={[
-                      styles.setupChip,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(255,255,255,0.10)'
-                          : 'rgba(255,255,255,0.78)',
-                      },
-                    ]}
-                  >
-                    <SfMailIcon name="sparkles" size={11} color={theme.accentBlue} />
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: '600',
-                        color: theme.accentBlue,
-                        fontFamily: SF_FONT.semibold,
-                      }}
-                    >
-                      Add AI Key
-                    </Text>
-                  </Pressable>
-                ) : aiError ? (
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      onRefresh();
-                    }}
-                    style={[
-                      styles.setupChip,
-                      {
-                        backgroundColor: isDark
-                          ? 'rgba(255,159,10,0.18)'
-                          : 'rgba(255,149,0,0.14)',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 10.5,
-                        fontWeight: '600',
-                        color: '#FF9F0A',
-                        fontFamily: SF_FONT.semibold,
-                      }}
-                    >
-                      Retry AI
-                    </Text>
-                  </Pressable>
-                ) : null}
+              {/* Top Header */}
+              <View onLayout={handleHeaderLayout} style={styles.headerRow}>
                 <Pressable
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onRefresh();
-                  }}
+                  onPress={handleToggleCollapse}
                   hitSlop={8}
-                  style={{ padding: 2 }}
+                  style={[styles.headerLeft, { flex: 1 }]}
                 >
-                  <SfMailIcon name="refresh-outline" size={15} color={subtleInk} />
-                </Pressable>
-              </>
-            )}
-          </View>
-        </View>
-
-        {/* Silky 120Hz Spring Expand/Collapse Container (measures real height > 28px cleanly!) */}
-        <Animated.View style={bodyClipStyle} pointerEvents={collapsed ? 'none' : 'auto'}>
-          <Animated.View
-            onLayout={handleBodyLayout}
-            style={[
-              measuredBodyH > 28 ? styles.bodyInnerAbs : styles.bodyInnerMeasure,
-              bodyInnerSlideStyle,
-            ]}
-          >
-            {loading && items.length === 0 ? (
-              <GlowSkeletonRows isDark={isDark} />
-            ) : items.length > 0 ? (
-              <View style={styles.rowsContainer}>
-                {aiError ? (
+                  <AppleIntelligenceRing size={17} spinning={loading} />
                   <Text
-                    numberOfLines={1}
-                    style={[styles.aiErrCaption, { color: subtleInk, fontFamily: SF_FONT.regular }]}
+                    style={[
+                      styles.priorityTitle,
+                      {
+                        color: isDark ? 'rgba(235,235,245,0.74)' : 'rgba(60,60,67,0.70)',
+                        fontFamily: SF_FONT.semibold,
+                      },
+                    ]}
                   >
-                    Local fallback ({aiError.replace(/\s+/g, ' ').slice(0, 64)})
+                    {loading && items.length === 0
+                      ? 'SUMMARIZING...'
+                      : `PRIORITY${items.length > 0 ? ` · ${items.length}` : ''}`}
                   </Text>
-                ) : null}
-                {items.map((row, idx) => {
-                  const sender = formatSenderDisplayName(row.message.fromName, row.message.fromEmail);
-                  const isLast = idx === items.length - 1;
-                  return (
-                    <View key={row.message.id}>
+                  <SmoothRotatingChevron expanded={!collapsed} collapsedAngleDeg={-90} expandedAngleDeg={0}>
+                    <SfMailIcon name="chevron-down" size={13.5} color={subtleInk} />
+                  </SmoothRotatingChevron>
+                </Pressable>
+
+                <View style={styles.headerRight}>
+                  {!loading && (
+                    <>
+                      {!hasApiKey ? (
+                        <Pressable
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            onConfigureAi();
+                          }}
+                          style={[
+                            styles.setupChip,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(255,255,255,0.10)'
+                                : 'rgba(255,255,255,0.78)',
+                            },
+                          ]}
+                        >
+                          <SfMailIcon name="sparkles" size={11} color={theme.accentBlue} />
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: '600',
+                              color: theme.accentBlue,
+                              fontFamily: SF_FONT.semibold,
+                            }}
+                          >
+                            Add AI Key
+                          </Text>
+                        </Pressable>
+                      ) : aiError ? (
+                        <Pressable
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            onRefresh();
+                          }}
+                          style={[
+                            styles.setupChip,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(255,159,10,0.18)'
+                                : 'rgba(255,149,0,0.14)',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: '600',
+                              color: '#FF9F0A',
+                              fontFamily: SF_FONT.semibold,
+                            }}
+                          >
+                            Retry AI
+                          </Text>
+                        </Pressable>
+                      ) : null}
                       <Pressable
                         onPress={() => {
                           void Haptics.selectionAsync();
-                          onOpenMessage(row.message.id);
+                          onRefresh();
                         }}
-                        style={({ pressed }) => [
-                          styles.itemRow,
-                          pressed && {
-                            backgroundColor: isDark
-                              ? 'rgba(255,255,255,0.06)'
-                              : 'rgba(0,0,0,0.04)',
-                          },
-                        ]}
+                        hitSlop={8}
+                        style={{ padding: 2 }}
                       >
-                        <SenderAvatar
-                          email={row.message.fromEmail}
-                          name={sender}
-                          size={36}
-                        />
-                        <View style={styles.itemTextWrap}>
-                          <Text
-                            numberOfLines={2}
-                            style={[
-                              styles.summaryLine,
-                              { color: theme.textPrimary, fontFamily: SF_FONT.regular },
+                        <SfMailIcon name="refresh-outline" size={15} color={subtleInk} />
+                      </Pressable>
+                    </>
+                  )}
+                </View>
+              </View>
+
+              {/* Smoothly Unrolling Summary Body */}
+              <Animated.View
+                collapsable={false}
+                pointerEvents={collapsed ? 'none' : 'auto'}
+                style={bodyRevealStyle}
+              >
+                {loading && items.length === 0 ? (
+                  <GlowSkeletonRows isDark={isDark} />
+                ) : items.length > 0 ? (
+                  <View style={styles.rowsContainer}>
+                    {aiError ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.aiErrCaption, { color: subtleInk, fontFamily: SF_FONT.regular }]}
+                      >
+                        Local fallback ({aiError.replace(/\s+/g, ' ').slice(0, 64)})
+                      </Text>
+                    ) : null}
+                    {items.map((row, idx) => {
+                      const sender = formatSenderDisplayName(row.message.fromName, row.message.fromEmail);
+                      const isLast = idx === items.length - 1;
+                      return (
+                        <View key={row.message.id}>
+                          <Pressable
+                            unstable_pressDelay={105}
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              onOpenMessage(row.message.id);
+                            }}
+                            style={({ pressed }) => [
+                              styles.itemRow,
+                              pressed && {
+                                backgroundColor: isDark
+                                  ? 'rgba(255,255,255,0.06)'
+                                  : 'rgba(0,0,0,0.04)',
+                              },
                             ]}
                           >
-                            <Text style={{ fontWeight: '700', fontFamily: SF_FONT.semibold }}>
-                              {sender}
-                            </Text>
-                            {'  '}
-                            <InlineSummaryGlyph color={subtleInk} />
-                            {' '}
-                            {row.summary.summary}
-                          </Text>
+                            <SenderAvatar
+                              email={row.message.fromEmail}
+                              name={sender}
+                              size={36}
+                            />
+                            <View style={styles.itemTextWrap}>
+                              <Text
+                                numberOfLines={2}
+                                style={[
+                                  styles.summaryLine,
+                                  { color: theme.textPrimary, fontFamily: SF_FONT.regular },
+                                ]}
+                              >
+                                <Text style={{ fontWeight: '700', fontFamily: SF_FONT.semibold }}>
+                                  {sender}
+                                </Text>
+                                {'  '}
+                                <InlineSummaryGlyph color={subtleInk} />
+                                {' '}
+                                {row.summary.summary}
+                              </Text>
+                            </View>
+                          </Pressable>
+                          {!isLast && (
+                            <View style={[styles.rowSep, { backgroundColor: dividerColor }]} />
+                          )}
                         </View>
-                      </Pressable>
-                      {!isLast && (
-                        <View style={[styles.rowSep, { backgroundColor: dividerColor }]} />
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-            ) : null}
-          </Animated.View>
-        </Animated.View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </Animated.View>
+            </View>
+          </>
+        )}
       </Animated.View>
     );
   }
@@ -543,16 +647,10 @@ export const PrioritySummaryCard: React.FC<Props> = React.memo(
 
 const styles = StyleSheet.create({
   cardOuter: {
-    marginTop: 8,
-    marginBottom: 8,
     borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  bodyInnerMeasure: {
-    width: '100%',
-  },
-  bodyInnerAbs: {
+  absMeasureWrap: {
     position: 'absolute',
     top: 0,
     left: 0,

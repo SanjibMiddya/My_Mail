@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 import type {
   EmailParticipant,
@@ -253,6 +254,21 @@ async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
   } catch {
     // Column already exists
   }
+  try {
+    await db.execAsync("ALTER TABLE outbox_queue ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db.execAsync("ALTER TABLE outbox_queue ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'normal';");
+  } catch {
+    // Column already exists
+  }
+  await db.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_messages_from_email ON messages(from_email);
+    CREATE INDEX IF NOT EXISTS idx_messages_folder_seen ON messages(folder_name, is_seen);
+    CREATE INDEX IF NOT EXISTS idx_messages_snooze ON messages(snoozed_until);
+  `);
 
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS otp_records (
@@ -479,6 +495,12 @@ export async function updateAccountLastSync(accountId: string, timestamp: number
 
 export async function removeAccount(accountId: string): Promise<void> {
   const db = await getDatabase();
+  const attPaths = await db
+    .getAllAsync<{ local_path: string }>(
+      'SELECT local_path FROM attachments WHERE account_id = ? AND local_path IS NOT NULL AND local_path != "";',
+      [accountId]
+    )
+    .catch(() => []);
   await runSerializedTransaction(async (db) => {
     await db.runAsync(
       'DELETE FROM messages_fts WHERE message_row_id IN (SELECT id FROM messages WHERE account_id = ?);',
@@ -486,6 +508,11 @@ export async function removeAccount(accountId: string): Promise<void> {
     );
     await db.runAsync('DELETE FROM accounts WHERE id = ?;', [accountId]);
   });
+  for (const row of attPaths) {
+    if (row.local_path) {
+      await FileSystem.deleteAsync(row.local_path, { idempotent: true }).catch(() => {});
+    }
+  }
 }
 
 interface FolderRow {
@@ -1052,8 +1079,17 @@ export async function queryMessages(
   params.push(limit * 2);
 
   const rows = await db.getAllAsync<MessageRow>(
-    `SELECT m.*,
-       (SELECT COUNT(DISTINCT CASE WHEN TRIM(m2.message_id) != '' THEN LOWER(TRIM(m2.message_id)) ELSE (LOWER(m2.from_email) || '|' || CAST(m2.received_at / 5000 AS INTEGER) || '|' || LOWER(TRIM(m2.subject))) END) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
+    `SELECT
+       m.id, m.account_id, m.folder_id, m.folder_name, m.remote_id, m.uid,
+       m.thread_key, m.message_id, m.in_reply_to, m.references_hdr,
+       m.subject, m.from_name, m.from_email, m.to_json, m.cc_json, m.reply_to_json,
+       m.snippet, SUBSTR(m.text_plain, 1, 1800) AS text_plain, '' AS text_html,
+       m.body_loaded, m.sent_at, m.received_at, m.size_bytes,
+       m.is_seen, m.is_flagged, m.flag_color, m.is_answered, m.is_draft,
+       m.has_attachments, m.category, m.list_unsubscribe, m.list_unsubscribe_post,
+       m.snoozed_until, m.is_muted, m.is_watched,
+       '{}' AS headers_json, '{}' AS inline_images_json,
+       (SELECT COUNT(*) FROM messages m2 WHERE m2.account_id = m.account_id AND m2.thread_key = m.thread_key) AS thread_count
      FROM messages m
      ${whereClause}
      ORDER BY m.received_at DESC
@@ -1307,7 +1343,7 @@ export async function getSmartMailboxCounts(): Promise<SmartMailboxCounts> {
         'SELECT COUNT(*) AS cnt FROM messages WHERE has_attachments = 1;'
       ),
       db.getFirstAsync<{ cnt: number }>(
-        "SELECT COUNT(*) AS cnt FROM messages m WHERE UPPER(m.folder_name) = 'INBOX' AND m.is_seen = 0 AND (m.to_json LIKE '%' || (SELECT email FROM accounts WHERE id = m.account_id) || '%' OR m.cc_json LIKE '%' || (SELECT email FROM accounts WHERE id = m.account_id) || '%');"
+        "SELECT COUNT(*) AS cnt FROM messages m INNER JOIN accounts a ON a.id = m.account_id WHERE UPPER(m.folder_name) = 'INBOX' AND m.is_seen = 0 AND (INSTR(LOWER(m.to_json), LOWER(a.email)) > 0 OR INSTR(LOWER(m.cc_json), LOWER(a.email)) > 0);"
       ),
       db.getFirstAsync<{ cnt: number }>(
         'SELECT COUNT(*) AS cnt FROM messages WHERE snoozed_until IS NOT NULL AND snoozed_until > ?;',

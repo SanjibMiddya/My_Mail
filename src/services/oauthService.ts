@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import type { MailProtocolType, MailProviderId } from '../types/mail';
@@ -65,8 +66,11 @@ function getScopes(provider: MailProviderId, protocol: MailProtocolType): string
 }
 
 export function getOAuthRedirectUri(): string {
+  const rawScheme = Constants.expoConfig?.scheme;
+  const activeScheme =
+    (Array.isArray(rawScheme) ? rawScheme[0] : rawScheme)?.trim() || 'mymail';
   return AuthSession.makeRedirectUri({
-    scheme: 'mymail',
+    scheme: activeScheme,
     path: 'oauth',
   });
 }
