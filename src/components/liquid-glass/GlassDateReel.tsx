@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -59,6 +59,15 @@ const ReelColumn: React.FC<{
 }> = React.memo(({ options, selectedIndex, width, isDark, onSelectIndex }) => {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const lastIdx = useRef(selectedIndex);
+  const didInitScroll = useRef(false);
+
+  useEffect(() => {
+    if (!didInitScroll.current) return;
+    if (lastIdx.current !== selectedIndex) {
+      lastIdx.current = selectedIndex;
+      scrollRef.current?.scrollTo({ y: selectedIndex * ROW_H, animated: true });
+    }
+  }, [selectedIndex]);
 
   const onMomentumEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -84,7 +93,12 @@ const ReelColumn: React.FC<{
         nestedScrollEnabled
         snapToInterval={ROW_H}
         decelerationRate="fast"
-        contentOffset={{ x: 0, y: selectedIndex * ROW_H }}
+        onLayout={() => {
+          if (!didInitScroll.current) {
+            didInitScroll.current = true;
+            scrollRef.current?.scrollTo({ y: selectedIndex * ROW_H, animated: false });
+          }
+        }}
         onMomentumScrollEnd={onMomentumEnd}
         contentContainerStyle={{ paddingVertical: PAD_V }}
       >

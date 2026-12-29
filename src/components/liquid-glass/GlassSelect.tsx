@@ -130,10 +130,12 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
   const win = Dimensions.get('window');
   const popW = Math.max(anchor.w, 236);
   const left = Math.max(12, Math.min(win.width - popW - 12, anchor.x));
-  const preferTop = anchor.y > win.height * 0.56;
+  const estMenuH = searchPlaceholder ? 268 : 216;
+  const spaceBelow = win.height - (anchor.y + anchor.h) - 24;
+  const preferTop = spaceBelow < estMenuH && anchor.y > estMenuH + 36;
   const top = preferTop
-    ? Math.max(54, anchor.y - 260)
-    : Math.min(win.height - 280, anchor.y + anchor.h + 8);
+    ? Math.max(48, anchor.y - estMenuH - 10)
+    : Math.min(win.height - estMenuH - 20, anchor.y + anchor.h + 10);
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: interpolate(openSV.value, [0, 0.3, 1], [0, 0.88, 1]),
@@ -345,7 +347,6 @@ const styles = StyleSheet.create({
   },
   popWrap: {
     position: 'absolute',
-    elevation: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.28,

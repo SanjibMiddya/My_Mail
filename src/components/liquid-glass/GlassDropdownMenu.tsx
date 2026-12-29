@@ -255,7 +255,6 @@ const styles = StyleSheet.create({
   listWrap: {
     position: 'absolute',
     zIndex: 2,
-    elevation: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.28,

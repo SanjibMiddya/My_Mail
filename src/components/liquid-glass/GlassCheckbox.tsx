@@ -8,6 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Easing,
   interpolate,
@@ -17,14 +18,13 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient as SvgGrad, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import { glassTokens } from './controls/glass/tokens';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
 export interface GlassCheckboxProps {
   checked?: boolean;
@@ -42,7 +42,7 @@ export interface GlassCheckboxProps {
 }
 
 const BOX_SIZES = { sm: 20, md: 24, lg: 30 } as const;
-const CAP_RATIO = 1.2;
+const CAP_RATIO = 1.24;
 
 export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
   checked = false,
@@ -54,19 +54,19 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
   shape = 'rounded',
   size = 'md',
   disabled = false,
-  swell = 1.18,
+  swell = 1.16,
   groupId = 'mail_settings',
   style,
 }) => {
   const tokens = isDark ? glassTokens.dark : glassTokens.light;
   const accent = color ?? tokens.accent;
   const box = BOX_SIZES[size];
-  const radius = shape === 'circle' ? box / 2 : box * 0.3;
-  const capSize = box * CAP_RATIO;
-  const capRadius = shape === 'circle' ? capSize / 2 : radius * CAP_RATIO;
+  const radius = shape === 'circle' ? box / 2 : box * 0.32;
+  const capSize = Math.round(box * CAP_RATIO);
+  const capRadius = shape === 'circle' ? capSize / 2 : Math.round(radius * CAP_RATIO);
 
-  const fillSV = useSharedValue(checked ? 1 : 0);
-  const pressSV = useSharedValue(0);
+  const fillSV = useSharedValue<number>(checked ? 1 : 0);
+  const pressSV = useSharedValue<number>(0);
 
   useEffect(() => {
     fillSV.value = withTiming(checked ? 1 : 0, {
@@ -102,7 +102,7 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
       disabled={disabled}
       onPress={toggle}
       onPressIn={() => {
-        if (!disabled) pressSV.value = withSpring(1, { damping: 15, stiffness: 360 });
+        if (!disabled) pressSV.value = withSpring(1, { damping: 16, stiffness: 360 });
       }}
       onPressOut={() => {
         pressSV.value = withSpring(0, { damping: 16, stiffness: 300 });
@@ -111,7 +111,21 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
       accessibilityState={{ checked, disabled }}
       style={[styles.row, { opacity: disabled ? 0.42 : 1 }, style]}
     >
-      <View style={[styles.boxWrap, { width: capSize, height: capSize }]}>
+      <Animated.View style={[styles.boxWrap, { width: capSize, height: capSize }, capAnimStyle]}>
+        {/* Layer 1: Native AGSL Clear Glass Lens BEHIND well (refracts grid around the overhanging cap!) */}
+        {HAS_NATIVE_GLASS ? (
+          <AdaptiveNativeGlass
+            groupId={groupId}
+            isDark={isDark}
+            cornerRadius={capRadius}
+            surfaceMode={3}
+            blurRadius={0}
+            liveTrack={false}
+            style={[StyleSheet.absoluteFill, { borderRadius: capRadius }]}
+          />
+        ) : null}
+
+        {/* Layer 2: Inner Checkbox Well + Vibrant Accent Fill + Self-Drawing White Checkmark */}
         <View
           style={[
             styles.well,
@@ -119,8 +133,12 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
               width: box,
               height: box,
               borderRadius: radius,
-              backgroundColor: tokens.well,
-              borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)',
+              backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)',
+              borderColor: checked
+                ? accent
+                : isDark
+                  ? 'rgba(255,255,255,0.24)'
+                  : 'rgba(0,0,0,0.18)',
             },
           ]}
         >
@@ -144,56 +162,31 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
           </Svg>
         </View>
 
-        <Animated.View
+        {/* Layer 3: Translucent Optical Glass Dome Sheen + Specular Hairline Rim ON TOP */}
+        <View
           pointerEvents="none"
           style={[
-            styles.cap,
+            styles.capOverlay,
             {
-              width: capSize,
-              height: capSize,
               borderRadius: capRadius,
+              borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.82)',
             },
-            capAnimStyle,
           ]}
         >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
-              groupId={groupId}
-              isDark={isDark}
-              cornerRadius={capRadius}
-              surfaceMode={3}
-              blurRadius={1}
-              refraction={0.38}
-              chromatic={0.14}
-              edgeReflection={0.44}
-              vibrancy={1.18}
-              frost={0.04}
-              causticStrength={0.10}
-              tintColor="rgba(255,255,255,0.04)"
-              style={[StyleSheet.absoluteFill, { borderRadius: capRadius }]}
-            />
-          ) : null}
-          <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
-            <Defs>
-              <SvgGrad id="cbRim" x1="0" y1="0" x2="0.4" y2="1">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.85" />
-                <Stop offset="0.45" stopColor="#FFFFFF" stopOpacity="0.10" />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.58" />
-              </SvgGrad>
-            </Defs>
-            <Rect
-              x="2.5"
-              y="2.5"
-              width="95"
-              height="95"
-              rx={shape === 'circle' ? 47.5 : 28}
-              fill="rgba(255,255,255,0.05)"
-              stroke="url(#cbRim)"
-              strokeWidth="4"
-            />
-          </Svg>
-        </Animated.View>
-      </View>
+          <LinearGradient
+            colors={[
+              'rgba(255,255,255,0.38)',
+              'rgba(255,255,255,0.04)',
+              'rgba(0,0,0,0.05)',
+              'rgba(255,255,255,0.24)',
+            ]}
+            locations={[0, 0.36, 0.72, 1]}
+            start={{ x: 0.15, y: 0 }}
+            end={{ x: 0.85, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      </Animated.View>
 
       {label ? (
         <View style={styles.labelCol}>
@@ -211,7 +204,7 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   boxWrap: {
     alignItems: 'center',
@@ -224,15 +217,20 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth * 1.4,
     overflow: 'hidden',
   },
-  cap: {
+  capOverlay: {
     position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderWidth: 1,
     overflow: 'hidden',
   },
   labelCol: {
     flexShrink: 1,
   },
   label: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
   },
   desc: {

@@ -138,7 +138,7 @@ export const GlassAccordionItem: React.FC<GlassAccordionItemProps> = ({
     if (h > 4 && Math.abs(h - contentH) > 1) setContentH(h);
   };
 
-  const radius = variant === 'pills' ? (open ? 22 : 24) : 18;
+  const radius = variant === 'pills' ? (open ? 24 : 999) : 18;
   const fillBg = isDark ? 'rgba(34,36,42,0.72)' : 'rgba(255,255,255,0.82)';
   const ink = isDark ? '#F8FAFC' : '#111827';
   const muted = isDark ? 'rgba(226,232,240,0.62)' : 'rgba(17,24,39,0.56)';
@@ -147,6 +147,7 @@ export const GlassAccordionItem: React.FC<GlassAccordionItemProps> = ({
     <Animated.View
       style={[
         styles.tile,
+        variant === 'pills' && !open ? { alignSelf: 'flex-start', paddingRight: 10 } : { alignSelf: 'stretch' },
         {
           borderRadius: radius,
           backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,

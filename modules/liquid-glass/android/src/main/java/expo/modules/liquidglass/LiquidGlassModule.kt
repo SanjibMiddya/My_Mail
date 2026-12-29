@@ -190,7 +190,7 @@ half4 main(float2 fragCoord) {
   float2 n = gradLen > 0.001 ? (grad / gradLen) : float2(0.0, -1.0);
 
   float medialFade = smoothstep(0.35, 1.55, gradLen);
-  float rimWidth = clamp(minDim * 0.36, 12.0, 24.0);
+  float rimWidth = clamp(minDim * 0.38, 28.0, 72.0);
   float rimRamp = smoothstep(rimWidth, 0.0, distInside) * medialFade;
   float edgeGuard = smoothstep(0.0, 3.0, distInside) * (1.0 - 0.16 * smoothstep(10.0, 0.0, distInside));
 
@@ -198,8 +198,9 @@ half4 main(float2 fragCoord) {
   float modeChroma = uSurfaceMode > 2.5 ? max(uChromatic, 0.072) : uChromatic;
 
   // 1. Convex optical edge refraction
-  float bendPx = pow(rimRamp, 2.0) * rimWidth * 0.58 * modeRefract * edgeGuard;
-  float2 sampleCoord = fragCoord - n * bendPx;
+  float bendPx = pow(rimRamp, 1.85) * rimWidth * 0.62 * modeRefract * edgeGuard;
+  float2 domeZoom = (p / max(halfSize, float2(1.0))) * (minDim * 0.032) * clamp(modeRefract, 0.0, 2.0) * (1.0 - rimRamp * 0.45);
+  float2 sampleCoord = fragCoord - n * bendPx - domeZoom;
 
   // 2. Single-pass sample + RGB chromatic dispersion along curved rim
   float dispPx = modeChroma * rimRamp * rimRamp * rimWidth * 0.56 * modeRefract * edgeGuard;
@@ -266,13 +267,13 @@ half4 main(float2 fragCoord) {
     float ndl = dot(n, lightDir);
     float2 uv = p / max(halfSize, float2(1.0));
 
-    float rimOutline = smoothstep(2.0, 0.0, distInside);
-    float rimBand = smoothstep(5.4, 0.0, distInside);
+    float rimOutline = smoothstep(3.2, 0.0, distInside);
+    float rimBand = smoothstep(13.5, 0.0, distInside);
     float hybridBoost = (uSurfaceMode > 1.5 && uSurfaceMode < 2.5) ? 1.32 : 1.0;
     float topSpec = pow(max(ndl, 0.0), 1.6) * rimBand * hybridBoost;
     float botSpec = pow(max(-ndl, 0.0), 2.1) * rimBand * 0.42;
 
-    float causticBand = smoothstep(10.0, 2.5, distInside) * smoothstep(0.0, 2.5, distInside) * pow(max(-ndl, 0.0), 1.4) * uCaustic;
+    float causticBand = smoothstep(22.0, 5.0, distInside) * smoothstep(0.0, 5.0, distInside) * pow(max(-ndl, 0.0), 1.4) * uCaustic;
 
     float domeGrad = clamp(-uv.y * 0.5 + 0.5, 0.0, 1.0);
     float innerShadow = smoothstep(8.0, 0.0, distInside) * max(-ndl, 0.0) * (tintChroma > 0.18 ? 0.20 : (uDark > 0.5 ? 0.14 : 0.035));

@@ -19,7 +19,6 @@ import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
 export interface GlassBadgeProps {
   children: string;
@@ -38,17 +37,17 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
   color = '#3291FF',
   textColor = '#FFFFFF',
   dotColor,
-  speed = 0.4,
+  speed = 0.36,
   tint = 0.82,
   groupId = 'mail_settings',
   isDark = true,
   style,
 }) => {
-  const [itemW, setItemW] = useState(44);
-  const shift = useSharedValue(0);
+  const [itemW, setItemW] = useState(54);
+  const shift = useSharedValue<number>(0);
 
   useEffect(() => {
-    const duration = Math.max(800, Math.round(1000 / Math.max(speed, 0.08)));
+    const duration = Math.max(1100, Math.round(1000 / Math.max(speed, 0.1)));
     shift.value = 0;
     shift.value = withRepeat(
       withTiming(-itemW, { duration, easing: Easing.linear }),
@@ -63,7 +62,7 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
 
   const onMeasureItem = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
-    if (w > 8 && Math.abs(w - itemW) > 0.5) {
+    if (w > 12 && Math.abs(w - itemW) > 0.5) {
       setItemW(w);
     }
   };
@@ -71,20 +70,16 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
   const sepColor = dotColor ?? textColor;
 
   return (
-    <View style={[styles.badge, { backgroundColor: color }, style]}>
+    <View style={[styles.badge, { backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : color }, style]}>
       {HAS_NATIVE_GLASS ? (
-        <NativeGlass
+        <AdaptiveNativeGlass
           groupId={groupId}
           isDark={isDark}
-          cornerRadius={11}
+          cornerRadius={12}
           surfaceMode={0}
-          blurRadius={4}
-          refraction={0.42}
-          chromatic={0.14}
-          edgeReflection={0.48}
-          frost={tint}
           tintColor={color}
-          style={[StyleSheet.absoluteFill, { borderRadius: 11 }]}
+          tintAlpha={tint}
+          style={[StyleSheet.absoluteFill, { borderRadius: 12 }]}
         />
       ) : null}
 
@@ -103,15 +98,16 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
         </Animated.View>
       </View>
 
+      {/* Curved Glass Top Specular Meniscus */}
       <LinearGradient
         pointerEvents="none"
         colors={[
-          'rgba(255,255,255,0.52)',
-          'rgba(255,255,255,0.08)',
+          'rgba(255,255,255,0.42)',
+          'rgba(255,255,255,0.06)',
           'rgba(0,0,0,0.08)',
-          'rgba(255,255,255,0.34)',
+          'rgba(255,255,255,0.28)',
         ]}
-        locations={[0, 0.35, 0.72, 1]}
+        locations={[0, 0.34, 0.74, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
@@ -123,16 +119,11 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
 
 const styles = StyleSheet.create({
   badge: {
-    height: 22,
-    width: 66,
-    borderRadius: 11,
+    height: 24,
+    width: 72,
+    borderRadius: 12,
     overflow: 'hidden',
     justifyContent: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 6,
   },
   marqueeClip: {
     flexDirection: 'row',
@@ -151,14 +142,14 @@ const styles = StyleSheet.create({
   text: {
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: -0.1,
-    paddingHorizontal: 5,
+    letterSpacing: 0.25,
+    paddingHorizontal: 8,
   },
   dot: {
     width: 3.5,
     height: 3.5,
-    borderRadius: 1,
-    marginRight: 2,
+    borderRadius: 1.75,
+    opacity: 0.85,
   },
   rim: {
     position: 'absolute',
@@ -166,9 +157,9 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    borderRadius: 11,
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-    borderColor: 'rgba(255,255,255,0.48)',
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    borderColor: 'rgba(255,255,255,0.42)',
   },
 });
 

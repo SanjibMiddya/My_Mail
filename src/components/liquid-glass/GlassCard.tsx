@@ -15,7 +15,6 @@ import {
 } from './glass-surface';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
 export interface GlassCardProps {
   children?: React.ReactNode;
@@ -56,15 +55,6 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   );
   const surface: GlassSurface | 'clear' = ownSurface === 'clear' ? 'clear' : around;
   const amount = typeof tintAmount === 'number' ? tintAmount : AMOUNT_MAP[tintAmount];
-  const frost =
-    tint !== undefined
-      ? tint
-      : surface === 'clear'
-        ? 0.08
-        : isDark
-          ? 0.28 + amount * 0.34
-          : 0.45 + amount * 0.40;
-  const blurRadius = ownBlur ?? (surface === 'frosted' ? 14 : surface === 'clear' ? 2 : 6);
 
   const fallbackBg =
     material === 'tinted'
@@ -76,82 +66,59 @@ export const GlassCard: React.FC<GlassCardProps> = ({
 
   const hairlineColor =
     material === 'tinted'
-      ? 'rgba(255,255,255,0.32)'
+      ? 'rgba(255,255,255,0.34)'
       : isDark
         ? 'rgba(255,255,255,0.28)'
-        : 'rgba(255,255,255,0.75)';
+        : 'rgba(255,255,255,0.78)';
 
   return (
-    <View style={[styles.shadowWrap, { borderRadius }, style]}>
+    <View style={[styles.clipWrap, { borderRadius, backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fallbackBg }, style]}>
+      {HAS_NATIVE_GLASS ? (
+        <AdaptiveNativeGlass
+          groupId={groupId}
+          isDark={isDark}
+          cornerRadius={borderRadius}
+          surfaceMode={material === 'tinted' ? 0 : surfaceModeToNativeInt(surface)}
+          blurRadius={ownBlur}
+          liveTrack={live}
+          tintColor={tintColor}
+          tintAlpha={material === 'tinted' ? 0.84 : undefined}
+          style={[StyleSheet.absoluteFill, { borderRadius }]}
+        />
+      ) : (
+        <LinearGradient
+          pointerEvents="none"
+          colors={
+            material === 'tinted'
+              ? ['rgba(255,255,255,0.28)', 'rgba(255,255,255,0.02)', 'rgba(0,0,0,0.14)']
+              : isDark
+                ? ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.02)', 'rgba(255,255,255,0.06)']
+                : ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.42)', 'rgba(255,255,255,0.65)']
+          }
+          start={{ x: 0.1, y: 0 }}
+          end={{ x: 0.9, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
+
       <View
+        pointerEvents="none"
         style={[
-          styles.clipWrap,
+          StyleSheet.absoluteFill,
           {
             borderRadius,
-            backgroundColor: material === 'clear' && HAS_NATIVE_GLASS ? 'transparent' : fallbackBg,
+            borderWidth: StyleSheet.hairlineWidth * 1.5,
+            borderColor: hairlineColor,
           },
         ]}
-      >
-        {material === 'clear' && HAS_NATIVE_GLASS ? (
-          <NativeGlass
-            groupId={groupId}
-            isDark={isDark}
-            cornerRadius={borderRadius}
-            surfaceMode={surfaceModeToNativeInt(surface)}
-            blurRadius={blurRadius}
-            refraction={surface === 'clear' ? 0.50 : 0.34}
-            chromatic={surface === 'clear' ? 0.14 : 0.06}
-            edgeReflection={0.28}
-            vibrancy={1.35}
-            frost={frost}
-            causticStrength={surface === 'liquid' || surface === 'hybrid' ? 0.09 : 0.04}
-            rimMirrorStrength={0.14}
-            liveTrack={live}
-            tintColor={tintColor ?? (isDark ? 'rgba(40,40,40,0.62)' : 'rgba(255,255,255,0.82)')}
-            style={[StyleSheet.absoluteFill, { borderRadius }]}
-          />
-        ) : (
-          <LinearGradient
-            pointerEvents="none"
-            colors={
-              material === 'tinted'
-                ? ['rgba(255,255,255,0.28)', 'rgba(255,255,255,0.02)', 'rgba(0,0,0,0.14)']
-                : isDark
-                  ? ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.02)', 'rgba(255,255,255,0.06)']
-                  : ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.42)', 'rgba(255,255,255,0.65)']
-            }
-            start={{ x: 0.1, y: 0 }}
-            end={{ x: 0.9, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-        )}
+      />
 
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              borderRadius,
-              borderWidth: StyleSheet.hairlineWidth * 1.6,
-              borderColor: hairlineColor,
-            },
-          ]}
-        />
-
-        <View style={[styles.content, contentStyle]}>{children}</View>
-      </View>
+      <View style={[styles.content, contentStyle]}>{children}</View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  shadowWrap: {
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.14,
-    shadowRadius: 24,
-  },
   clipWrap: {
     overflow: 'hidden',
     position: 'relative',

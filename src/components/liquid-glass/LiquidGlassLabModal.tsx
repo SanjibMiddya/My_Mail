@@ -1174,6 +1174,7 @@ export const LiquidGlassLabModal: React.FC<LiquidGlassLabModalProps> = ({
       visible={visible}
       animationType="slide"
       statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={onClose}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
@@ -1427,7 +1428,7 @@ export const LiquidGlassLabModal: React.FC<LiquidGlassLabModalProps> = ({
                 triggerId={waveTrigger.id}
                 gatherTriggerId={gatherTriggerId}
                 auroraEnabled={auroraEnabled}
-                cornerRadius={38}
+                cornerRadius={26}
                 style={StyleSheet.absoluteFill}
               />
 

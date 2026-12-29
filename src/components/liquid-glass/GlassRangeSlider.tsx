@@ -247,10 +247,10 @@ export const GlassRangeSlider: React.FC<GlassRangeSliderProps> = ({
               <Svg width="100%" height="100%" viewBox="0 0 120 60" preserveAspectRatio="none">
                 <Defs>
                   <SvgGrad id="slRim" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.96" />
+                    <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.52" />
                     <Stop offset="0.35" stopColor="#FFFFFF" stopOpacity="0.16" />
                     <Stop offset="0.7" stopColor="#FFFFFF" stopOpacity="0.10" />
-                    <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.82" />
+                    <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.34" />
                   </SvgGrad>
                 </Defs>
                 <Rect
@@ -261,7 +261,7 @@ export const GlassRangeSlider: React.FC<GlassRangeSliderProps> = ({
                   rx="28.5"
                   fill="rgba(255,255,255,0.08)"
                   stroke="url(#slRim)"
-                  strokeWidth="3"
+                  strokeWidth="1.2"
                 />
               </Svg>
             </Animated.View>
@@ -311,7 +311,6 @@ const styles = StyleSheet.create({
   thumb: {
     position: 'absolute',
     overflow: 'hidden',
-    elevation: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.24,

@@ -165,7 +165,7 @@ half4 main(float2 fragCoord) {
   float2 p = fragCoord / max(uDensity, 0.5);
   float2 c = p - safeSize * 0.5;
   float inset = max(-continuousRectSDF(c, safeSize * 0.5, uCorner), 0.0);
-  float maxBand = max(uRimWidth * 2.9, uHairW * 0.5 + 1.5);
+  float maxBand = max(uRimWidth * 6.8, uHairW * 0.5 + 2.0);
   if (inset > maxBand) return half4(0.0);
 
   float2 edge = perimeterAt(c, safeSize * 0.5, uCorner);
@@ -174,7 +174,8 @@ half4 main(float2 fragCoord) {
   float hug = exp(-hk * hk);
   float shimmer = 0.5 + 0.5 * sin(uTime * 3.1 - (edge.x / edge.y) * 4.0 * PI);
   float breath = 0.82 + 0.18 * sin(uTime * 1.45);
-  float rimA = hug * uStrength * breath * mix(1.0, 0.72 + 0.28 * shimmer, uPulse);
+  float outerFade = smoothstep(maxBand, maxBand * 0.58, inset);
+  float rimA = hug * outerFade * uStrength * breath * mix(1.0, 0.72 + 0.28 * shimmer, uPulse);
 
   float line = 1.0 - smoothstep(uHairW * 0.5, uHairW * 0.5 + 0.85, inset);
   float hairA = line * uHairO * breath * mix(0.55, 1.0, smoothstep(0.1, 1.5, thickness)) * mix(1.0, 0.6 + 0.4 * shimmer, uPulse);

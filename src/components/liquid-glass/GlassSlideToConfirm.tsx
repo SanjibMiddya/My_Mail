@@ -8,27 +8,29 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  Extrapolation,
   interpolate,
+  interpolateColor,
   runOnJS,
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withRepeat,
+  withSequence,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient as SvgGrad, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
-import { GlassSwap } from './GlassSwap';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
 export type SlideConfirmState = 'idle' | 'pending' | 'success';
 
@@ -47,16 +49,39 @@ export interface GlassSlideToConfirmProps {
   style?: StyleProp<ViewStyle>;
 }
 
+const ShimmerLetter: React.FC<{
+  char: string;
+  index: number;
+  total: number;
+  shimmerSV: SharedValue<number>;
+  isDark: boolean;
+  fontSize: number;
+}> = React.memo(({ char, index, total, shimmerSV, isDark, fontSize }) => {
+  const dim = isDark ? 'rgba(255,255,255,0.40)' : 'rgba(17,24,39,0.42)';
+  const lit = isDark ? 'rgba(255,255,255,0.96)' : 'rgba(17,24,39,0.94)';
+  const norm = index / Math.max(1, total - 1);
+
+  const anim = useAnimatedStyle(() => {
+    const head = shimmerSV.value * 1.5 - 0.25;
+    const dist = Math.abs(norm - head);
+    const g = Math.max(0, 1 - dist / 0.22);
+    const eased = g * g * (3 - 2 * g);
+    return { color: interpolateColor(eased, [0, 1], [dim, lit]) };
+  });
+
+  return <Animated.Text style={[{ fontSize, fontWeight: '600', letterSpacing: -0.15 }, anim]}>{char}</Animated.Text>;
+});
+
 const SpinnerGlyph: React.FC<{ color: string }> = ({ color }) => {
   const rot = useSharedValue<number>(0);
   useEffect(() => {
     rot.value = 0;
-    rot.value = withRepeat(withTiming(360, { duration: 800, easing: Easing.linear }), -1, false);
+    rot.value = withRepeat(withTiming(360, { duration: 780, easing: Easing.linear }), -1, false);
   }, [rot]);
   const s = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.value}deg` }] }));
   return (
     <Animated.View style={s}>
-      <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
         <Path d="M21 12a9 9 0 1 1-6.22-8.56" stroke={color} strokeWidth={2.5} strokeLinecap="round" />
       </Svg>
     </Animated.View>
@@ -67,11 +92,11 @@ const CheckGlyph: React.FC<{ color: string }> = ({ color }) => {
   const dash = useSharedValue<number>(28);
   useEffect(() => {
     dash.value = 28;
-    dash.value = withTiming(0, { duration: 420, easing: Easing.bezier(0.65, 0, 0.35, 1) });
+    dash.value = withTiming(0, { duration: 400, easing: Easing.bezier(0.65, 0, 0.35, 1) });
   }, [dash]);
   const props = useAnimatedProps(() => ({ strokeDashoffset: dash.value }));
   return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+    <Svg width={21} height={21} viewBox="0 0 24 24" fill="none">
       <AnimatedPath
         d="M5 13l4.5 4.5L19 8"
         stroke={color}
@@ -87,8 +112,8 @@ const CheckGlyph: React.FC<{ color: string }> = ({ color }) => {
 
 export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
   children,
-  pendingLabel = 'Confirming…',
-  successLabel = 'Confirmed',
+  pendingLabel = 'Sending…',
+  successLabel = 'Sent',
   onConfirm,
   onConfirmError,
   resetAfter = 2400,
@@ -99,21 +124,22 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
   disabled = false,
   style,
 }) => {
-  const trackH = compact ? 48 : 56;
-  const pad = 4;
-  const thumbW = compact ? 52 : 62;
-  const thumbH = trackH - pad * 2;
+  const trackH = compact ? 52 : 62;
+  const pad = 5;
+  const thumbSize = trackH - pad * 2;
 
-  const [trackW, setTrackW] = useState(280);
+  const [trackW, setTrackW] = useState(300);
   const [state, setState] = useState<SlideConfirmState>('idle');
   const aliveRef = useRef(true);
 
-  const maxTravel = Math.max(20, trackW - thumbW - pad * 2);
+  const maxTravel = Math.max(24, trackW - thumbSize - pad * 2);
 
   const slideX = useSharedValue<number>(0);
   const heldSV = useSharedValue<number>(0);
   const stretchSV = useSharedValue<number>(0);
   const shimmerSV = useSharedValue<number>(0);
+  const collapseSV = useSharedValue<number>(0);
+  const successSV = useSharedValue<number>(0);
   const confirmedLock = useSharedValue<number>(0);
 
   useEffect(() => {
@@ -123,11 +149,13 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
     };
   }, []);
 
-  // Continuous shimmering light sweep across idle label
   useEffect(() => {
     shimmerSV.value = 0;
     shimmerSV.value = withRepeat(
-      withTiming(1, { duration: 2200, easing: Easing.inOut(Easing.ease) }),
+      withSequence(
+        withTiming(1, { duration: 1900, easing: Easing.inOut(Easing.ease) }),
+        withDelay(600, withTiming(0, { duration: 0 }))
+      ),
       -1,
       false
     );
@@ -139,33 +167,39 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
       if (!aliveRef.current) return;
       setState('idle');
       confirmedLock.value = 0;
-      slideX.value = withSpring(0, { damping: 16, stiffness: 200, mass: 0.85 });
+      successSV.value = withTiming(0, { duration: 220 });
+      collapseSV.value = withSpring(0, { damping: 18, stiffness: 220 });
+      slideX.value = withDelay(90, withSpring(0, { damping: 16, stiffness: 200, mass: 0.85 }));
     }, resetAfter);
     return () => clearTimeout(t);
-  }, [confirmedLock, resetAfter, slideX, state]);
+  }, [collapseSV, confirmedLock, resetAfter, slideX, state, successSV]);
 
   const triggerConfirm = useCallback(() => {
     if (state !== 'idle') return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     setState('pending');
+    collapseSV.value = withSpring(1, { damping: 20, stiffness: 240, mass: 0.82 });
+
     const work = new Promise<unknown>((resolve) => resolve(onConfirm()));
     work.then(
       () => {
         if (!aliveRef.current) return;
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setState('success');
+        successSV.value = withSpring(1, { damping: 16, stiffness: 260, mass: 0.72 });
       },
       (err: unknown) => {
         if (aliveRef.current) {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           setState('idle');
           confirmedLock.value = 0;
+          collapseSV.value = withSpring(0, { damping: 18, stiffness: 220 });
           slideX.value = withSpring(0, { damping: 16, stiffness: 220 });
         }
         onConfirmError?.(err);
       }
     );
-  }, [confirmedLock, onConfirm, onConfirmError, slideX, state]);
+  }, [collapseSV, confirmedLock, onConfirm, onConfirmError, slideX, state, successSV]);
 
   const gesture = useMemo(() => {
     return Gesture.Pan()
@@ -177,16 +211,12 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
       })
       .onUpdate((e) => {
         if (confirmedLock.value === 1) return;
-        // Soft rubber resistance against left wall
         const raw = e.translationX;
-        const clamped =
-          raw < 0
-            ? raw * 0.14
-            : Math.min(maxTravel, raw);
+        const clamped = raw < 0 ? raw * 0.14 : Math.min(maxTravel, raw);
         slideX.value = clamped;
-        stretchSV.value = Math.max(-0.08, Math.min(0.08, e.velocityX * 0.000045));
+        stretchSV.value = Math.max(-0.10, Math.min(0.10, e.velocityX * 0.000045));
 
-        if (clamped >= maxTravel * 0.92) {
+        if (clamped >= maxTravel * 0.90) {
           confirmedLock.value = 1;
           slideX.value = withSpring(maxTravel, { damping: 18, stiffness: 260 });
           heldSV.value = withSpring(0, { damping: 18, stiffness: 260 });
@@ -208,51 +238,52 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
     if (w > 80) setTrackW(w);
   }, []);
 
+  const trackCollapseStyle = useAnimatedStyle(() => ({
+    left: interpolate(collapseSV.value, [0, 1], [0, maxTravel]),
+    opacity: interpolate(collapseSV.value, [0, 0.85, 1], [1, 0.8, 0.2]),
+  }));
+
   const fillAnimStyle = useAnimatedStyle(() => {
-    const w = Math.max(0, slideX.value + thumbW + pad);
+    const w = Math.max(0, slideX.value + thumbSize + pad);
+    const collapseFade = interpolate(collapseSV.value, [0, 0.45], [1, 0], Extrapolation.CLAMP);
     return {
       width: Math.min(trackW, w),
-      opacity: interpolate(slideX.value, [0, 12, maxTravel], [0, 0.92, 1]),
+      opacity: interpolate(slideX.value, [0, 12, maxTravel], [0, 0.92, 1]) * collapseFade,
     };
   });
 
+  const idleLabelFadeStyle = useAnimatedStyle(() => ({
+    opacity:
+      interpolate(slideX.value, [0, maxTravel * 0.42], [1, 0], Extrapolation.CLAMP) *
+      interpolate(collapseSV.value, [0, 0.2], [1, 0], Extrapolation.CLAMP),
+  }));
+
+  const statusLabelAnimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(collapseSV.value, [0.4, 0.95], [0, 1], Extrapolation.CLAMP),
+    transform: [{ translateX: interpolate(collapseSV.value, [0.4, 1], [14, 0], Extrapolation.CLAMP) }],
+  }));
+
   const thumbAnimStyle = useAnimatedStyle(() => {
     const absS = Math.abs(stretchSV.value);
-    const grow = 1 + heldSV.value * 0.09;
+    const grow = 1 + heldSV.value * 0.10;
+    const pop = 1 + Math.sin(successSV.value * Math.PI) * 0.08;
     return {
       transform: [
         { translateX: slideX.value },
-        { scaleX: grow * (1 + absS * 1.2) },
-        { scaleY: grow * (1 - absS * 0.45) },
+        { scaleX: grow * pop * (1 + absS * 1.2) },
+        { scaleY: grow * pop * (1 - absS * 0.45) },
       ],
     };
   });
 
-  const shimmerAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: interpolate(shimmerSV.value, [0, 1], [-120, trackW + 60]) }],
+  const thumbFillStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(collapseSV.value, [0, 0.65, 1], [0, 0.85, 1], Extrapolation.CLAMP),
+    backgroundColor: interpolateColor(successSV.value, [0, 1], ['#FFFFFF', accentColor]),
   }));
 
-  const labelFadeStyle = useAnimatedStyle(() => ({
-    opacity:
-      state === 'idle'
-        ? interpolate(slideX.value, [0, maxTravel * 0.45], [1, 0.15])
-        : 1,
-  }));
-
-  const trackBg =
-    state === 'success'
-      ? accentColor
-      : isDark
-        ? 'rgba(255,255,255,0.09)'
-        : 'rgba(0,0,0,0.07)';
-  const labelText =
-    state === 'pending' ? pendingLabel : state === 'success' ? successLabel : children;
-  const labelColor =
-    state === 'success'
-      ? '#FFFFFF'
-      : isDark
-        ? 'rgba(248,250,252,0.78)'
-        : 'rgba(17,24,39,0.70)';
+  const chars = useMemo(() => Array.from(children), [children]);
+  const trackBg = isDark ? 'rgba(255,255,255,0.085)' : 'rgba(0,0,0,0.065)';
+  const statusText = state === 'success' ? successLabel : pendingLabel;
 
   return (
     <GestureDetector gesture={gesture}>
@@ -260,122 +291,119 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
         onLayout={onLayout}
         accessibilityRole="button"
         style={[
-          styles.track,
-          {
-            height: trackH,
-            borderRadius: trackH / 2,
-            backgroundColor: trackBg,
-            borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.09)',
-            opacity: disabled ? 0.45 : 1,
-          },
+          styles.host,
+          { height: trackH, opacity: disabled ? 0.45 : 1 },
           style,
         ]}
       >
-        {/* Trailing colored fill behind the lens */}
+        {/* Collapsing Track Shell */}
         <Animated.View
           pointerEvents="none"
           style={[
-            styles.fill,
+            styles.trackShell,
             {
               borderRadius: trackH / 2,
-              backgroundColor: accentColor,
+              backgroundColor: trackBg,
+              borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.09)',
             },
-            fillAnimStyle,
+            trackCollapseStyle,
           ]}
-        />
-
-        {/* Center label + shimmering light band */}
-        <Animated.View pointerEvents="none" style={[styles.labelCenter, labelFadeStyle]}>
-          <GlassSwap
-            quick
-            textStyle={{
-              fontSize: compact ? 13 : 14,
-              fontWeight: '700',
-              color: labelColor,
-              letterSpacing: -0.15,
-            }}
-          >
-            {labelText}
-          </GlassSwap>
-
-          {state === 'idle' ? (
-            <Animated.View style={[styles.shimmerBand, shimmerAnimStyle]}>
-              <LinearGradient
-                colors={['transparent', 'rgba(255,255,255,0.34)', 'transparent']}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-          ) : null}
+        >
+          <Animated.View
+            style={[
+              styles.fill,
+              { borderRadius: trackH / 2, backgroundColor: accentColor },
+              fillAnimStyle,
+            ]}
+          />
         </Animated.View>
 
-        {/* Crystal Liquid Glass Lens Thumb */}
+        {/* Idle Shimmer Label */}
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.idleLabelRow, { left: thumbSize + pad + 10, right: 18 }, idleLabelFadeStyle]}
+        >
+          {chars.map((ch, idx) => (
+            <ShimmerLetter
+              key={idx}
+              char={ch}
+              index={idx}
+              total={chars.length}
+              shimmerSV={shimmerSV}
+              isDark={isDark}
+              fontSize={compact ? 14 : 15.5}
+            />
+          ))}
+        </Animated.View>
+
+        {/* Status Label ("Sending…" / "Sent") beside right-hand ring */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.statusWrap,
+            { right: thumbSize + pad + 18 },
+            statusLabelAnimStyle,
+          ]}
+        >
+          <Text
+            style={{
+              fontSize: compact ? 14.5 : 16,
+              fontWeight: '600',
+              color: isDark ? '#F8FAFC' : '#111827',
+              letterSpacing: -0.2,
+            }}
+          >
+            {statusText}
+          </Text>
+        </Animated.View>
+
+        {/* Crystal 1:1 AGSL Lens Thumb -> White Spinner -> Accent Checkmark */}
         <Animated.View
           pointerEvents="none"
           style={[
             styles.thumb,
             {
-              width: thumbW,
-              height: thumbH,
-              borderRadius: thumbH / 2,
+              width: thumbSize,
+              height: thumbSize,
+              borderRadius: thumbSize / 2,
               left: pad,
               top: pad,
+              borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.88)',
             },
             thumbAnimStyle,
           ]}
         >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
+          {HAS_NATIVE_GLASS && state === 'idle' ? (
+            <AdaptiveNativeGlass
               groupId={groupId}
               isDark={isDark}
-              cornerRadius={thumbH / 2}
+              cornerRadius={thumbSize / 2}
               surfaceMode={3}
-              blurRadius={2}
-              refraction={0.66}
-              chromatic={0.22}
-              edgeReflection={0.58}
-              vibrancy={1.28}
-              frost={0.08}
-              causticStrength={0.16}
-              rimMirrorStrength={0.22}
-              tintColor="rgba(255,255,255,0.14)"
-              style={[StyleSheet.absoluteFill, { borderRadius: thumbH / 2 }]}
+              blurRadius={0}
+              liveTrack={true}
+              style={[StyleSheet.absoluteFill, { borderRadius: thumbSize / 2 }]}
             />
           ) : null}
 
-          <Svg width="100%" height="100%" viewBox="0 0 120 88" preserveAspectRatio="none" style={StyleSheet.absoluteFill}>
-            <Defs>
-              <SvgGrad id="stcRim" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.96" />
-                <Stop offset="0.38" stopColor="#FFFFFF" stopOpacity="0.18" />
-                <Stop offset="0.72" stopColor="#FFFFFF" stopOpacity="0.12" />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.82" />
-              </SvgGrad>
-            </Defs>
-            <Rect
-              x="2"
-              y="2"
-              width="116"
-              height="84"
-              rx="42"
-              fill={state === 'success' ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.16)'}
-              stroke="url(#stcRim)"
-              strokeWidth="3.5"
-            />
-          </Svg>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              { borderRadius: thumbSize / 2 },
+              thumbFillStyle,
+            ]}
+          />
 
           <View style={styles.thumbIcon}>
             {state === 'pending' ? (
-              <SpinnerGlyph color="#FFFFFF" />
+              <SpinnerGlyph color="#111827" />
             ) : state === 'success' ? (
               <CheckGlyph color="#FFFFFF" />
             ) : (
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
                 <Path
-                  d="M9 6l6 6-6 6"
+                  d="M9.5 6.5l5.5 5.5-5.5 5.5"
                   stroke={isDark ? '#FFFFFF' : '#111827'}
-                  strokeWidth={2.6}
+                  strokeWidth={2.4}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -389,12 +417,19 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
 };
 
 const styles = StyleSheet.create({
-  track: {
+  host: {
     width: '100%',
     position: 'relative',
-    overflow: 'hidden',
     justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    overflow: 'visible',
+  },
+  trackShell: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
   },
   fill: {
     position: 'absolute',
@@ -402,32 +437,27 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
   },
-  labelCenter: {
+  idleLabelRow: {
     position: 'absolute',
     top: 0,
-    right: 0,
     bottom: 0,
-    left: 0,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
   },
-  shimmerBand: {
+  statusWrap: {
     position: 'absolute',
     top: 0,
     bottom: 0,
-    width: 96,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
   },
   thumb: {
     position: 'absolute',
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.24,
-    shadowRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth * 1.8,
   },
   thumbIcon: {
     alignItems: 'center',

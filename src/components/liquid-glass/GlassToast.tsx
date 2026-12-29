@@ -452,7 +452,6 @@ const styles = StyleSheet.create({
   },
   toastOuter: {
     width: '100%',
-    elevation: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.24,

@@ -190,8 +190,14 @@ export const GlassCounter: React.FC<GlassCounterProps> = ({
   decimals = 0,
   textStyle,
   style,
-  cellHeight = DIGIT_CELL_H,
+  cellHeight,
 }) => {
+  const resolvedCellHeight = useMemo(() => {
+    if (cellHeight !== undefined) return cellHeight;
+    const flat = StyleSheet.flatten(textStyle);
+    const fs = typeof flat?.fontSize === 'number' ? flat.fontSize : 13;
+    return Math.max(DIGIT_CELL_H, Math.ceil(fs * 1.24));
+  }, [cellHeight, textStyle]);
   const formatted = useMemo(() => {
     const fixed = decimals > 0 ? value.toFixed(decimals) : String(Math.round(value));
     return `${prefix}${fixed}${suffix}`;
@@ -209,12 +215,12 @@ export const GlassCounter: React.FC<GlassCounterProps> = ({
               digit={Number(ch)}
               index={idx}
               textStyle={textStyle}
-              cellHeight={cellHeight}
+              cellHeight={resolvedCellHeight}
             />
           );
         }
         return (
-          <Text key={`s-${idx}`} style={[styles.digitText, textStyle, { lineHeight: cellHeight }]}>
+          <Text key={`s-${idx}`} style={[styles.digitText, textStyle, { lineHeight: resolvedCellHeight }]}>
             {ch}
           </Text>
         );

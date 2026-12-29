@@ -229,7 +229,6 @@ const styles = StyleSheet.create({
   },
   paneWrap: {
     width: '100%',
-    elevation: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 18 },
     shadowOpacity: 0.34,

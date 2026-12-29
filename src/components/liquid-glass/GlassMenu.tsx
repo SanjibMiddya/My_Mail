@@ -302,7 +302,6 @@ const styles = StyleSheet.create({
   },
   menuWrap: {
     position: 'absolute',
-    elevation: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.28,

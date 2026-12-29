@@ -117,7 +117,7 @@ export function GlassTabs<T extends string>({
   const trackRadius = isVertical ? 18 : 999;
   const lensRadius = isVertical ? 14 : 999;
   const trackBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
-  const lensBg = accentColor ?? (isDark ? 'rgba(255,255,255,0.20)' : '#FFFFFF');
+  const lensBg = accentColor ?? (isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.88)');
   const activeText = accentColor ? '#FFFFFF' : isDark ? '#FFFFFF' : '#111827';
   const idleText = isDark ? 'rgba(226,232,240,0.68)' : 'rgba(17,24,39,0.58)';
 
@@ -238,7 +238,6 @@ const styles = StyleSheet.create({
     left: 0,
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth * 1.4,
-    elevation: 3,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.14,

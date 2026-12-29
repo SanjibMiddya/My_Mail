@@ -212,10 +212,10 @@ export const GlassSwitch: React.FC<GlassSwitchProps> = ({
             <Svg width="100%" height="100%" viewBox="0 0 100 62" preserveAspectRatio="none">
               <Defs>
                 <SvgGrad id="swRim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.95" />
+                  <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.52" />
                   <Stop offset="0.35" stopColor="#FFFFFF" stopOpacity="0.18" />
                   <Stop offset="0.72" stopColor="#FFFFFF" stopOpacity="0.12" />
-                  <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.82" />
+                  <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.34" />
                 </SvgGrad>
               </Defs>
               <Rect
@@ -226,7 +226,7 @@ export const GlassSwitch: React.FC<GlassSwitchProps> = ({
                 rx="29.5"
                 fill="rgba(255,255,255,0.10)"
                 stroke="url(#swRim)"
-                strokeWidth="3"
+                strokeWidth="1.2"
               />
             </Svg>
           </Animated.View>
@@ -300,7 +300,6 @@ const styles = StyleSheet.create({
   knob: {
     position: 'absolute',
     overflow: 'hidden',
-    elevation: 5,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.22,

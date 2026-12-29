@@ -234,7 +234,6 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth * 1.5,
-    elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.16,
