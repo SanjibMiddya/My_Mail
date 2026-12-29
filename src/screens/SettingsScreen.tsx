@@ -22,6 +22,7 @@ import {
   LiquidGlassBackdrop,
   dismissUndoSendHyperIsland,
   getLiveUpdateDiagnostics,
+  hasDeferredAppIconNative,
   openLiveUpdateSettings,
   setNativeAppIconStyle,
   showUndoSendHyperIsland,
@@ -1253,12 +1254,19 @@ export const SettingsScreen: React.FC<Props> = ({
                       onPress={() => {
                         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                         patch({ appIconStyle: opt.id });
+                        if (!hasDeferredAppIconNative()) {
+                          setNotice({
+                            title: opt.name,
+                            subtitle: 'Saved in Settings. Install the latest Dev APK from GitHub Actions so the bold icon updates cleanly when you leave the app (without closing it).',
+                          });
+                          return;
+                        }
                         const switched = setNativeAppIconStyle(opt.id);
                         setNotice({
                           title: opt.name,
                           subtitle: switched
-                            ? 'Saved! Keep using My Mail — your Home Screen icon will automatically switch as soon as you leave or close the app.'
-                            : 'Saved in Settings. Install the new Dev APK build to switch the home screen launcher icon natively.',
+                            ? 'Saved! Keep using My Mail — your Home Screen icon will automatically switch as soon as you go to Home Screen or close the app.'
+                            : 'Saved in Settings. Install the latest Dev APK build to switch the home screen launcher icon natively.',
                         });
                       }}
                       style={({ pressed }) => [

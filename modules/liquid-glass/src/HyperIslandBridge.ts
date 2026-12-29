@@ -206,3 +206,8 @@ export function openLiveUpdateSettings(): boolean {
     return false;
   }
 }
+
+export function hasDeferredAppIconNative(): boolean {
+  const mod = getHyperIslandNative();
+  return typeof mod?.applyPendingAppIconStyle === 'function';
+}

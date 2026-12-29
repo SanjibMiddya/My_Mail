@@ -458,6 +458,9 @@ export const ComposeSheetModal: React.FC<Props> = ({
   onSaveDraftAndClose,
   onSend,
 }) => {
+  const latestDraftRef = useRef(draft);
+  latestDraftRef.current = draft;
+  const [previewAttachment, setPreviewAttachment] = useState<ComposeAttachment | null>(null);
   const webRef = useRef<ComponentRef<typeof WebView> | null>(null);
 
   const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
@@ -938,13 +941,10 @@ export const ComposeSheetModal: React.FC<Props> = ({
     };
   };
 
-  const latestDraftRef = useRef(draft);
-  latestDraftRef.current = draft;
-  const [previewAttachment, setPreviewAttachment] = useState<ComposeAttachment | null>(null);
-
   const handleAttachPending = (pendingItems: ComposeAttachment[], preset: ImageResizePreset) => {
     if (pendingItems.length === 0) return;
     const base = latestDraftRef.current;
+    if (!base) return;
     const withPending = {
       ...base,
       attachments: [...base.attachments, ...pendingItems],
@@ -969,7 +969,7 @@ export const ComposeSheetModal: React.FC<Props> = ({
           // Keep original URI so chip never gets stuck spinning
         }
         const cur = latestDraftRef.current;
-        if (!cur.attachments.some((a) => a.id === item.id)) return;
+        if (!cur || !cur.attachments.some((a) => a.id === item.id)) return;
         const updated = {
           ...cur,
           attachments: cur.attachments.map((a) =>
@@ -1472,9 +1472,10 @@ export const ComposeSheetModal: React.FC<Props> = ({
                   </Pressable>
                   <Pressable
                     onPress={() => {
+                      const cur = latestDraftRef.current ?? draft;
                       const next = {
-                        ...latestDraftRef.current,
-                        attachments: latestDraftRef.current.attachments.filter((a) => a.id !== att.id),
+                        ...cur,
+                        attachments: cur.attachments.filter((a) => a.id !== att.id),
                         updatedAt: Date.now(),
                       };
                       latestDraftRef.current = next;
@@ -2166,9 +2167,10 @@ export const ComposeSheetModal: React.FC<Props> = ({
           existingBytes={existingAttBytes}
           theme={theme}
           onAttach={(added) => {
+            const cur = latestDraftRef.current ?? draft;
             const next = {
-              ...latestDraftRef.current,
-              attachments: [...latestDraftRef.current.attachments, ...added],
+              ...cur,
+              attachments: [...cur.attachments, ...added],
               updatedAt: Date.now(),
             };
             latestDraftRef.current = next;
