@@ -24,3 +24,7 @@ jobs:
           thinking: "dynamic"
           add-files: "true"
           context-lines: "20"
+          prompt: |
+            Review this pull request carefully for bugs, performance issues, security risks, and code quality.
+            Write the entire code review and all explanations in clear, natural Bengali (বাংলা).
+            Keep technical terms (like function names, variables, hooks, components) in English, and provide fixed code snippets where helpful.
