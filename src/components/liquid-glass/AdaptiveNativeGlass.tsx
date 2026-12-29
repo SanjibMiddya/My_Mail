@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   isLiquidGlassNativeAvailable,
   LiquidGlassSurface,
@@ -31,11 +31,6 @@ export interface AdaptiveNativeGlassProps {
   [key: string]: unknown;
 }
 
-/**
- * Drop-in wrapper around `LiquidGlassSurface` that obeys the user's global
- * `Settings -> Glass Style` setting (`solid` | `blur` | `liquid`) across
- * every Phase 2–4 Liquid Glass component with zero GPU cost in Solid mode.
- */
 export const AdaptiveNativeGlass: React.FC<AdaptiveNativeGlassProps> = ({
   isDark = true,
   cornerRadius = 20,
@@ -65,6 +60,7 @@ export const AdaptiveNativeGlass: React.FC<AdaptiveNativeGlassProps> = ({
     return (
       <View
         pointerEvents="none"
+        collapsable={false}
         style={[
           style,
           {
@@ -78,42 +74,46 @@ export const AdaptiveNativeGlass: React.FC<AdaptiveNativeGlassProps> = ({
 
   if (mode === 'blur') {
     return (
-      <RawNativeGlass
-        {...rest}
-        isDark={isDark}
-        cornerRadius={cornerRadius}
-        surfaceMode={1}
-        blurRadius={Math.max(10, blurRadius)}
-        refraction={0}
-        chromatic={0}
-        edgeReflection={0.12}
-        vibrancy={1.1}
-        frost={Math.max(0.28, frost)}
-        causticStrength={0}
-        rimMirrorStrength={0}
-        tintColor={tintColor}
-        style={style}
-      />
+      <View pointerEvents="none" collapsable={false} style={[StyleSheet.absoluteFill, style]}>
+        <RawNativeGlass
+          {...rest}
+          isDark={isDark}
+          cornerRadius={cornerRadius}
+          surfaceMode={1}
+          blurRadius={Math.max(10, blurRadius)}
+          refraction={0}
+          chromatic={0}
+          edgeReflection={0.12}
+          vibrancy={1.1}
+          frost={Math.max(0.28, frost)}
+          causticStrength={0}
+          rimMirrorStrength={0}
+          tintColor={tintColor}
+          style={[StyleSheet.absoluteFill, { borderRadius: cornerRadius }]}
+        />
+      </View>
     );
   }
 
   return (
-    <RawNativeGlass
-      {...rest}
-      isDark={isDark}
-      cornerRadius={cornerRadius}
-      surfaceMode={surfaceMode}
-      blurRadius={blurRadius}
-      refraction={refraction}
-      chromatic={chromatic}
-      edgeReflection={edgeReflection}
-      vibrancy={vibrancy}
-      frost={frost}
-      causticStrength={causticStrength}
-      rimMirrorStrength={rimMirrorStrength}
-      tintColor={tintColor}
-      style={style}
-    />
+    <View pointerEvents="none" collapsable={false} style={[StyleSheet.absoluteFill, style]}>
+      <RawNativeGlass
+        {...rest}
+        isDark={isDark}
+        cornerRadius={cornerRadius}
+        surfaceMode={surfaceMode}
+        blurRadius={blurRadius}
+        refraction={refraction}
+        chromatic={chromatic}
+        edgeReflection={edgeReflection}
+        vibrancy={vibrancy}
+        frost={frost}
+        causticStrength={causticStrength}
+        rimMirrorStrength={rimMirrorStrength}
+        tintColor={tintColor}
+        style={[StyleSheet.absoluteFill, { borderRadius: cornerRadius }]}
+      />
+    </View>
   );
 };
 

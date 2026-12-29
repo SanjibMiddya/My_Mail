@@ -27,6 +27,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.PixelCopy
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
@@ -499,6 +500,10 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
 }
 
 class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
+  override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+  override fun onTouchEvent(event: MotionEvent?): Boolean = false
+
   private val onContrastChange by EventDispatcher()
 
   var groupId: String = "chat"
@@ -1422,6 +1427,10 @@ half4 main(float2 fragCoord) {
 """
 
 class LiquidGlassMorphBridgeView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
+  override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+  override fun onTouchEvent(event: MotionEvent?): Boolean = false
+
   var groupId: String = "mail_reader"
     set(value) {
       if (field == value) return

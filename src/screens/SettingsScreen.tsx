@@ -34,6 +34,7 @@ import {
 import { Phase2ControlsLab } from '../components/liquid-glass/Phase2ControlsLab';
 import { Phase3NavigationLab } from '../components/liquid-glass/Phase3NavigationLab';
 import { Phase4OverlaysLab } from '../components/liquid-glass/Phase4OverlaysLab';
+import { LiquidGlassLabModal } from '../components/liquid-glass/LiquidGlassLabModal';
 import { useLiquidGlassWaveState } from '../components/liquid-glass/waveController';
 import {
   getAngusMailEngineVersion,
@@ -288,6 +289,7 @@ export const SettingsScreen: React.FC<Props> = ({
   const [quietHourTarget, setQuietHourTarget] = useState<'start' | 'end' | null>(null);
   const [pinDraft, setPinDraft] = useState('');
   const [notice, setNotice] = useState<{ title: string; subtitle: string } | null>(null);
+  const [showGlassLab, setShowGlassLab] = useState(false);
   const [auroraEnabled, setAuroraEnabled] = useState(false);
   const [wavePalette, setWavePalette] = useState<WavePaletteName>('colorful');
   const [waveTrigger, setWaveTrigger] = useState<{ id: number; type: WaveType }>({ id: 0, type: 'vertical' });
@@ -766,6 +768,17 @@ export const SettingsScreen: React.FC<Props> = ({
                   label="Glass Style"
                   value={GLASS_STYLE_LABELS[glassStyleMode]}
                   onPress={() => pushRoute('glass_style')}
+                />
+                <NavRow
+                  theme={theme}
+                  badgeIcon="sparkles"
+                  badgeColor="#0A84FF"
+                  label="Liquid Glass Lab"
+                  value="All 28 Tests"
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setShowGlassLab(true);
+                  }}
                 />
                 <NavRow
                   theme={theme}
@@ -2432,6 +2445,13 @@ export const SettingsScreen: React.FC<Props> = ({
           centered
           onClose={() => setNotice(null)}
           items={[{ id: 'ok', label: 'OK', primary: true, onPress: () => {} }]}
+        />
+
+        <LiquidGlassLabModal
+          visible={showGlassLab}
+          theme={theme}
+          onClose={() => setShowGlassLab(false)}
+          onReplayWelcome={onReplayWelcome}
         />
 
         {/* iOS Glass Confirm Account Removal */}

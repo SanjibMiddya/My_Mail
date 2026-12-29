@@ -2,6 +2,7 @@ package expo.modules.liquidglass
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.view.MotionEvent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -998,6 +999,9 @@ class LiquidGlassWaveView(context: Context, appContext: AppContext) : ExpoView(c
 
   init {
     setWillNotDraw(false)
+    isClickable = false
+    isFocusable = false
+    isFocusableInTouchMode = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       try {
         auroraShader = RuntimeShader(AURORA_RIM_AGSL)
@@ -1320,6 +1324,11 @@ class LiquidGlassWaveView(context: Context, appContext: AppContext) : ExpoView(c
       }
     }
   }
+
+
+  override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
+  override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+  override fun onTouchEvent(event: MotionEvent?): Boolean = false
 
   override fun dispatchDraw(canvas: Canvas) {
     pendingInvalidation = false

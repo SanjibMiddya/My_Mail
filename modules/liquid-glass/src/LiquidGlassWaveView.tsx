@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, type ViewProps } from 'react-native';
+import { Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import { requireNativeModule, requireNativeViewManager } from 'expo-modules-core';
 import type { PaletteName, WaveType } from '../../../src/components/liquid-glass/glass-wave-model';
 
@@ -62,30 +62,39 @@ export const LiquidGlassWaveOverlay: React.FC<LiquidGlassWaveOverlayProps> = ({
   sourceW = 0,
   sourceH = 0,
   revealMode = false,
+  pointerEvents: _ignoredPointerEvents,
   style,
   ...rest
 }) => {
   if (!NativeWaveView) return null;
+  // CRITICAL: Wrap ExpoView inside a real RN <View pointerEvents="none" collapsable={false}>
+  // so React Native Fabric TouchTargetHelper skips this overlay 100% and NEVER eats taps!
   return (
-    <NativeWaveView
-      groupId={groupId}
-      isDark={isDark}
-      palette={palette}
-      waveType={waveType}
-      triggerId={triggerId}
-      gatherTriggerId={gatherTriggerId}
-      gatherX={gatherX}
-      gatherY={gatherY}
-      auroraEnabled={auroraEnabled}
-      auroraIntensity={auroraIntensity}
-      cornerRadius={cornerRadius}
-      sourceX={sourceX}
-      sourceY={sourceY}
-      sourceW={sourceW}
-      sourceH={sourceH}
-      revealMode={revealMode}
-      style={style}
-      {...rest}
-    />
+    <View
+      pointerEvents="none"
+      collapsable={false}
+      style={[StyleSheet.absoluteFill, style]}
+    >
+      <NativeWaveView
+        groupId={groupId}
+        isDark={isDark}
+        palette={palette}
+        waveType={waveType}
+        triggerId={triggerId}
+        gatherTriggerId={gatherTriggerId}
+        gatherX={gatherX}
+        gatherY={gatherY}
+        auroraEnabled={auroraEnabled}
+        auroraIntensity={auroraIntensity}
+        cornerRadius={cornerRadius}
+        sourceX={sourceX}
+        sourceY={sourceY}
+        sourceW={sourceW}
+        sourceH={sourceH}
+        revealMode={revealMode}
+        style={StyleSheet.absoluteFill}
+        {...rest}
+      />
+    </View>
   );
 };
