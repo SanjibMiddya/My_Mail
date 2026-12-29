@@ -31,9 +31,6 @@ import {
   setNativeAppIconStyle,
   showUndoSendHyperIsland,
 } from '../../modules/liquid-glass';
-import { Phase2ControlsLab } from '../components/liquid-glass/Phase2ControlsLab';
-import { Phase3NavigationLab } from '../components/liquid-glass/Phase3NavigationLab';
-import { Phase4OverlaysLab } from '../components/liquid-glass/Phase4OverlaysLab';
 import { LiquidGlassLabModal } from '../components/liquid-glass/LiquidGlassLabModal';
 import { useLiquidGlassWaveState } from '../components/liquid-glass/waveController';
 import {
@@ -773,8 +770,8 @@ export const SettingsScreen: React.FC<Props> = ({
                   theme={theme}
                   badgeIcon="sparkles"
                   badgeColor="#0A84FF"
-                  label="Liquid Glass Lab"
-                  value="All 28 Tests"
+                  label="Liquid Glass Studio"
+                  value="24 Demos"
                   onPress={() => {
                     void Haptics.selectionAsync();
                     setShowGlassLab(true);
@@ -1384,6 +1381,26 @@ export const SettingsScreen: React.FC<Props> = ({
                 </Text>
               </Pressable>
 
+              <Pressable
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setShowGlassLab(true);
+                }}
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 13,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  backgroundColor: theme.sheetCard,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: theme.separator,
+                }}
+              >
+                <Text style={{ fontSize: 14, fontFamily: SF_FONT.semibold, color: theme.accentBlue }}>
+                  Open Liquid Glass Studio (All 24 Demos)
+                </Text>
+              </Pressable>
+
               {onReplayWelcome && (
                 <Pressable
                   onPress={() => {
@@ -1462,11 +1479,8 @@ export const SettingsScreen: React.FC<Props> = ({
                           {selected && <SfMailIcon name="checkmark" size={16} color={theme.accentBlue} />}
                         </View>
 
-              <Phase2ControlsLab theme={theme} groupId="mail_settings" />
 
-              <Phase3NavigationLab theme={theme} groupId="mail_settings" />
 
-              <Phase4OverlaysLab theme={theme} groupId="mail_settings" />
                         <Text
                           numberOfLines={2}
                           style={[

@@ -199,7 +199,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
           style,
         ]}
       >
-        {material === 'clear' && HAS_NATIVE_GLASS ? (
+        {HAS_NATIVE_GLASS ? (
           <NativeGlass
             groupId={groupId}
             isDark={isDark}
@@ -214,6 +214,8 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
             causticStrength={0.10}
             rimMirrorStrength={0.18}
             tintColor={resolvedTint}
+            tintAlpha={material === 'tinted' ? 0.84 : undefined}
+            liveTrack={pull}
             style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
           />
         ) : (

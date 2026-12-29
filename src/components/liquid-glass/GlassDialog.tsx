@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import {
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -19,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import { GlassOverlayPortal } from './GlassPortal';
 import {
   DEFAULT_SURFACE,
   surfaceModeToNativeInt,
@@ -95,15 +95,9 @@ export const GlassDialog: React.FC<GlassDialogProps> = ({
   const radius = 32;
 
   return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={() => {
+    <GlassOverlayPortal visible={visible} onRequestClose={() => {
         if (!alert) onClose();
-      }}
-    >
+      }}>
       <View style={styles.root}>
         <Animated.View style={[styles.scrim, scrimAnimStyle]}>
           <Pressable
@@ -214,7 +208,7 @@ export const GlassDialog: React.FC<GlassDialogProps> = ({
           </View>
         </Animated.View>
       </View>
-    </Modal>
+    </GlassOverlayPortal>
   );
 };
 

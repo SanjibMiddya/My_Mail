@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dimensions,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -20,6 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import { GlassOverlayPortal } from './GlassPortal';
 import {
   DEFAULT_SURFACE,
   surfaceModeToNativeInt,
@@ -113,13 +113,7 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
     <View ref={anchorRef} collapsable={false} style={style}>
       {trigger({ open, onPress: handleOpen })}
 
-      <Modal
-        transparent
-        visible={open}
-        animationType="none"
-        statusBarTranslucent
-        onRequestClose={handleClose}
-      >
+      <GlassOverlayPortal visible={open} onRequestClose={handleClose}>
         <View style={styles.modalRoot}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
@@ -167,7 +161,7 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
             </View>
           </Animated.View>
         </View>
-      </Modal>
+      </GlassOverlayPortal>
     </View>
   );
 };

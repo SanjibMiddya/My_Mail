@@ -545,6 +545,15 @@ export const WelcomeGlassScreen: React.FC<WelcomeGlassScreenProps> = ({
           groupId="mail_welcome"
           style={[styles.canvas, { backgroundColor: bgHex }]}
         >
+          {/* Dedicated sibling backdrop for the 80x80 crystal thumb so !isDescendantOf(backdrop) is TRUE! */}
+          <LiquidGlassBackdrop
+            groupId="mail_welcome_bg"
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: bgHex }]}
+          >
+            <View style={[styles.railVert, { left: railInset, backgroundColor: railColor }]} />
+            <View style={[styles.railVert, { right: railInset, backgroundColor: railColor }]} />
+          </LiquidGlassBackdrop>
           {/* Architectural Full-Height Hairline Rails */}
           <View
             pointerEvents="none"
@@ -739,8 +748,9 @@ export const WelcomeGlassScreen: React.FC<WelcomeGlassScreenProps> = ({
                   >
                     {slideState === 'idle' ? (
                       <AdaptiveNativeGlass
-                        groupId="mail_welcome"
+                        groupId="mail_welcome_bg"
                         isDark={isDark}
+                        liveTrack={true}
                         cornerRadius={THUMB_SIZE / 2}
                         surfaceMode={3}
                         blurRadius={2}

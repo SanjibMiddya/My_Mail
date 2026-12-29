@@ -112,3 +112,4 @@ export {
 } from './GlassSlideToConfirm';
 export { Phase4OverlaysLab, type Phase4OverlaysLabProps } from './Phase4OverlaysLab';
 export { AdaptiveNativeGlass, type AdaptiveNativeGlassProps } from './AdaptiveNativeGlass';
+export { GlassPortalProvider, GlassPortalHost, GlassOverlayPortal, useGlassPortal } from './GlassPortal';

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dimensions,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -20,6 +19,7 @@ import Animated, {
 import Svg, { Path } from 'react-native-svg';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import { GlassOverlayPortal } from './GlassPortal';
 import {
   DEFAULT_SURFACE,
   surfaceModeToNativeInt,
@@ -153,13 +153,7 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
         </Svg>
       </Pressable>
 
-      <Modal
-        transparent
-        visible={open}
-        animationType="none"
-        statusBarTranslucent
-        onRequestClose={handleClose}
-      >
+      <GlassOverlayPortal visible={open} onRequestClose={handleClose}>
         <View style={styles.modalRoot}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
@@ -230,7 +224,7 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
             </View>
           </Animated.View>
         </View>
-      </Modal>
+      </GlassOverlayPortal>
     </View>
   );
 };

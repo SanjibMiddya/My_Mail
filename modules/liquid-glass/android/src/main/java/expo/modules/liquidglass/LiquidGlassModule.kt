@@ -590,6 +590,8 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
       }
     }
 
+  private var parsedTintAlpha: Float = 0f
+
   var tintAlpha: Float = 0f
     set(value) {
       val c = value.coerceIn(0f, 1.0f)
@@ -894,18 +896,35 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
     }
   }
 
-  private fun parseTint(hex: String) {
-    if (hex.isBlank()) {
-      tintR = 0f; tintG = 0f; tintB = 0f
+  private fun parseTint(raw: String) {
+    val s = raw.trim()
+    if (s.isBlank() || s.equals("transparent", ignoreCase = true)) {
+      tintR = 0f; tintG = 0f; tintB = 0f; parsedTintAlpha = 0f
       return
     }
+    if (s.startsWith("rgb", ignoreCase = true)) {
+      val inner = s.substringAfter('(', "").substringBefore(')', "")
+      val parts = inner.split(',')
+      if (parts.size >= 3) {
+        val r = parts[0].trim().toFloatOrNull() ?: 0f
+        val g = parts[1].trim().toFloatOrNull() ?: 0f
+        val b = parts[2].trim().toFloatOrNull() ?: 0f
+        val a = if (parts.size >= 4) (parts[3].trim().toFloatOrNull() ?: 1f) else 1f
+        tintR = (r / 255f).coerceIn(0f, 1f)
+        tintG = (g / 255f).coerceIn(0f, 1f)
+        tintB = (b / 255f).coerceIn(0f, 1f)
+        parsedTintAlpha = a.coerceIn(0f, 1f)
+        return
+      }
+    }
     try {
-      val c = Color.parseColor(hex)
+      val c = Color.parseColor(s)
       tintR = Color.red(c) / 255f
       tintG = Color.green(c) / 255f
       tintB = Color.blue(c) / 255f
+      parsedTintAlpha = Color.alpha(c) / 255f
     } catch (_: Throwable) {
-      tintR = 0f; tintG = 0f; tintB = 0f
+      tintR = 0f; tintG = 0f; tintB = 0f; parsedTintAlpha = 0f
     }
   }
 
@@ -1031,7 +1050,8 @@ class LiquidGlassSurfaceView(context: Context, appContext: AppContext) : ExpoVie
       shader.setFloatUniform("uReflect", edgeReflectionStrength)
       shader.setFloatUniform("uVibrancy", vibrancy)
       shader.setFloatUniform("uFrost", frostStrength)
-      shader.setFloatUniform("uTintColor", tintR, tintG, tintB, tintAlpha)
+      val effAlpha = if (tintAlpha > 0.001f) tintAlpha else parsedTintAlpha
+      shader.setFloatUniform("uTintColor", tintR, tintG, tintB, effAlpha)
       shader.setFloatUniform("uEdgeFade", edgeFade)
       shader.setFloatUniform("uSurfaceMode", surfaceMode)
       shader.setFloatUniform("uCaustic", causticStrength)
