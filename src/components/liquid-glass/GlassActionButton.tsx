@@ -171,10 +171,10 @@ export const GlassActionButton: React.FC<GlassActionButtonProps> = ({
   }, [resetKey]);
 
   useEffect(() => {
-    dropShift.value = withSpring(merged ? 1 : 0, { damping: 18, stiffness: 260, mass: 0.8 });
+    dropShift.value = withSpring(merged ? 1 : 0, { damping: 26, stiffness: 260, mass: 0.8 });
     if (state === 'success') {
-      scaleSV.value = withSpring(1.045, { damping: 14, stiffness: 320 }, () => {
-        scaleSV.value = withSpring(1, { damping: 18, stiffness: 260 });
+      scaleSV.value = withSpring(1.045, { damping: 26, stiffness: 320 }, () => {
+        scaleSV.value = withSpring(1, { damping: 26, stiffness: 260 });
       });
     }
   }, [dropShift, merged, scaleSV, state]);

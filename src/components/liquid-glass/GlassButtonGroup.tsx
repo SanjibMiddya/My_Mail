@@ -8,12 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import {
@@ -24,32 +19,33 @@ import {
 } from './glass-surface';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
-export type GlassButtonGroupSize = 'sm' | 'md' | 'lg';
 export type GlassButtonGroupOrientation = 'horizontal' | 'vertical';
+export type GlassButtonGroupSize = 'sm' | 'md' | 'lg';
 
 interface GroupCtx {
   size: GlassButtonGroupSize;
   orientation: GlassButtonGroupOrientation;
   isDark: boolean;
-  onItemPressIn: () => void;
-  onItemPressOut: () => void;
+  onPressBegin: () => void;
+  onPressEnd: () => void;
 }
 
-const ButtonGroupContext = createContext<GroupCtx>({
+const Ctx = createContext<GroupCtx>({
   size: 'md',
   orientation: 'horizontal',
   isDark: true,
-  onItemPressIn: () => {},
-  onItemPressOut: () => {},
+  onPressBegin: () => {},
+  onPressEnd: () => {},
 });
 
-const GROUP_SIZES = {
-  sm: { h: 34, px: 12, fontSize: 12.5 },
-  md: { h: 40, px: 15, fontSize: 13.5 },
-  lg: { h: 48, px: 18, fontSize: 14.5 },
+const DIMS = {
+  sm: { h: 34, px: 12, fontSize: 13 },
+  md: { h: 42, px: 16, fontSize: 14 },
+  lg: { h: 48, px: 18, fontSize: 15 },
 } as const;
+
+const CRISP_SPRING = { damping: 28, stiffness: 360, mass: 0.72 } as const;
 
 export interface GlassButtonGroupProps {
   children?: React.ReactNode;
@@ -74,14 +70,13 @@ export const GlassButtonGroup: React.FC<GlassButtonGroupProps> = ({
 }) => {
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
+  const scaleSV = useSharedValue<number>(1);
 
-  const scaleSV = useSharedValue(1);
-
-  const onItemPressIn = () => {
-    scaleSV.value = withSpring(1.04, { damping: 16, stiffness: 340, mass: 0.7 });
+  const onPressBegin = () => {
+    scaleSV.value = withSpring(1.03, CRISP_SPRING);
   };
-  const onItemPressOut = () => {
-    scaleSV.value = withSpring(1, { damping: 16, stiffness: 320, mass: 0.7 });
+  const onPressEnd = () => {
+    scaleSV.value = withSpring(1, CRISP_SPRING);
   };
 
   const animStyle = useAnimatedStyle(() => ({
@@ -90,54 +85,38 @@ export const GlassButtonGroup: React.FC<GlassButtonGroupProps> = ({
 
   const isVertical = orientation === 'vertical';
   const radius = isVertical ? 20 : 999;
-  const fillBg = tintColor ?? (isDark ? 'rgba(34,36,42,0.74)' : 'rgba(255,255,255,0.80)');
 
   return (
-    <ButtonGroupContext.Provider
-      value={{ size, orientation, isDark, onItemPressIn, onItemPressOut }}
-    >
+    <Ctx.Provider value={{ size, orientation, isDark, onPressBegin, onPressEnd }}>
       <Animated.View
+        accessibilityRole="toolbar"
         style={[
           styles.group,
           {
             flexDirection: isVertical ? 'column' : 'row',
             borderRadius: radius,
-            backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-            borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.10)',
+            borderColor: isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.09)',
+            backgroundColor: HAS_NATIVE_GLASS
+              ? 'transparent'
+              : tintColor ?? (isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.86)'),
           },
           animStyle,
           style,
         ]}
       >
         {HAS_NATIVE_GLASS ? (
-          <NativeGlass
+          <AdaptiveNativeGlass
             groupId={groupId}
             isDark={isDark}
             cornerRadius={radius}
             surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-            blurRadius={12}
-            refraction={0.40}
-            chromatic={0.14}
-            edgeReflection={0.34}
-            vibrancy={1.2}
-            frost={isDark ? 0.34 : 0.46}
-            tintColor={fillBg}
+            tintColor={tintColor}
             style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
           />
-        ) : (
-          <LinearGradient
-            pointerEvents="none"
-            colors={
-              isDark
-                ? ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.03)']
-                : ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.52)']
-            }
-            style={StyleSheet.absoluteFill}
-          />
-        )}
+        ) : null}
         {children}
       </Animated.View>
-    </ButtonGroupContext.Provider>
+    </Ctx.Provider>
   );
 };
 
@@ -160,93 +139,105 @@ export const GlassButtonGroupItem: React.FC<GlassButtonGroupItemProps> = ({
   onPress,
   style,
 }) => {
-  const { size, isDark, onItemPressIn, onItemPressOut } = useContext(ButtonGroupContext);
-  const s = GROUP_SIZES[size];
+  const { size, isDark, onPressBegin, onPressEnd } = useContext(Ctx);
+  const d = DIMS[size];
   const [revealed, setRevealed] = useState(false);
 
-  const ink = active
-    ? '#3291FF'
+  const handlePress = () => {
+    if (disabled) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (reveal) {
+      setRevealed(true);
+      setTimeout(() => setRevealed(false), 1800);
+    }
+    onPress?.();
+  };
+
+  // Subtle neutral glass press/active tone (NEVER a clunky blue rectangle!)
+  const fg = active
+    ? isDark
+      ? '#FFFFFF'
+      : '#0A0A0A'
     : isDark
-      ? '#F8FAFC'
-      : '#111827';
+      ? 'rgba(241,245,249,0.80)'
+      : 'rgba(17,24,39,0.74)';
 
   return (
     <Pressable
       disabled={disabled}
+      onPress={handlePress}
       onPressIn={() => {
-        onItemPressIn();
-        if (reveal) setRevealed(true);
+        if (!disabled) onPressBegin();
       }}
-      onPressOut={() => {
-        onItemPressOut();
-        if (reveal) setTimeout(() => setRevealed(false), 1100);
-      }}
-      onPress={() => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        onPress?.();
-      }}
+      onPressOut={onPressEnd}
       accessibilityRole="button"
       accessibilityState={{ disabled, selected: active }}
-      style={[
+      style={({ pressed }) => [
         styles.item,
         {
-          height: s.h,
-          paddingHorizontal: s.px,
+          height: d.h,
+          paddingHorizontal: d.px,
           opacity: disabled ? 0.4 : 1,
-          backgroundColor: active
+          backgroundColor: pressed
             ? isDark
-              ? 'rgba(50,145,255,0.18)'
-              : 'rgba(50,145,255,0.12)'
-            : 'transparent',
+              ? 'rgba(255,255,255,0.14)'
+              : 'rgba(0,0,0,0.06)'
+            : active
+              ? isDark
+                ? 'rgba(255,255,255,0.10)'
+                : 'rgba(0,0,0,0.045)'
+              : 'transparent',
         },
         style,
       ]}
     >
-      {icon}
+      {icon ? <View>{icon}</View> : null}
       {typeof children === 'string' || typeof children === 'number' ? (
-        <Text style={[styles.itemText, { fontSize: s.fontSize, color: ink }]}>{children}</Text>
+        <Text style={[styles.itemText, { fontSize: d.fontSize, color: fg, fontWeight: active ? '700' : '600' }]}>
+          {children}
+        </Text>
       ) : (
         children
       )}
-      {reveal && revealed ? (
-        <Text style={[styles.itemText, { fontSize: s.fontSize, color: ink }]}>{reveal}</Text>
+      {reveal && (revealed || active) ? (
+        <Text style={[styles.itemText, { fontSize: d.fontSize, color: fg, fontWeight: '600', marginLeft: 5 }]}>
+          {reveal}
+        </Text>
       ) : null}
     </Pressable>
   );
 };
 
-export const GlassButtonGroupSeparator: React.FC = () => {
-  const { orientation, isDark } = useContext(ButtonGroupContext);
-  const bg = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.10)';
+export const GlassButtonGroupSeparator: React.FC<{ style?: StyleProp<ViewStyle> }> = ({ style }) => {
+  const { orientation, isDark } = useContext(Ctx);
+  const col = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.10)';
   return (
     <View
-      style={
+      style={[
         orientation === 'vertical'
-          ? { height: StyleSheet.hairlineWidth, width: '78%', alignSelf: 'center', backgroundColor: bg }
-          : { width: StyleSheet.hairlineWidth, height: '56%', alignSelf: 'center', backgroundColor: bg }
-      }
+          ? { height: StyleSheet.hairlineWidth, width: '74%', alignSelf: 'center', backgroundColor: col }
+          : { width: StyleSheet.hairlineWidth, height: '54%', alignSelf: 'center', backgroundColor: col },
+        style,
+      ]}
     />
   );
 };
 
 const styles = StyleSheet.create({
   group: {
-    alignSelf: 'flex-start',
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.16,
-    shadowRadius: 12,
+    alignSelf: 'center',
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    padding: 2,
   },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    borderRadius: 999,
+    gap: 5,
   },
   itemText: {
-    fontWeight: '600',
     letterSpacing: -0.15,
   },
 });

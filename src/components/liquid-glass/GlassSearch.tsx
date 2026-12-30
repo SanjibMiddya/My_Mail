@@ -10,7 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
   isLiquidGlassMetaballAvailable,
@@ -117,6 +117,11 @@ export const GlassSearch: React.FC<GlassSearchProps> = ({
 
   const showDroplets = budded && query.trim().length === 0 && nDrops > 0;
   const dropsSpace = showDroplets ? nDrops * (BAR_H + DROP_GAP) : 0;
+  const dropsMarginSV = useSharedValue<number>(dropsSpace);
+  useEffect(() => {
+    dropsMarginSV.value = withTiming(dropsSpace, { duration: 320, easing: Easing.out(Easing.cubic) });
+  }, [dropsMarginSV, dropsSpace]);
+  const inputMarginAnimStyle = useAnimatedStyle(() => ({ marginRight: dropsMarginSV.value }));
   const useMetaball = HAS_METABALL && glassMode !== 'solid';
   const padV = 12;
 
@@ -185,7 +190,7 @@ export const GlassSearch: React.FC<GlassSearchProps> = ({
 
         {/* Foreground Input + Droplet Buttons */}
         <View style={[styles.fgRow, { width: hostW, height: BAR_H }]}>
-          <View style={[styles.inputBox, { flex: 1, marginRight: dropsSpace }]}>
+          <Animated.View style={[styles.inputBox, { flex: 1 }, inputMarginAnimStyle]}>
             <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
               <Circle cx={11} cy={11} r={7} stroke={isDark ? '#94A3B8' : '#64748B'} strokeWidth={2} />
               <Path d="M20 20l-3.6-3.6" stroke={isDark ? '#94A3B8' : '#64748B'} strokeWidth={2} strokeLinecap="round" />
@@ -212,7 +217,7 @@ export const GlassSearch: React.FC<GlassSearchProps> = ({
               placeholderTextColor={isDark ? 'rgba(255,255,255,0.44)' : 'rgba(17,24,39,0.44)'}
               style={[styles.input, { color: isDark ? '#F8FAFC' : '#111827' }]}
             />
-          </View>
+          </Animated.View>
 
           {showDroplets ? (
             <View style={[styles.dropsOverlay, { gap: DROP_GAP }]}>

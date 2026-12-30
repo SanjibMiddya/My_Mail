@@ -10,7 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import {
   isLiquidGlassMetaballAvailable,
   LiquidGlassMetaballView,
@@ -97,7 +97,7 @@ export const GlassMenu: React.FC<GlassMenuProps> = ({
         setMounted(true);
         requestAnimationFrame(() => {
           setActive(true);
-          contentOp.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
+          contentOp.value = withDelay(65, withTiming(1, { duration: 200, easing: Easing.out(Easing.cubic) }));
         });
       });
     };
@@ -111,7 +111,7 @@ export const GlassMenu: React.FC<GlassMenuProps> = ({
 
   const handleClose = useCallback(() => {
     setActive(false);
-    contentOp.value = withTiming(0, { duration: 140, easing: Easing.in(Easing.quad) });
+    contentOp.value = withTiming(0, { duration: 75, easing: Easing.in(Easing.quad) });
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     closeTimerRef.current = setTimeout(() => setMounted(false), 245);
   }, [contentOp]);
@@ -121,11 +121,12 @@ export const GlassMenu: React.FC<GlassMenuProps> = ({
     if (h > 40) setMenuH(h);
   }, []);
 
-  const openAbove = win.height - (anchor.y + anchor.h) - 24 < menuH && anchor.y > menuH + 36;
+  const safeBottom = 138;
+  const openAbove = win.height - safeBottom - (anchor.y + anchor.h) < menuH && anchor.y > menuH + 54;
   const left = Math.max(12, Math.min(win.width - width - 12, anchor.x + anchor.w * 0.5 - width * 0.5));
   const top = openAbove
-    ? Math.max(48, anchor.y - menuH - 8)
-    : Math.min(win.height - menuH - 20, anchor.y + anchor.h + 8);
+    ? Math.max(54, anchor.y - menuH - 8)
+    : Math.min(win.height - safeBottom - menuH, anchor.y + anchor.h + 8);
 
   const contentAnimStyle = useAnimatedStyle(() => ({
     opacity: contentOp.value,
@@ -137,7 +138,7 @@ export const GlassMenu: React.FC<GlassMenuProps> = ({
   return (
     <View style={style}>
       {/* Button transforms into the menu itself while open! */}
-      <View ref={trigRef} collapsable={false} style={{ opacity: mounted ? 0 : 1 }}>
+      <View ref={trigRef} collapsable={false} style={{ opacity: active && useMetaball ? 0 : 1 }}>
         {trigger({ open: mounted, onPress: handleOpen })}
       </View>
 

@@ -168,8 +168,8 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
       setState('idle');
       confirmedLock.value = 0;
       successSV.value = withTiming(0, { duration: 220 });
-      collapseSV.value = withSpring(0, { damping: 18, stiffness: 220 });
-      slideX.value = withDelay(90, withSpring(0, { damping: 16, stiffness: 200, mass: 0.85 }));
+      collapseSV.value = withSpring(0, { damping: 26, stiffness: 220 });
+      slideX.value = withDelay(90, withSpring(0, { damping: 26, stiffness: 200, mass: 0.85 }));
     }, resetAfter);
     return () => clearTimeout(t);
   }, [collapseSV, confirmedLock, resetAfter, slideX, state, successSV]);
@@ -178,6 +178,7 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
     if (state !== 'idle') return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     setState('pending');
+    successSV.value = 0;
     collapseSV.value = withSpring(1, { damping: 20, stiffness: 240, mass: 0.82 });
 
     const work = new Promise<unknown>((resolve) => resolve(onConfirm()));
@@ -186,15 +187,15 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
         if (!aliveRef.current) return;
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setState('success');
-        successSV.value = withSpring(1, { damping: 16, stiffness: 260, mass: 0.72 });
+        successSV.value = withSpring(1, { damping: 26, stiffness: 260, mass: 0.72 });
       },
       (err: unknown) => {
         if (aliveRef.current) {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           setState('idle');
           confirmedLock.value = 0;
-          collapseSV.value = withSpring(0, { damping: 18, stiffness: 220 });
-          slideX.value = withSpring(0, { damping: 16, stiffness: 220 });
+          collapseSV.value = withSpring(0, { damping: 26, stiffness: 220 });
+          slideX.value = withSpring(0, { damping: 26, stiffness: 220 });
         }
         onConfirmError?.(err);
       }
@@ -207,7 +208,7 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
       .minDistance(0)
       .onBegin(() => {
         if (confirmedLock.value === 1) return;
-        heldSV.value = withSpring(1, { damping: 16, stiffness: 320 });
+        heldSV.value = withSpring(1, { damping: 26, stiffness: 320 });
       })
       .onUpdate((e) => {
         if (confirmedLock.value === 1) return;
@@ -218,17 +219,17 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
 
         if (clamped >= maxTravel * 0.90) {
           confirmedLock.value = 1;
-          slideX.value = withSpring(maxTravel, { damping: 18, stiffness: 260 });
-          heldSV.value = withSpring(0, { damping: 18, stiffness: 260 });
+          slideX.value = withSpring(maxTravel, { damping: 26, stiffness: 260 });
+          heldSV.value = withSpring(0, { damping: 26, stiffness: 260 });
           stretchSV.value = withTiming(0, { duration: 150 });
           runOnJS(triggerConfirm)();
         }
       })
       .onFinalize(() => {
-        heldSV.value = withSpring(0, { damping: 16, stiffness: 260 });
+        heldSV.value = withSpring(0, { damping: 26, stiffness: 260 });
         stretchSV.value = withTiming(0, { duration: 160 });
         if (confirmedLock.value === 0) {
-          slideX.value = withSpring(0, { damping: 16, stiffness: 220, mass: 0.8 });
+          slideX.value = withSpring(0, { damping: 26, stiffness: 220, mass: 0.8 });
         }
       });
   }, [confirmedLock, disabled, heldSV, maxTravel, slideX, state, stretchSV, triggerConfirm]);
@@ -265,20 +266,19 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
 
   const thumbAnimStyle = useAnimatedStyle(() => {
     const absS = Math.abs(stretchSV.value);
-    const grow = 1 + heldSV.value * 0.10;
+    const grow = 1 + heldSV.value * 0.06;
     const pop = 1 + Math.sin(successSV.value * Math.PI) * 0.08;
     return {
       transform: [
         { translateX: slideX.value },
-        { scaleX: grow * pop * (1 + absS * 1.2) },
-        { scaleY: grow * pop * (1 - absS * 0.45) },
+        { scale: grow },
       ],
     };
   });
 
   const thumbFillStyle = useAnimatedStyle(() => ({
     opacity: interpolate(collapseSV.value, [0, 0.65, 1], [0, 0.85, 1], Extrapolation.CLAMP),
-    backgroundColor: interpolateColor(successSV.value, [0, 1], ['#FFFFFF', accentColor]),
+    backgroundColor: interpolateColor(successSV.value, [0, 1], [isDark ? '#F8FAFC' : '#FFFFFF', accentColor]),
   }));
 
   const chars = useMemo(() => Array.from(children), [children]);
@@ -368,7 +368,8 @@ export const GlassSlideToConfirm: React.FC<GlassSlideToConfirmProps> = ({
               borderRadius: thumbSize / 2,
               left: pad,
               top: pad,
-              borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.88)',
+              backgroundColor: state === 'idle' ? (isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.72)') : 'transparent',
+              borderColor: isDark ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.94)',
             },
             thumbAnimStyle,
           ]}

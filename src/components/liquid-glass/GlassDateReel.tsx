@@ -1,35 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
-  ScrollView,
   StyleSheet,
   Text,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
-import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
-import {
-  DEFAULT_SURFACE,
-  surfaceModeToNativeInt,
-  useGlassSurface,
-  type GlassSurface,
-} from './glass-surface';
-
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withDecay,
+  withSpring,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { type GlassSurface } from './glass-surface';
 
 export type GlassDateReelMode = 'datetime' | 'date' | 'time';
 
 export interface GlassDateReelValue {
   month: number; // 0..11
-  day: number; // 1..31
+  day: number;   // 1..31
   year: number;
-  hour: number; // 1..12
-  minute: number; // 0..55
+  hour: number;  // 1..12
+  minute: number;// 0..59
   ampm: 'AM' | 'PM';
 }
 
@@ -45,212 +41,271 @@ export interface GlassDateReelProps {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-const ROW_H = 34;
-const VISIBLE_ROWS = 5;
-const WHEEL_H = ROW_H * VISIBLE_ROWS;
-const PAD_V = ROW_H * 2;
 
-const ReelColumn: React.FC<{
-  options: readonly string[];
-  selectedIndex: number;
-  width: number;
+// EXACT constants from official liquid-glass-main/src/components/liquid-glass/glass-date-reel.tsx!
+const ROW_H = 36;
+const ANGLE = (20 * Math.PI) / 180;
+const DRUM_R = 3.36 * ROW_H; // 120.96px
+const CAM_D = 4.0 * ROW_H;   // 144.0px
+const FADE_EXP = 1.5;
+const VISIBLE_H = ROW_H * 5; // 180px drum window
+const SNAP_SPRING = { damping: 28, stiffness: 320, mass: 0.78 } as const;
+
+const DrumRow: React.FC<{
+  label: string;
+  index: number;
+  posSV: SharedValue<number>;
   isDark: boolean;
-  onSelectIndex: (idx: number) => void;
-}> = React.memo(({ options, selectedIndex, width, isDark, onSelectIndex }) => {
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const lastIdx = useRef(selectedIndex);
-  const didInitScroll = useRef(false);
-
-  useEffect(() => {
-    if (!didInitScroll.current) return;
-    if (lastIdx.current !== selectedIndex) {
-      lastIdx.current = selectedIndex;
-      scrollRef.current?.scrollTo({ y: selectedIndex * ROW_H, animated: true });
+}> = React.memo(({ label, index, posSV, isDark }) => {
+  const animStyle = useAnimatedStyle(() => {
+    const diff = index - posSV.value;
+    const theta = diff * ANGLE;
+    if (Math.abs(theta) >= Math.PI * 0.48) {
+      return { opacity: 0, transform: [{ translateY: 0 }, { scaleX: 0 }, { scaleY: 0 }] };
     }
-  }, [selectedIndex]);
-
-  const onMomentumEnd = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const y = e.nativeEvent.contentOffset.y;
-      const idx = Math.max(0, Math.min(options.length - 1, Math.round(y / ROW_H)));
-      if (idx !== lastIdx.current) {
-        lastIdx.current = idx;
-        void Haptics.selectionAsync();
-        onSelectIndex(idx);
-      }
-    },
-    [onSelectIndex, options.length]
-  );
-
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const dim = isDark ? 'rgba(226,232,240,0.34)' : 'rgba(17,24,39,0.30)';
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const p = CAM_D / (CAM_D + DRUM_R * (1 - cos));
+    const ty = DRUM_R * sin;
+    const op = Math.pow(Math.max(0, cos), FADE_EXP);
+    return {
+      opacity: op,
+      transform: [
+        { translateY: ty },
+        { scaleX: p },
+        { scaleY: p * cos },
+      ],
+    };
+  });
 
   return (
-    <View style={{ width, height: WHEEL_H, overflow: 'hidden' }}>
-      <ScrollView
-        ref={scrollRef}
-        showsVerticalScrollIndicator={false}
-        nestedScrollEnabled
-        snapToInterval={ROW_H}
-        decelerationRate="fast"
-        onLayout={() => {
-          if (!didInitScroll.current) {
-            didInitScroll.current = true;
-            scrollRef.current?.scrollTo({ y: selectedIndex * ROW_H, animated: false });
-          }
-        }}
-        onMomentumScrollEnd={onMomentumEnd}
-        contentContainerStyle={{ paddingVertical: PAD_V }}
+    <Animated.View pointerEvents="none" style={[styles.drumItem, animStyle]}>
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.drumText,
+          { color: isDark ? '#F8FAFC' : '#0F172A' },
+        ]}
       >
-        {options.map((label, idx) => {
-          const dist = Math.abs(idx - selectedIndex);
-          const scale = dist === 0 ? 1 : dist === 1 ? 0.90 : 0.78;
-          return (
-            <View key={`${label}-${idx}`} style={[styles.cell, { height: ROW_H }]}>
-              <Text
-                style={[
-                  styles.cellText,
-                  {
-                    color: dist === 0 ? ink : dim,
-                    fontWeight: dist === 0 ? '700' : '500',
-                    transform: [{ scale }],
-                  },
-                ]}
-              >
-                {label}
-              </Text>
-            </View>
-          );
-        })}
-      </ScrollView>
-    </View>
+        {label}
+      </Text>
+    </Animated.View>
   );
 });
+
+const DrumColumn: React.FC<{
+  items: readonly string[];
+  selectedIndex: number;
+  onSelect: (index: number) => void;
+  width: number;
+  isDark: boolean;
+}> = ({ items, selectedIndex, onSelect, width, isDark }) => {
+  const count = items.length;
+  const maxIdx = Math.max(0, count - 1);
+  const posSV = useSharedValue<number>(Math.max(0, Math.min(maxIdx, selectedIndex)));
+  const startPos = useSharedValue<number>(selectedIndex);
+  const lastHaptic = useSharedValue<number>(selectedIndex);
+  const countRef = useRef(count);
+  countRef.current = count;
+
+  useEffect(() => {
+    const clamped = Math.max(0, Math.min(maxIdx, selectedIndex));
+    if (Math.abs(posSV.value - clamped) > 0.01) {
+      posSV.value = withSpring(clamped, SNAP_SPRING);
+    }
+    lastHaptic.value = clamped;
+  }, [lastHaptic, maxIdx, posSV, selectedIndex]);
+
+  const fireTick = useCallback(() => {
+    void Haptics.selectionAsync();
+  }, []);
+
+  const commit = useCallback(
+    (idx: number) => {
+      const clamped = Math.max(0, Math.min(countRef.current - 1, Math.round(idx)));
+      onSelect(clamped);
+    },
+    [onSelect]
+  );
+
+  const gesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .maxDistance(10)
+      .onEnd((e, ok) => {
+        if (!ok) return;
+        const centerY = VISIBLE_H * 0.5;
+        const deltaRows = Math.round((e.y - centerY) / ROW_H);
+        if (deltaRows === 0) return;
+        const next = Math.max(0, Math.min(maxIdx, Math.round(posSV.value) + deltaRows));
+        posSV.value = withSpring(next, SNAP_SPRING);
+        runOnJS(fireTick)();
+        runOnJS(commit)(next);
+      });
+
+    const pan = Gesture.Pan()
+      .minDistance(3)
+      .onBegin(() => {
+        startPos.value = posSV.value;
+      })
+      .onUpdate((e) => {
+        const raw = startPos.value - e.translationY / 40;
+        // Soft rubber resistance past ends
+        let next = raw;
+        if (raw < 0) next = raw * 0.35;
+        else if (raw > maxIdx) next = maxIdx + (raw - maxIdx) * 0.35;
+        posSV.value = next;
+
+        const rounded = Math.max(0, Math.min(maxIdx, Math.round(next)));
+        if (rounded !== lastHaptic.value) {
+          lastHaptic.value = rounded;
+          runOnJS(fireTick)();
+        }
+      })
+      .onEnd((e) => {
+        const velRows = -e.velocityY / 44;
+        const projected = posSV.value + velRows * 0.14;
+        const target = Math.max(0, Math.min(maxIdx, Math.round(projected)));
+        if (Math.abs(velRows) > 2.5 && target !== Math.round(posSV.value)) {
+          posSV.value = withDecay(
+            {
+              velocity: velRows,
+              deceleration: 0.992,
+              clamp: [0, maxIdx],
+            },
+            () => {
+              const snapped = Math.max(0, Math.min(maxIdx, Math.round(posSV.value)));
+              posSV.value = withSpring(snapped, SNAP_SPRING);
+              runOnJS(commit)(snapped);
+            }
+          );
+        } else {
+          posSV.value = withSpring(target, SNAP_SPRING);
+          runOnJS(commit)(target);
+        }
+      });
+
+    return Gesture.Exclusive(tap, pan);
+  }, [commit, fireTick, lastHaptic, maxIdx, posSV, startPos]);
+
+  // Only render a crisp local window of rows around the current value? Actually all items <= 60 is super cheap in Reanimated,
+  // and for years (15 items) / months (12) / days (31) / hours (12) / mins (12-60) / ampm (2) it stays 120Hz!
+  return (
+    <GestureDetector gesture={gesture}>
+      <View style={[styles.colWrap, { width, height: VISIBLE_H }]}>
+        {items.map((lbl, idx) => (
+          <DrumRow
+            key={`${idx}-${lbl}`}
+            label={lbl}
+            index={idx}
+            posSV={posSV}
+            isDark={isDark}
+          />
+        ))}
+      </View>
+    </GestureDetector>
+  );
+};
 
 export const GlassDateReel: React.FC<GlassDateReelProps> = ({
   value,
   onChange,
   mode = 'datetime',
   minuteStep = 5,
-  surface,
-  groupId = 'mail_settings',
   isDark = true,
   style,
 }) => {
-  const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
-  const surfaceMode = surfaceModeToNativeInt(surface === 'clear' ? 'clear' : around);
+  const days = useMemo(() => {
+    const maxDay = new Date(value.year, value.month + 1, 0).getDate();
+    return Array.from({ length: maxDay }, (_, i) => String(i + 1));
+  }, [value.month, value.year]);
 
-  const days = useMemo(() => Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0')), []);
-  const years = useMemo(() => ['2025', '2026', '2027', '2028', '2029'], []);
+  const years = useMemo(() => {
+    const start = Math.min(value.year - 2, 2024);
+    return Array.from({ length: 12 }, (_, i) => String(start + i));
+  }, [value.year]);
+
   const hours = useMemo(() => Array.from({ length: 12 }, (_, i) => String(i + 1)), []);
+
   const minutes = useMemo(() => {
-    const out: string[] = [];
-    for (let m = 0; m < 60; m += Math.max(1, minuteStep)) {
-      out.push(String(m).padStart(2, '0'));
+    const step = Math.max(1, minuteStep);
+    const arr: string[] = [];
+    for (let m = 0; m < 60; m += step) {
+      arr.push(String(m).padStart(2, '0'));
     }
-    return out;
+    return arr;
   }, [minuteStep]);
-  const meridiems = useMemo(() => ['AM', 'PM'] as const, []);
+
+  const ampmItems = useMemo(() => ['AM', 'PM'] as const, []);
+
+  const showDate = mode === 'datetime' || mode === 'date';
+  const showTime = mode === 'datetime' || mode === 'time';
 
   const yearIdx = Math.max(0, years.indexOf(String(value.year)));
-  const minIdx = Math.max(
-    0,
-    Math.min(minutes.length - 1, Math.round(value.minute / Math.max(1, minuteStep)))
-  );
-
-  const bandBg = isDark ? 'rgba(255,255,255,0.11)' : 'rgba(0,0,0,0.06)';
-  const outerBg = isDark ? 'rgba(26,28,34,0.72)' : 'rgba(255,255,255,0.78)';
+  const minIdx = Math.max(0, Math.min(minutes.length - 1, Math.round(value.minute / Math.max(1, minuteStep))));
+  const dayIdx = Math.max(0, Math.min(days.length - 1, value.day - 1));
 
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : outerBg,
-          borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.09)',
-        },
-        style,
-      ]}
-    >
-      {HAS_NATIVE_GLASS ? (
-        <NativeGlass
-          groupId={groupId}
-          isDark={isDark}
-          cornerRadius={22}
-          surfaceMode={surfaceMode}
-          blurRadius={14}
-          refraction={0.30}
-          chromatic={0.08}
-          edgeReflection={0.28}
-          frost={isDark ? 0.40 : 0.52}
-          tintColor={outerBg}
-          style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
-        />
-      ) : null}
-
-      {/* Center Selection Band across all reels */}
+    <View style={[styles.container, style]}>
+      {/* Flat crisp selection band across all wheels (matches website DATE_REEL!) */}
       <View
         pointerEvents="none"
         style={[
           styles.band,
           {
-            top: PAD_V,
-            height: ROW_H,
-            backgroundColor: bandBg,
-            borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.08)',
+            backgroundColor: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.055)',
           },
         ]}
       />
 
-      <View style={styles.reelsRow}>
-        {mode !== 'time' ? (
+      <View style={styles.columnsRow}>
+        {showDate ? (
           <>
-            <ReelColumn
-              options={MONTHS}
-              selectedIndex={Math.max(0, Math.min(11, value.month))}
-              width={52}
+            <DrumColumn
+              items={MONTHS}
+              selectedIndex={value.month}
+              width={mode === 'date' ? 84 : 58}
               isDark={isDark}
-              onSelectIndex={(month) => onChange({ ...value, month })}
+              onSelect={(idx) => onChange({ ...value, month: idx })}
             />
-            <ReelColumn
-              options={days}
-              selectedIndex={Math.max(0, Math.min(30, value.day - 1))}
-              width={40}
+            <DrumColumn
+              items={days}
+              selectedIndex={dayIdx}
+              width={mode === 'date' ? 66 : 44}
               isDark={isDark}
-              onSelectIndex={(idx) => onChange({ ...value, day: idx + 1 })}
+              onSelect={(idx) => onChange({ ...value, day: idx + 1 })}
             />
-            <ReelColumn
-              options={years}
+            <DrumColumn
+              items={years}
               selectedIndex={yearIdx}
-              width={56}
+              width={mode === 'date' ? 86 : 64}
               isDark={isDark}
-              onSelectIndex={(idx) => onChange({ ...value, year: Number(years[idx] ?? value.year) })}
+              onSelect={(idx) => onChange({ ...value, year: Number(years[idx] ?? value.year) })}
             />
           </>
         ) : null}
 
-        {mode !== 'date' ? (
+        {showTime ? (
           <>
-            <ReelColumn
-              options={hours}
+            <DrumColumn
+              items={hours}
               selectedIndex={Math.max(0, Math.min(11, value.hour - 1))}
-              width={38}
+              width={mode === 'time' ? 72 : 42}
               isDark={isDark}
-              onSelectIndex={(idx) => onChange({ ...value, hour: idx + 1 })}
+              onSelect={(idx) => onChange({ ...value, hour: idx + 1 })}
             />
-            <ReelColumn
-              options={minutes}
+            <DrumColumn
+              items={minutes}
               selectedIndex={minIdx}
-              width={40}
+              width={mode === 'time' ? 72 : 44}
               isDark={isDark}
-              onSelectIndex={(idx) => onChange({ ...value, minute: Number(minutes[idx] ?? value.minute) })}
+              onSelect={(idx) => onChange({ ...value, minute: Number(minutes[idx] ?? 0) })}
             />
-            <ReelColumn
-              options={meridiems}
+            <DrumColumn
+              items={ampmItems}
               selectedIndex={value.ampm === 'PM' ? 1 : 0}
-              width={44}
+              width={mode === 'time' ? 72 : 46}
               isDark={isDark}
-              onSelectIndex={(idx) => onChange({ ...value, ampm: meridiems[idx] ?? 'AM' })}
+              onSelect={(idx) => onChange({ ...value, ampm: idx === 1 ? 'PM' : 'AM' })}
             />
           </>
         ) : null}
@@ -262,34 +317,44 @@ export const GlassDateReel: React.FC<GlassDateReelProps> = ({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-    height: WHEEL_H,
-    borderRadius: 22,
-    overflow: 'hidden',
-    position: 'relative',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    height: VISIBLE_H,
     justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+    overflow: 'hidden',
   },
   band: {
     position: 'absolute',
-    left: 10,
-    right: 10,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth * 1.2,
+    left: 6,
+    right: 6,
+    top: (VISIBLE_H - ROW_H) * 0.5,
+    height: ROW_H,
+    borderRadius: 11,
   },
-  reelsRow: {
+  columnsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
-  cell: {
+  colWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  drumItem: {
+    position: 'absolute',
+    height: ROW_H,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cellText: {
-    fontSize: 15,
+  drumText: {
+    fontSize: 18,
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
 });
 

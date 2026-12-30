@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -8,12 +8,15 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -23,144 +26,124 @@ import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import { firePageGatherRipple } from './waveController';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const CRISP_SPRING = { damping: 26, stiffness: 320, mass: 0.76 } as const;
 
-export type GlassToastType = 'default' | 'success' | 'error' | 'warning' | 'info' | 'loading';
+export type GlassToastType = 'default' | 'success' | 'info' | 'warning' | 'error' | 'loading';
 
 export interface GlassToastAction {
   label: string;
-  onAction: () => void;
-}
-
-export interface GlassToastItem {
-  id: number;
-  type: GlassToastType;
-  title: string;
-  description?: string;
-  action?: GlassToastAction;
-  duration: number;
+  onAction: () => unknown;
 }
 
 export interface GlassToastOptions {
-  type?: GlassToastType;
+  id?: string;
   description?: string;
-  action?: GlassToastAction;
+  type?: GlassToastType;
   duration?: number;
+  action?: GlassToastAction;
   gather?: boolean;
 }
 
-let toastSeq = 0;
-let queue: GlassToastItem[] = [];
+export type GlassToastItem = GlassToastRecord;
+
+export interface GlassToastRecord {
+  id: string;
+  title: string;
+  description?: string;
+  type: GlassToastType;
+  duration: number;
+  action?: GlassToastAction;
+  createdAt: number;
+}
+
+let seq = 1;
+let records: GlassToastRecord[] = [];
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
-const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
-function emit(): void {
-  for (const cb of listeners) {
-    try { cb(); } catch {}
-  }
+function notify() {
+  for (const fn of listeners) fn();
 }
 
-export function dismissToast(id: number): void {
-  const t = timers.get(id);
-  if (t) {
-    clearTimeout(t);
-    timers.delete(id);
-  }
-  const next = queue.filter((x) => x.id !== id);
-  if (next.length !== queue.length) {
-    queue = next;
-    emit();
-  }
-}
-
-export function clearAllToasts(): void {
-  for (const t of timers.values()) clearTimeout(t);
-  timers.clear();
-  if (queue.length > 0) {
-    queue = [];
-    emit();
-  }
-}
-
-function scheduleDismiss(id: number, duration: number): void {
-  const prev = timers.get(id);
+function scheduleAutoDismiss(rec: GlassToastRecord) {
+  const prev = timers.get(rec.id);
   if (prev) clearTimeout(prev);
-  if (duration > 0) {
-    timers.set(
-      id,
-      setTimeout(() => dismissToast(id), duration)
-    );
-  }
+  if (!Number.isFinite(rec.duration) || rec.duration <= 0 || rec.type === 'loading') return;
+  const tid = setTimeout(() => dismissToast(rec.id), rec.duration);
+  timers.set(rec.id, tid);
 }
 
-function pushToast(title: string, opts?: GlassToastOptions): number {
-  const id = ++toastSeq;
-  const type = opts?.type ?? 'default';
-  const duration = opts?.duration ?? (type === 'loading' ? 0 : 4200);
-  const item: GlassToastItem = {
+function addToast(title: string, opts: GlassToastOptions = {}): string {
+  const id = opts.id ?? `gt_${seq++}`;
+  const rec: GlassToastRecord = {
     id,
-    type,
     title,
-    description: opts?.description,
-    action: opts?.action,
-    duration,
+    description: opts.description,
+    type: opts.type ?? 'default',
+    duration: opts.duration ?? (opts.type === 'loading' ? Infinity : 4200),
+    action: opts.action,
+    createdAt: Date.now(),
   };
-  queue = [item, ...queue].slice(0, 8);
-  if (opts?.gather !== false) {
+  records = [rec, ...records.filter((r) => r.id !== id)].slice(0, 8);
+  scheduleAutoDismiss(rec);
+  if (opts.gather !== false) {
     firePageGatherRipple();
   }
-  scheduleDismiss(id, duration);
-  emit();
+  notify();
   return id;
 }
 
-function updateToast(id: number, patch: Partial<Omit<GlassToastItem, 'id'>>): void {
-  queue = queue.map((it) => (it.id === id ? { ...it, ...patch } : it));
-  if (patch.duration !== undefined) {
-    scheduleDismiss(id, patch.duration);
+function updateToast(id: string, patch: Partial<GlassToastRecord>) {
+  records = records.map((r) => {
+    if (r.id !== id) return r;
+    const next = { ...r, ...patch };
+    scheduleAutoDismiss(next);
+    return next;
+  });
+  notify();
+}
+
+export function dismissToast(id?: string) {
+  if (!id) {
+    timers.forEach((t) => clearTimeout(t));
+    timers.clear();
+    records = [];
+    notify();
+    return;
   }
-  emit();
+  const t = timers.get(id);
+  if (t) clearTimeout(t);
+  timers.delete(id);
+  records = records.filter((r) => r.id !== id);
+  notify();
 }
 
-export interface GlassToastFn {
-  (title: string, opts?: GlassToastOptions): number;
-  success: (title: string, opts?: Omit<GlassToastOptions, 'type'>) => number;
-  error: (title: string, opts?: Omit<GlassToastOptions, 'type'>) => number;
-  warning: (title: string, opts?: Omit<GlassToastOptions, 'type'>) => number;
-  info: (title: string, opts?: Omit<GlassToastOptions, 'type'>) => number;
-  dismiss: (id: number) => void;
-  clear: () => void;
-  promise: <T>(
-    p: Promise<T>,
-    labels: { loading: string; success: string; error: string }
-  ) => Promise<T>;
+export function clearAllToasts(): void {
+  dismissToast();
 }
 
-export const toast: GlassToastFn = Object.assign(
-  (title: string, opts?: GlassToastOptions) => pushToast(title, opts),
+export const toast = Object.assign(
+  (title: string, opts?: GlassToastOptions) => addToast(title, opts),
   {
-    success: (title: string, opts?: Omit<GlassToastOptions, 'type'>) =>
-      pushToast(title, { ...opts, type: 'success' }),
-    error: (title: string, opts?: Omit<GlassToastOptions, 'type'>) =>
-      pushToast(title, { ...opts, type: 'error' }),
-    warning: (title: string, opts?: Omit<GlassToastOptions, 'type'>) =>
-      pushToast(title, { ...opts, type: 'warning' }),
-    info: (title: string, opts?: Omit<GlassToastOptions, 'type'>) =>
-      pushToast(title, { ...opts, type: 'info' }),
+    success: (title: string, opts?: GlassToastOptions) => addToast(title, { ...opts, type: 'success' }),
+    info: (title: string, opts?: GlassToastOptions) => addToast(title, { ...opts, type: 'info' }),
+    warning: (title: string, opts?: GlassToastOptions) => addToast(title, { ...opts, type: 'warning' }),
+    error: (title: string, opts?: GlassToastOptions) => addToast(title, { ...opts, type: 'error' }),
+    loading: (title: string, opts?: GlassToastOptions) => addToast(title, { ...opts, type: 'loading', duration: Infinity }),
+    update: updateToast,
     dismiss: dismissToast,
-    clear: clearAllToasts,
     promise: <T,>(
       p: Promise<T>,
-      labels: { loading: string; success: string; error: string }
+      msgs: { loading: string; success: string; error: string }
     ): Promise<T> => {
-      const id = pushToast(labels.loading, { type: 'loading', duration: 0 });
+      const id = addToast(msgs.loading, { type: 'loading', duration: Infinity });
       return p.then(
-        (res) => {
-          updateToast(id, { type: 'success', title: labels.success, duration: 3600 });
-          return res;
+        (val) => {
+          updateToast(id, { title: msgs.success, type: 'success', duration: 3600 });
+          return val;
         },
         (err) => {
-          updateToast(id, { type: 'error', title: labels.error, duration: 4200 });
+          updateToast(id, { title: msgs.error, type: 'error', duration: 4200 });
           throw err;
         }
       );
@@ -168,148 +151,152 @@ export const toast: GlassToastFn = Object.assign(
   }
 );
 
-const ToastTypeGlyph: React.FC<{ type: GlassToastType }> = ({ type }) => {
+const LoadingDot: React.FC<{ color: string }> = ({ color }) => {
+  const rot = useSharedValue<number>(0);
+  useEffect(() => {
+    rot.value = 0;
+    rot.value = withRepeat(withTiming(360, { duration: 780, easing: Easing.linear }), -1, false);
+  }, [rot]);
+  const s = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.value}deg` }] }));
+  return (
+    <Animated.View style={s}>
+      <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+        <Path d="M21 12a9 9 0 1 1-6.22-8.56" stroke={color} strokeWidth={2.5} strokeLinecap="round" />
+      </Svg>
+    </Animated.View>
+  );
+};
+
+const ToastGlyph: React.FC<{ type: GlassToastType }> = ({ type }) => {
+  if (type === 'loading') return <LoadingDot color="#3291FF" />;
   if (type === 'success') {
     return (
       <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-        <Circle cx={12} cy={12} r={9} fill="#10B981" />
-        <Path d="M8 12.4l2.6 2.6L16.4 9.2" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+        <Circle cx={12} cy={12} r={10} fill="#10B981" />
+        <Path d="M7.5 12.5l3 3 6-6.5" stroke="#FFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
       </Svg>
     );
   }
   if (type === 'error') {
     return (
       <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-        <Circle cx={12} cy={12} r={9} fill="#EF4444" />
-        <Path d="M9 9l6 6M15 9l-6 6" stroke="#FFFFFF" strokeWidth={2.3} strokeLinecap="round" />
+        <Circle cx={12} cy={12} r={10} fill="#EF4444" />
+        <Path d="M9 9l6 6M15 9l-6 6" stroke="#FFF" strokeWidth={2.4} strokeLinecap="round" />
       </Svg>
     );
   }
   if (type === 'warning') {
     return (
       <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-        <Circle cx={12} cy={12} r={9} fill="#F59E0B" />
-        <Path d="M12 8v5M12 16.2h.01" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" />
+        <Circle cx={12} cy={12} r={10} fill="#F59E0B" />
+        <Path d="M12 7.5v5.5M12 16.5h.01" stroke="#FFF" strokeWidth={2.5} strokeLinecap="round" />
       </Svg>
     );
   }
   return (
     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Circle cx={12} cy={12} r={9} fill="#3291FF" />
-      <Path d="M12 10.5v5.5M12 7.5h.01" stroke="#FFFFFF" strokeWidth={2.3} strokeLinecap="round" />
+      <Circle cx={12} cy={12} r={10} fill="#3291FF" />
+      <Path d="M12 11v5.5M12 7.5h.01" stroke="#FFF" strokeWidth={2.5} strokeLinecap="round" />
     </Svg>
   );
 };
 
-const ToastCard: React.FC<{
-  item: GlassToastItem;
+const ToastCardRow: React.FC<{
+  item: GlassToastRecord;
   index: number;
   expanded: boolean;
-  isDark: boolean;
+  canExpand: boolean;
+  onExpand: () => void;
   groupId: string;
-  onExpandToggle: () => void;
-}> = React.memo(({ item, index, expanded, isDark, groupId, onExpandToggle }) => {
+  isDark: boolean;
+}> = ({ item, index, expanded, canExpand, onExpand, groupId, isDark }) => {
   const dragX = useSharedValue<number>(0);
-  const enterSV = useSharedValue<number>(0);
 
-  useEffect(() => {
-    enterSV.value = withSpring(1, { damping: 18, stiffness: 280, mass: 0.72 });
-  }, [enterSV]);
-
-  const dismissJS = () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const onSwipeDismiss = useCallback(() => {
+    void Haptics.selectionAsync();
     dismissToast(item.id);
-  };
+  }, [item.id]);
 
-  const pan = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX([-10, 10])
-        .onUpdate((e) => {
-          dragX.value = e.translationX;
-        })
-        .onEnd((e) => {
-          if (Math.abs(e.translationX) > 78 || Math.abs(e.velocityX) > 520) {
-            const target = e.translationX >= 0 ? 360 : -360;
-            dragX.value = withTiming(target, { duration: 180 }, () => {
-              runOnJS(dismissJS)();
-            });
-          } else {
-            dragX.value = withSpring(0, { damping: 18, stiffness: 260 });
-          }
-        }),
-    [dragX]
-  );
+  const pan = Gesture.Pan()
+    .activeOffsetX([-10, 10])
+    .onUpdate((e) => {
+      dragX.value = e.translationX;
+    })
+    .onEnd((e) => {
+      if (Math.abs(e.translationX) > 76 || Math.abs(e.velocityX) > 650) {
+        dragX.value = withTiming(e.translationX >= 0 ? 340 : -340, { duration: 150 });
+        runOnJS(onSwipeDismiss)();
+      } else {
+        dragX.value = withSpring(0, CRISP_SPRING);
+      }
+    });
 
-  const depthScale = expanded ? 1 : Math.max(0.88, 1 - index * 0.05);
-  const stackOffset = expanded ? 0 : index * 9;
+  const depthScale = expanded ? 1 : 1 - index * 0.045;
+  const depthY = expanded ? 0 : index * 9;
+  const depthOp = expanded ? 1 : Math.max(0.55, 1 - index * 0.22);
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: enterSV.value * (expanded ? 1 : Math.max(0.55, 1 - index * 0.2)),
+  const cardStyle = useAnimatedStyle(() => ({
+    opacity: depthOp,
     transform: [
       { translateX: dragX.value },
-      { translateY: (1 - enterSV.value) * -18 + stackOffset },
+      { translateY: depthY },
       { scale: depthScale },
     ],
   }));
 
-  const bg = isDark ? 'rgba(28,30,36,0.88)' : 'rgba(255,255,255,0.92)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const muted = isDark ? 'rgba(226,232,240,0.65)' : 'rgba(17,24,39,0.58)';
-
   return (
     <GestureDetector gesture={pan}>
       <Animated.View
+        entering={FadeIn.duration(180)}
+        exiting={FadeOut.duration(140)}
         style={[
-          styles.toastOuter,
-          !expanded && index > 0 ? styles.stackedAbsolute : styles.expandedGap,
+          expanded ? styles.expandedSlot : styles.stackedSlot,
           { zIndex: 20 - index },
-          animStyle,
+          cardStyle,
         ]}
       >
         <Pressable
-          onPress={onExpandToggle}
+          onPress={() => {
+            if (!expanded && canExpand) {
+              void Haptics.selectionAsync();
+              onExpand();
+            }
+          }}
           style={[
-            styles.toastCard,
+            styles.card,
             {
-              backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : bg,
-              borderColor: isDark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.10)',
+              borderColor: isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.09)',
+              backgroundColor: HAS_NATIVE_GLASS
+                ? 'transparent'
+                : isDark
+                  ? 'rgba(24,26,34,0.92)'
+                  : 'rgba(255,255,255,0.96)',
             },
           ]}
         >
           {HAS_NATIVE_GLASS ? (
-            <NativeGlass
+            <AdaptiveNativeGlass
               groupId={groupId}
               isDark={isDark}
-              cornerRadius={20}
-              surfaceMode={2}
-              blurRadius={16}
-              refraction={0.34}
-              chromatic={0.10}
-              edgeReflection={0.34}
-              frost={isDark ? 0.54 : 0.70}
-              tintColor={bg}
-              style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
+              cornerRadius={22}
+              surfaceMode={1}
+              style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
             />
-          ) : (
-            <LinearGradient
-              pointerEvents="none"
-              colors={
-                isDark
-                  ? ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.03)']
-                  : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.78)']
-              }
-              style={StyleSheet.absoluteFill}
-            />
-          )}
+          ) : null}
 
-          <ToastTypeGlyph type={item.type} />
-          <View style={styles.toastTextCol}>
-            <Text style={[styles.toastTitle, { color: ink }]} numberOfLines={1}>
+          <ToastGlyph type={item.type} />
+          <View style={styles.textCol}>
+            <Text
+              numberOfLines={1}
+              style={[styles.title, { color: isDark ? '#F8FAFC' : '#0F172A' }]}
+            >
               {item.title}
             </Text>
             {item.description ? (
-              <Text style={[styles.toastDesc, { color: muted }]} numberOfLines={2}>
+              <Text
+                numberOfLines={2}
+                style={[styles.desc, { color: isDark ? 'rgba(255,255,255,0.62)' : 'rgba(15,23,42,0.60)' }]}
+              >
                 {item.description}
               </Text>
             ) : null}
@@ -319,29 +306,24 @@ const ToastCard: React.FC<{
             <Pressable
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                item.action?.onAction();
+                void item.action?.onAction();
                 dismissToast(item.id);
               }}
-              style={styles.toastActionBtn}
+              style={[
+                styles.actBtn,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)' },
+              ]}
             >
-              <Text style={styles.toastActionText}>{item.action.label}</Text>
+              <Text style={[styles.actTxt, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+                {item.action.label}
+              </Text>
             </Pressable>
           ) : null}
-
-          <Pressable
-            onPress={() => dismissToast(item.id)}
-            hitSlop={8}
-            style={styles.closeBtn}
-          >
-            <Svg width={13} height={13} viewBox="0 0 24 24" fill="none">
-              <Path d="M7 7l10 10M17 7L7 17" stroke={muted} strokeWidth={2.4} strokeLinecap="round" />
-            </Svg>
-          </Pressable>
         </Pressable>
       </Animated.View>
     </GestureDetector>
   );
-});
+};
 
 export interface GlassToasterProps {
   maxVisible?: number;
@@ -355,67 +337,80 @@ export const GlassToaster: React.FC<GlassToasterProps> = ({
   maxVisible = 3,
   groupId = 'mail_settings',
   isDark = true,
-  topOffset = 58,
+  topOffset = 68,
   style,
 }) => {
-  const [items, setItems] = useState<GlassToastItem[]>(queue);
+  const [list, setList] = useState<GlassToastRecord[]>(records);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    const sync = () => {
-      setItems([...queue]);
-      if (queue.length <= 1) setExpanded(false);
-    };
-    sync();
-    listeners.add(sync);
+    const sub = () => setList([...records]);
+    listeners.add(sub);
     return () => {
-      listeners.delete(sync);
+      listeners.delete(sub);
     };
   }, []);
 
-  if (items.length === 0) return null;
+  useEffect(() => {
+    if (list.length <= 1 && expanded) {
+      setExpanded(false);
+    }
+  }, [expanded, list.length]);
 
-  const visible = expanded ? items : items.slice(0, maxVisible);
-  const pillBg = isDark ? 'rgba(30,32,38,0.88)' : 'rgba(255,255,255,0.92)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
+  if (list.length === 0) return null;
+  const visible = expanded ? list.slice(0, 5) : list.slice(0, maxVisible);
 
   return (
-    <View pointerEvents="box-none" style={[styles.toasterWrap, { top: topOffset }, style]}>
-      {expanded && items.length > 1 ? (
-        <View style={styles.headerBar}>
-          <Pressable
-            onPress={() => setExpanded(false)}
-            style={[styles.headerPill, { backgroundColor: pillBg }]}
-          >
-            <Text style={[styles.headerPillText, { color: ink }]}>Show less</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              clearAllToasts();
-            }}
-            style={[styles.headerPill, { backgroundColor: pillBg }]}
-          >
-            <Text style={[styles.headerPillText, { color: '#EF4444' }]}>Clear all</Text>
-          </Pressable>
-        </View>
+    <View pointerEvents="box-none" style={[styles.host, { top: topOffset }, style]}>
+      {expanded && list.length > 1 ? (
+        <Animated.View entering={FadeIn.duration(160)} style={styles.headerRow}>
+          <Text style={[styles.headerTitle, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+            Notifications
+          </Text>
+          <View style={styles.headerBtns}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setExpanded(false);
+              }}
+              style={[
+                styles.hdrPill,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)' },
+              ]}
+            >
+              <Text style={[styles.hdrPillTxt, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+                Show less
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                dismissToast();
+              }}
+              style={[
+                styles.hdrPill,
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)' },
+              ]}
+            >
+              <Text style={[styles.hdrPillTxt, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
+                Clear
+              </Text>
+            </Pressable>
+          </View>
+        </Animated.View>
       ) : null}
 
-      <View pointerEvents="box-none" style={styles.stackBox}>
+      <View pointerEvents="box-none" style={expanded ? styles.expandedWrap : styles.stackWrap}>
         {visible.map((item, idx) => (
-          <ToastCard
+          <ToastCardRow
             key={item.id}
             item={item}
             index={idx}
             expanded={expanded}
-            isDark={isDark}
+            canExpand={list.length > 1}
+            onExpand={() => setExpanded(true)}
             groupId={groupId}
-            onExpandToggle={() => {
-              if (items.length > 1) {
-                void Haptics.selectionAsync();
-                setExpanded((e) => !e);
-              }
-            }}
+            isDark={isDark}
           />
         ))}
       </View>
@@ -424,83 +419,88 @@ export const GlassToaster: React.FC<GlassToasterProps> = ({
 };
 
 const styles = StyleSheet.create({
-  toasterWrap: {
+  host: {
     position: 'absolute',
-    left: 14,
-    right: 14,
-    zIndex: 999,
+    left: 16,
+    right: 16,
+    zIndex: 960,
+    alignItems: 'center',
   },
-  headerBar: {
+  headerRow: {
+    width: '100%',
+    maxWidth: 360,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
-    paddingHorizontal: 2,
+    paddingHorizontal: 4,
   },
-  headerPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth * 1.4,
-    borderColor: 'rgba(255,255,255,0.22)',
-  },
-  headerPillText: {
-    fontSize: 12,
+  headerTitle: {
+    fontSize: 13.5,
     fontWeight: '700',
   },
-  stackBox: {
-    position: 'relative',
+  headerBtns: {
+    flexDirection: 'row',
+    gap: 6,
   },
-  toastOuter: {
+  hdrPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  hdrPillTxt: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  stackWrap: {
     width: '100%',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.24,
-    shadowRadius: 18,
+    maxWidth: 360,
+    position: 'relative',
+    minHeight: 74,
   },
-  stackedAbsolute: {
+  expandedWrap: {
+    width: '100%',
+    maxWidth: 360,
+    gap: 8,
+  },
+  stackedSlot: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
   },
-  expandedGap: {
-    marginBottom: 8,
+  expandedSlot: {
+    width: '100%',
   },
-  toastCard: {
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+  card: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 22,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    gap: 10,
   },
-  toastTextCol: {
+  textCol: {
     flex: 1,
   },
-  toastTitle: {
-    fontSize: 13.5,
+  title: {
+    fontSize: 14,
     fontWeight: '700',
-    letterSpacing: -0.15,
   },
-  toastDesc: {
+  desc: {
     fontSize: 12,
     marginTop: 1,
   },
-  toastActionBtn: {
-    backgroundColor: '#3291FF',
+  actBtn: {
     paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 999,
   },
-  toastActionText: {
-    color: '#FFFFFF',
-    fontSize: 12,
+  actTxt: {
+    fontSize: 12.5,
     fontWeight: '700',
-  },
-  closeBtn: {
-    padding: 4,
   },
 });
 

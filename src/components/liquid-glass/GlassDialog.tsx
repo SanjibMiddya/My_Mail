@@ -70,7 +70,7 @@ export const GlassDialog: React.FC<GlassDialogProps> = ({
   useEffect(() => {
     if (visible) {
       openSV.value = 0;
-      openSV.value = withSpring(1, { damping: 18, stiffness: 280, mass: 0.78 });
+      openSV.value = withSpring(1, { damping: 26, stiffness: 280, mass: 0.78 });
     } else {
       openSV.value = withTiming(0, { duration: 160 });
     }

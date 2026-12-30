@@ -187,7 +187,7 @@ const OpticalBackdropScene: React.FC<{
           <View style={{ flex: 1, backgroundColor: '#30D158' }} />
         </View>
         <View style={[styles.orb, { top: winH * 0.28, left: winW * 0.12, width: 130, height: 130, borderRadius: 65, backgroundColor: '#FFD60A' }]} />
-        <View style={[styles.orb, { top: winH * 0.48, right: winW * 0.10, width: 150, height: 150, borderRadius: 75, backgroundColor: '#FFFFFF', opacity: 0.92 }]} />
+        <View style={[styles.orb, { top: winH * 0.48, right: winW * 0.10, width: 150, height: 150, borderRadius: 75, backgroundColor: '#0A84FF', opacity: 0.85 }]} />
       </View>
     );
   }
@@ -1155,7 +1155,7 @@ export const LiquidGlassLabModal: React.FC<LiquidGlassLabModalProps> = ({
               isDark={isDark}
               onPress={() => {
                 onClose();
-                setTimeout(() => onReplayWelcome?.(), 180);
+                setTimeout(() => onReplayWelcome?.(), 260);
               }}
             >
               Launch Welcome Page
@@ -1421,7 +1421,7 @@ export const LiquidGlassLabModal: React.FC<LiquidGlassLabModalProps> = ({
               <GlassToaster
                 groupId={GROUP_ID}
                 isDark={isDark}
-                topOffset={insets.top + 60}
+                topOffset={insets.top + 74}
               />
 
               <LiquidGlassWaveOverlay

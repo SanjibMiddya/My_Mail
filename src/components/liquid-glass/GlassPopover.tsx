@@ -10,7 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import {
   isLiquidGlassMetaballAvailable,
   LiquidGlassMetaballView,
@@ -74,7 +74,7 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
         setMounted(true);
         requestAnimationFrame(() => {
           setActive(true);
-          contentOp.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
+          contentOp.value = withDelay(70, withTiming(1, { duration: 200, easing: Easing.out(Easing.cubic) }));
         });
       });
     };
@@ -88,9 +88,9 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
 
   const handleClose = useCallback(() => {
     setActive(false);
-    contentOp.value = withTiming(0, { duration: 140, easing: Easing.in(Easing.quad) });
+    contentOp.value = withTiming(0, { duration: 75, easing: Easing.in(Easing.quad) });
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = setTimeout(() => setMounted(false), 245);
+    closeTimerRef.current = setTimeout(() => setMounted(false), 235);
   }, [contentOp]);
 
   const onPopLayout = useCallback((e: LayoutChangeEvent) => {
@@ -100,7 +100,7 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
 
   // Website Popover settles RIGHT AROUND the button (button in its middle!)
   const left = Math.max(14, Math.min(win.width - width - 14, anchor.x + anchor.w * 0.5 - width * 0.5));
-  const top = Math.max(54, Math.min(win.height - popH - 28, anchor.y + anchor.h * 0.5 - popH * 0.5));
+  const top = Math.max(56, Math.min(win.height - popH - 138, anchor.y + anchor.h * 0.5 - popH * 0.5));
 
   const contentAnimStyle = useAnimatedStyle(() => ({
     opacity: contentOp.value,

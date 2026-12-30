@@ -178,7 +178,7 @@ export const GlassRangeSlider: React.FC<GlassRangeSliderProps> = ({
               value={displayFrac}
               directScrub={scrubFrac !== null}
               pressed={isPressed}
-              stretch={stretch}
+              stretch={0}
               restFrost={restFrost}
               style={StyleSheet.absoluteFill}
             />

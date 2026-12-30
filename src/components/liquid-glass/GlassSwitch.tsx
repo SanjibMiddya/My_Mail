@@ -35,9 +35,9 @@ export interface GlassSwitchProps {
 }
 
 const SIZES = {
-  sm: { w: 46, h: 24, padH: 14, padV: 12 },
-  md: { w: 56, h: 30, padH: 16, padV: 14 },
-  lg: { w: 66, h: 36, padH: 18, padV: 16 },
+  sm: { w: 50, h: 22, padH: 18, padV: 14 },
+  md: { w: 64, h: 28, padH: 22, padV: 16 },
+  lg: { w: 82, h: 36, padH: 26, padV: 20 },
 } as const;
 
 export const GlassSwitch: React.FC<GlassSwitchProps> = ({
@@ -157,7 +157,7 @@ export const GlassSwitch: React.FC<GlassSwitchProps> = ({
             value={displayVal}
             directScrub={scrubVal !== null}
             pressed={isPressed}
-            stretch={stretch}
+            stretch={0}
             restFrost={1.0}
             style={StyleSheet.absoluteFill}
           />

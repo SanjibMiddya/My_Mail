@@ -4,16 +4,17 @@ import {
   StyleSheet,
   Text,
   View,
-  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, {
-  interpolate,
+  Easing,
+  FadeIn,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
@@ -26,24 +27,23 @@ import {
 } from './glass-surface';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
-export type GlassAccordionVariant = 'tiles' | 'pills';
+export type GlassAccordionVariant = 'pills' | 'tiles';
 
 interface AccCtx {
-  openValues: readonly string[];
-  toggle: (v: string) => void;
   variant: GlassAccordionVariant;
-  surfaceMode: number;
+  openValues: readonly string[];
+  toggle: (val: string) => void;
+  surface: GlassSurface | 'clear';
   groupId: string;
   isDark: boolean;
 }
 
 const AccordionCtx = createContext<AccCtx>({
+  variant: 'tiles',
   openValues: [],
   toggle: () => {},
-  variant: 'tiles',
-  surfaceMode: 2,
+  surface: 'hybrid',
   groupId: 'mail_settings',
   isDark: true,
 });
@@ -69,24 +69,39 @@ export const GlassAccordion: React.FC<GlassAccordionProps> = ({
   isDark = true,
   style,
 }) => {
-  const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
-  const surfaceMode = surfaceModeToNativeInt(surface === 'clear' ? 'clear' : around);
   const [openValues, setOpenValues] = useState<string[]>([...defaultValue]);
+  const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
+  const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
   const toggle = (val: string) => {
-    void Haptics.selectionAsync();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setOpenValues((prev) => {
       const exists = prev.includes(val);
-      if (exists) return prev.filter((x) => x !== val);
+      if (exists) return prev.filter((v) => v !== val);
       return multiple ? [...prev, val] : [val];
     });
   };
 
   return (
     <AccordionCtx.Provider
-      value={{ openValues, toggle, variant, surfaceMode, groupId, isDark }}
+      value={{
+        variant,
+        openValues,
+        toggle,
+        surface: resolvedSurface,
+        groupId,
+        isDark,
+      }}
     >
-      <View style={[styles.list, { gap: variant === 'pills' ? 10 : 6 }, style]}>{children}</View>
+      <View
+        style={[
+          styles.list,
+          { gap: variant === 'pills' ? 10 : 6 },
+          style,
+        ]}
+      >
+        {children}
+      </View>
     </AccordionCtx.Provider>
   );
 };
@@ -104,70 +119,44 @@ export const GlassAccordionItem: React.FC<GlassAccordionItemProps> = ({
   subtitle,
   children,
 }) => {
-  const { openValues, toggle, variant, surfaceMode, groupId, isDark } = useContext(AccordionCtx);
+  const { variant, openValues, toggle, surface, groupId, isDark } = useContext(AccordionCtx);
   const open = openValues.includes(value);
-  const [contentH, setContentH] = useState(56);
-  const openSV = useSharedValue(open ? 1 : 0);
+  const rotSV = useSharedValue<number>(open ? 1 : 0);
 
   useEffect(() => {
-    openSV.value = withSpring(open ? 1 : 0, {
-      damping: 20,
-      stiffness: 240,
-      mass: 0.78,
-    });
-  }, [open, openSV]);
+    rotSV.value = withSpring(open ? 1 : 0, { damping: 26, stiffness: 320 });
+  }, [open, rotSV]);
 
-  const bodyAnimStyle = useAnimatedStyle(() => ({
-    height: openSV.value * contentH,
-    opacity: interpolate(openSV.value, [0, 0.35, 1], [0, 0.5, 1]),
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotSV.value * 180}deg` }],
   }));
 
-  const chevAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${openSV.value * 180}deg` }],
-  }));
-
-  const cardAnimStyle = useAnimatedStyle(() => {
-    const mv = variant === 'tiles' ? openSV.value * 4 : 0;
-    return {
-      marginVertical: mv,
-    };
-  });
-
-  const onBodyLayout = (e: LayoutChangeEvent) => {
-    const h = e.nativeEvent.layout.height;
-    if (h > 4 && Math.abs(h - contentH) > 1) setContentH(h);
-  };
-
-  const radius = variant === 'pills' ? (open ? 24 : 999) : 18;
-  const fillBg = isDark ? 'rgba(34,36,42,0.72)' : 'rgba(255,255,255,0.82)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const muted = isDark ? 'rgba(226,232,240,0.62)' : 'rgba(17,24,39,0.56)';
+  const isPillClosed = variant === 'pills' && !open;
+  const radius = variant === 'pills' ? (open ? 24 : 23) : open ? 20 : 16;
 
   return (
-    <Animated.View
+    <View
       style={[
         styles.tile,
-        variant === 'pills' && !open ? { alignSelf: 'flex-start', paddingRight: 10 } : { alignSelf: 'stretch' },
+        isPillClosed ? styles.pillClosed : styles.stretchBox,
         {
           borderRadius: radius,
-          backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-          borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.09)',
+          marginVertical: variant === 'tiles' && open ? 4 : 0,
+          borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)',
+          backgroundColor: HAS_NATIVE_GLASS
+            ? 'transparent'
+            : isDark
+              ? 'rgba(255,255,255,0.08)'
+              : 'rgba(255,255,255,0.88)',
         },
-        cardAnimStyle,
       ]}
     >
       {HAS_NATIVE_GLASS ? (
-        <NativeGlass
+        <AdaptiveNativeGlass
           groupId={groupId}
           isDark={isDark}
           cornerRadius={radius}
-          surfaceMode={surfaceMode}
-          blurRadius={12}
-          refraction={0.32}
-          chromatic={0.08}
-          edgeReflection={0.28}
-          frost={isDark ? 0.38 : 0.50}
-          tintColor={fillBg}
+          surfaceMode={1}
           style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
         />
       ) : null}
@@ -176,31 +165,55 @@ export const GlassAccordionItem: React.FC<GlassAccordionItemProps> = ({
         onPress={() => toggle(value)}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        style={styles.trigger}
+        style={[
+          styles.trigger,
+          isPillClosed && styles.pillTrigger,
+        ]}
       >
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.title, { color: ink }]}>{title}</Text>
-          {subtitle ? <Text style={[styles.sub, { color: muted }]}>{subtitle}</Text> : null}
+        <View style={isPillClosed ? styles.pillTextWrap : styles.tileTextWrap}>
+          <Text
+            numberOfLines={1}
+            style={[styles.title, { color: isDark ? '#F8FAFC' : '#111827' }]}
+          >
+            {title}
+          </Text>
+          {subtitle && !isPillClosed ? (
+            <Text
+              numberOfLines={1}
+              style={[styles.sub, { color: isDark ? 'rgba(255,255,255,0.52)' : 'rgba(17,24,39,0.55)' }]}
+            >
+              {subtitle}
+            </Text>
+          ) : null}
         </View>
-        <Animated.View style={chevAnimStyle}>
-          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M6 9l6 6 6-6"
-              stroke={muted}
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </Animated.View>
+
+        {variant === 'tiles' || open ? (
+          <Animated.View style={chevronStyle}>
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+              <Path
+                d="M6 9l6 6 6-6"
+                stroke={isDark ? '#CBD5E1' : '#475569'}
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+          </Animated.View>
+        ) : (
+          <View style={styles.plusDot}>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: isDark ? '#E2E8F0' : '#334155', lineHeight: 17 }}>
+              +
+            </Text>
+          </View>
+        )}
       </Pressable>
 
-      <Animated.View style={[styles.bodyClip, bodyAnimStyle]}>
-        <View onLayout={onBodyLayout} style={styles.bodyMeasure}>
+      {open ? (
+        <Animated.View entering={FadeIn.duration(220).easing(Easing.out(Easing.cubic))} style={styles.body}>
           {children}
-        </View>
-      </Animated.View>
-    </Animated.View>
+        </Animated.View>
+      ) : null}
+    </View>
   );
 };
 
@@ -210,7 +223,14 @@ const styles = StyleSheet.create({
   },
   tile: {
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    position: 'relative',
+  },
+  pillClosed: {
+    alignSelf: 'flex-start',
+  },
+  stretchBox: {
+    alignSelf: 'stretch',
   },
   trigger: {
     flexDirection: 'row',
@@ -220,24 +240,38 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     gap: 10,
   },
+  pillTrigger: {
+    height: 46,
+    paddingVertical: 0,
+    paddingHorizontal: 18,
+    gap: 10,
+  },
+  tileTextWrap: {
+    flex: 1,
+  },
+  pillTextWrap: {
+    flexShrink: 0,
+  },
   title: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
   },
   sub: {
     fontSize: 12,
     marginTop: 1,
   },
-  bodyClip: {
-    overflow: 'hidden',
+  plusDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(148,163,184,0.18)',
   },
-  bodyMeasure: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
+  body: {
     paddingHorizontal: 16,
-    paddingBottom: 14,
+    paddingBottom: 15,
+    paddingTop: 2,
   },
 });
 

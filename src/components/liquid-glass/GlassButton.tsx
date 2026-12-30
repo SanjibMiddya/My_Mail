@@ -60,8 +60,8 @@ const SIZE_MAP: Record<GlassButtonSize, { h: number; px: number; fontSize: numbe
   xl: { h: 60, px: 30, fontSize: 17, gap: 10 },
 };
 
-const PRESS_SPRING = { damping: 20, stiffness: 360, mass: 0.72 } as const;
-const RETURN_SPRING = { damping: 16, stiffness: 260, mass: 0.76 } as const;
+const PRESS_SPRING = { damping: 28, stiffness: 380, mass: 0.72 } as const;
+const RETURN_SPRING = { damping: 28, stiffness: 320, mass: 0.76 } as const;
 
 export const GlassButton: React.FC<GlassButtonProps> = ({
   children,
@@ -143,7 +143,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         const resist = (d: number) => {
           const sign = d < 0 ? -1 : 1;
           const mag = Math.abs(d);
-          return sign * (10 * (1 - Math.exp(-mag / 76)));
+          return sign * (6 * (1 - Math.exp(-mag / 84)));
         };
         pullX.value = resist(e.translationX);
         pullY.value = resist(e.translationY);
@@ -164,7 +164,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   }, [firePress, isDisabled, pressedSV, pull, pullX, pullY]);
 
   // Smooth uniform optical swell (no awkward text-squashing wobble!)
-  const maxGrow = Math.min(1.06, 1 + 8 / Math.max(boxW, 72));
+  const maxGrow = Math.min(1.035, 1 + 5 / Math.max(boxW, 72));
 
   const containerAnimStyle = useAnimatedStyle(() => {
     const s = 1 + pressedSV.value * (maxGrow - 1);
@@ -295,7 +295,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    alignSelf: 'flex-start',
     overflow: 'hidden',
   },
   content: {

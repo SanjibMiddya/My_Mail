@@ -12,6 +12,7 @@ import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.AppContext
@@ -1019,6 +1020,37 @@ class LiquidGlassWaveView(context: Context, appContext: AppContext) : ExpoView(c
     }
   }
 
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun captureParentRevealSnapshot(node: RenderNode): Boolean {
+    if (width <= 2 || height <= 2) return false
+    val wrapper = parent as? View
+    val sceneRoot = (wrapper?.parent as? ViewGroup) ?: (parent as? ViewGroup) ?: return false
+    return try {
+      node.setPosition(0, 0, width, height)
+      node.setClipToBounds(true)
+      val rec = node.beginRecording(width, height)
+      try {
+        rec.drawColor(if (isDark) Color.rgb(10, 10, 10) else Color.WHITE)
+        for (i in 0 until sceneRoot.childCount) {
+          val ch = sceneRoot.getChildAt(i)
+          if (ch === this || ch === wrapper || ch.visibility != VISIBLE || ch.alpha <= 0.01f) continue
+          if (ch is ViewGroup && isDescendantOf(ch)) continue
+          val saveCount = rec.save()
+          rec.translate(ch.left.toFloat() + ch.translationX, ch.top.toFloat() + ch.translationY)
+          ch.draw(rec)
+          rec.restoreToCount(saveCount)
+        }
+      } finally {
+        node.endRecording()
+      }
+      lastW = width
+      lastH = height
+      true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
   private fun fireWave() {
     gatherAnimator?.cancel()
     gatherRunning = false
@@ -1029,9 +1061,15 @@ class LiquidGlassWaveView(context: Context, appContext: AppContext) : ExpoView(c
     revealSnapshotFrozen = false
     if (revealMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val nd = effectNode
-      val bd = LiquidGlassRegistry.getBackdrop(groupId)
-      if (nd != null && bd != null && width > 2 && height > 2 && syncBackdropNode(nd, bd)) {
-        revealSnapshotFrozen = true
+      if (nd != null && width > 2 && height > 2) {
+        if (captureParentRevealSnapshot(nd)) {
+          revealSnapshotFrozen = true
+        } else {
+          val bd = LiquidGlassRegistry.getBackdrop(groupId)
+          if (bd != null && syncBackdropNode(nd, bd)) {
+            revealSnapshotFrozen = true
+          }
+        }
       }
     }
     val durMs = if (revealMode) 2450L else (WaveTimeline.durationSec(waveType) * 900f).toLong().coerceIn(1400L, 4200L)

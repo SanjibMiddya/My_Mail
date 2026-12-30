@@ -5,6 +5,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -66,6 +67,7 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
   const [mounted, setMounted] = useState(false);
   const [active, setActive] = useState(false);
   const [anchor, setAnchor] = useState({ x: 80, y: 260, w: 132, h: 46 });
+  const [measuredH, setMeasuredH] = useState(0);
   const trigRef = useRef<React.ComponentRef<typeof View>>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentOp = useSharedValue<number>(0);
@@ -102,17 +104,18 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
 
   const handleClose = useCallback(() => {
     setActive(false);
-    contentOp.value = withTiming(0, { duration: 150, easing: Easing.in(Easing.quad) });
+    contentOp.value = withTiming(0, { duration: 80, easing: Easing.in(Easing.quad) });
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     closeTimerRef.current = setTimeout(() => setMounted(false), 265);
   }, [contentOp]);
 
-  const estH = items.length * 42 + 16;
-  const openAbove = win.height - (anchor.y + anchor.h) - 24 < estH && anchor.y > estH + 36;
+  const estH = measuredH > 40 ? measuredH : items.length * 44 + 22;
+  const safeBottom = 138;
+  const openAbove = win.height - safeBottom - (anchor.y + anchor.h) < estH && anchor.y > estH + 54;
   const menuLeft = Math.max(12, Math.min(win.width - width - 12, anchor.x + anchor.w * 0.5 - width * 0.5));
   const menuTop = openAbove
-    ? Math.max(48, anchor.y - estH - 12)
-    : Math.min(win.height - estH - 20, anchor.y + anchor.h + 12);
+    ? Math.max(54, anchor.y - estH - 12)
+    : Math.min(win.height - safeBottom - estH, anchor.y + anchor.h + 12);
 
   const contentAnimStyle = useAnimatedStyle(() => ({
     opacity: contentOp.value,
@@ -205,6 +208,10 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
           ) : null}
 
           <Animated.View
+            onLayout={(e: LayoutChangeEvent) => {
+              const h = Math.ceil(e.nativeEvent.layout.height);
+              if (h > 40 && Math.abs(h - measuredH) > 1) setMeasuredH(h);
+            }}
             style={[
               styles.menuBox,
               {

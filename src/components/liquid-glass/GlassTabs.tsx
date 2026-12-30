@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -9,7 +9,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -24,12 +26,12 @@ import {
 } from './glass-surface';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
 export interface GlassTabOption<T extends string = string> {
   value: T;
   label: string;
   icon?: React.ReactNode;
+  disabled?: boolean;
 }
 
 export interface GlassTabsProps<T extends string = string> {
@@ -37,44 +39,48 @@ export interface GlassTabsProps<T extends string = string> {
   value: T;
   onValueChange: (value: T) => void;
   orientation?: 'horizontal' | 'vertical';
-  surface?: GlassSurface | 'clear';
   size?: 'sm' | 'md' | 'lg';
+  surface?: GlassSurface | 'clear';
   accentColor?: string;
   groupId?: string;
   isDark?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-const TAB_SIZES = {
+const DIMS = {
   sm: { h: 30, px: 12, fontSize: 12.5 },
-  md: { h: 36, px: 15, fontSize: 13.5 },
-  lg: { h: 42, px: 18, fontSize: 14.5 },
+  md: { h: 34, px: 15, fontSize: 13.5 },
+  lg: { h: 40, px: 18, fontSize: 14.5 },
 } as const;
 
-const SLIDE_SPRING = { damping: 20, stiffness: 280, mass: 0.72 } as const;
+const CRISP_SPRING = { damping: 26, stiffness: 360, mass: 0.72 } as const;
 
-export function GlassTabs<T extends string>({
+export function GlassTabs<T extends string = string>({
   options,
   value,
   onValueChange,
   orientation = 'horizontal',
-  surface,
   size = 'md',
+  surface,
   accentColor,
   groupId = 'mail_settings',
   isDark = true,
   style,
-}: GlassTabsProps<T>): React.ReactElement {
-  const s = TAB_SIZES[size];
+}: GlassTabsProps<T>) {
+  const s = DIMS[size];
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
   const [rects, setRects] = useState<Record<string, { x: number; y: number; w: number; h: number }>>({});
-  const lensX = useSharedValue(4);
-  const lensY = useSharedValue(4);
-  const lensW = useSharedValue(64);
+  const rectsRef = useRef(rects);
+  rectsRef.current = rects;
+
+  const lensX = useSharedValue<number>(4);
+  const lensY = useSharedValue<number>(4);
+  const lensW = useSharedValue<number>(64);
   const lensH = useSharedValue<number>(s.h);
-  const hasInit = useSharedValue(0);
+  const heldSV = useSharedValue<number>(0);
+  const hasInit = useSharedValue<number>(0);
 
   const onItemLayout = useCallback(
     (optVal: string) => (e: LayoutChangeEvent) => {
@@ -100,15 +106,58 @@ export function GlassTabs<T extends string>({
       lensW.value = r.w;
       lensH.value = r.h;
     } else {
-      lensX.value = withSpring(r.x, SLIDE_SPRING);
-      lensY.value = withSpring(r.y, SLIDE_SPRING);
-      lensW.value = withSpring(r.w, SLIDE_SPRING);
-      lensH.value = withSpring(r.h, SLIDE_SPRING);
+      lensX.value = withSpring(r.x, CRISP_SPRING);
+      lensY.value = withSpring(r.y, CRISP_SPRING);
+      lensW.value = withSpring(r.w, CRISP_SPRING);
+      lensH.value = withSpring(r.h, CRISP_SPRING);
     }
   }, [hasInit, lensH, lensW, lensX, lensY, rects, value]);
 
+  const selectAtPoint = useCallback(
+    (px: number, py: number) => {
+      const map = rectsRef.current;
+      for (const opt of options) {
+        if (opt.disabled) continue;
+        const r = map[opt.value];
+        if (!r) continue;
+        const hit =
+          orientation === 'vertical'
+            ? py >= r.y - 2 && py <= r.y + r.h + 2
+            : px >= r.x - 2 && px <= r.x + r.w + 2;
+        if (hit) {
+          if (opt.value !== value) {
+            void Haptics.selectionAsync();
+            onValueChange(opt.value);
+          }
+          break;
+        }
+      }
+    },
+    [onValueChange, options, orientation, value]
+  );
+
+  const dragGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(6)
+        .onBegin(() => {
+          heldSV.value = withSpring(1, CRISP_SPRING);
+        })
+        .onUpdate((e) => {
+          runOnJS(selectAtPoint)(e.x, e.y);
+        })
+        .onFinalize(() => {
+          heldSV.value = withSpring(0, CRISP_SPRING);
+        }),
+    [heldSV, selectAtPoint]
+  );
+
   const lensAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: lensX.value }, { translateY: lensY.value }],
+    transform: [
+      { translateX: lensX.value },
+      { translateY: lensY.value },
+      { scale: 1 + heldSV.value * 0.04 },
+    ],
     width: lensW.value,
     height: lensH.value,
   }));
@@ -117,110 +166,102 @@ export function GlassTabs<T extends string>({
   const trackRadius = isVertical ? 18 : 999;
   const lensRadius = isVertical ? 14 : 999;
   const trackBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
-  const lensBg = accentColor ?? (isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.88)');
-  const activeText = accentColor ? '#FFFFFF' : isDark ? '#FFFFFF' : '#111827';
-  const idleText = isDark ? 'rgba(226,232,240,0.68)' : 'rgba(17,24,39,0.58)';
+  const lensBg = accentColor ?? (isDark ? 'rgba(255,255,255,0.20)' : '#FFFFFF');
+  const activeText = accentColor ? '#FFFFFF' : isDark ? '#FFFFFF' : '#0A0A0A';
+  const idleText = isDark ? 'rgba(226,232,240,0.62)' : 'rgba(17,24,39,0.56)';
 
   return (
-    <View
-      style={[
-        styles.track,
-        {
-          flexDirection: isVertical ? 'column' : 'row',
-          borderRadius: trackRadius,
-          backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : trackBg,
-          borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)',
-        },
-        style,
-      ]}
-    >
-      {HAS_NATIVE_GLASS ? (
-        <NativeGlass
-          groupId={groupId}
-          isDark={isDark}
-          cornerRadius={trackRadius}
-          surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-          blurRadius={12}
-          refraction={0.28}
-          chromatic={0.08}
-          edgeReflection={0.24}
-          frost={isDark ? 0.34 : 0.44}
-          tintColor={trackBg}
-          style={[StyleSheet.absoluteFill, { borderRadius: trackRadius }]}
-        />
-      ) : null}
-
-      {/* Sliding Liquid Glass Lens */}
-      <Animated.View
-        pointerEvents="none"
+    <GestureDetector gesture={dragGesture}>
+      <View
         style={[
-          styles.lens,
+          styles.track,
           {
-            borderRadius: lensRadius,
-            backgroundColor: lensBg,
-            borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(0,0,0,0.06)',
+            flexDirection: isVertical ? 'column' : 'row',
+            borderRadius: trackRadius,
+            backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : trackBg,
+            borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)',
           },
-          lensAnimStyle,
+          style,
         ]}
       >
-        {!accentColor && HAS_NATIVE_GLASS ? (
-          <NativeGlass
+        {HAS_NATIVE_GLASS ? (
+          <AdaptiveNativeGlass
             groupId={groupId}
             isDark={isDark}
-            cornerRadius={lensRadius}
-            surfaceMode={3}
-            blurRadius={3}
-            refraction={0.55}
-            chromatic={0.18}
-            edgeReflection={0.48}
-            frost={isDark ? 0.14 : 0.32}
-            causticStrength={0.12}
-            tintColor={lensBg}
-            style={[StyleSheet.absoluteFill, { borderRadius: lensRadius }]}
+            cornerRadius={trackRadius}
+            surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+            style={[StyleSheet.absoluteFill, { borderRadius: trackRadius }]}
           />
         ) : null}
-      </Animated.View>
 
-      {options.map((opt) => {
-        const selected = opt.value === value;
-        return (
-          <Pressable
-            key={opt.value}
-            onLayout={onItemLayout(opt.value)}
-            onPress={() => {
-              if (!selected) {
+        {/* Sliding Luminous Crystal Lens Pill */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.lens,
+            {
+              borderRadius: lensRadius,
+              backgroundColor: lensBg,
+              borderColor: isDark ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.95)',
+            },
+            lensAnimStyle,
+          ]}
+        >
+          {!accentColor && HAS_NATIVE_GLASS ? (
+            <AdaptiveNativeGlass
+              groupId={groupId}
+              isDark={isDark}
+              cornerRadius={lensRadius}
+              surfaceMode={3}
+              blurRadius={0}
+              liveTrack={true}
+              style={[StyleSheet.absoluteFill, { borderRadius: lensRadius }]}
+            />
+          ) : null}
+        </Animated.View>
+
+        {options.map((opt) => {
+          const active = opt.value === value;
+          return (
+            <Pressable
+              key={opt.value}
+              disabled={opt.disabled}
+              onLayout={onItemLayout(opt.value)}
+              onPress={() => {
+                if (opt.disabled || active) return;
                 void Haptics.selectionAsync();
                 onValueChange(opt.value);
-              }
-            }}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            style={[
-              styles.item,
-              {
-                height: s.h,
-                paddingHorizontal: s.px,
-                justifyContent: isVertical ? 'flex-start' : 'center',
-              },
-            ]}
-          >
-            {opt.icon ? <View style={styles.iconWrap}>{opt.icon}</View> : null}
-            <Text
+              }}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active, disabled: opt.disabled }}
               style={[
-                styles.label,
+                styles.seg,
                 {
-                  fontSize: s.fontSize,
-                  color: selected ? activeText : idleText,
-                  fontWeight: selected ? '700' : '600',
+                  height: s.h,
+                  paddingHorizontal: s.px,
+                  opacity: opt.disabled ? 0.4 : 1,
                 },
               ]}
             >
-              {opt.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
+              {opt.icon ? <View style={styles.iconWrap}>{opt.icon}</View> : null}
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.label,
+                  {
+                    fontSize: s.fontSize,
+                    color: active ? activeText : idleText,
+                    fontWeight: active ? '700' : '600',
+                  },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </GestureDetector>
   );
 }
 
@@ -228,26 +269,23 @@ const styles = StyleSheet.create({
   track: {
     padding: 4,
     position: 'relative',
-    overflow: 'hidden',
+    alignSelf: 'center',
     borderWidth: StyleSheet.hairlineWidth * 1.4,
-    alignSelf: 'flex-start',
+    overflow: 'hidden',
   },
   lens: {
     position: 'absolute',
     top: 0,
     left: 0,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth * 1.5,
   },
-  item: {
+  seg: {
     flexDirection: 'row',
     alignItems: 'center',
-    zIndex: 2,
+    justifyContent: 'center',
     gap: 6,
+    zIndex: 2,
   },
   iconWrap: {
     alignItems: 'center',

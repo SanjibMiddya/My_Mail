@@ -59,7 +59,7 @@ const SlideDot: React.FC<{
   const progressSV = useSharedValue(0);
 
   useEffect(() => {
-    activeSV.value = withSpring(active ? 1 : 0, { damping: 18, stiffness: 280 });
+    activeSV.value = withSpring(active ? 1 : 0, { damping: 26, stiffness: 280 });
     if (active && playing && interval > 0) {
       progressSV.value = 0;
       progressSV.value = withTiming(1, { duration: interval });

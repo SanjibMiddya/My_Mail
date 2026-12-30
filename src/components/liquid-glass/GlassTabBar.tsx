@@ -10,12 +10,11 @@ import {
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient as SvgGrad, Rect, Stop } from 'react-native-svg';
 import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import {
@@ -24,10 +23,8 @@ import {
   useGlassSurface,
   type GlassSurface,
 } from './glass-surface';
-import { createTabBarMotion, type TabSlot } from './glass-tab-bar-motion';
 
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
 
 export interface GlassTabBarItem<T extends string = string> {
   value: T;
@@ -47,388 +44,244 @@ export interface GlassTabBarProps<T extends string = string> {
   style?: StyleProp<ViewStyle>;
 }
 
-const BAR_HEIGHT = 60;
-const BAR_PAD = 4;
+const BAR_HEIGHT = 64;
+const BAR_PAD = 5;
+const CRISP_SPRING = { damping: 28, stiffness: 360, mass: 0.76 } as const;
 
-export function GlassTabBar<T extends string>({
+export function GlassTabBar<T extends string = string>({
   items,
   value,
   onValueChange,
   surface,
-  accentColor = '#3291FF',
+  accentColor,
   groupId = 'mail_settings',
   isDark = true,
   style,
-}: GlassTabBarProps<T>): React.ReactElement {
+}: GlassTabBarProps<T>) {
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
-  const selectedIndex = Math.max(0, items.findIndex((i) => i.value === value));
-  const [barW, setBarW] = useState(300);
-  const [overIdx, setOverIdx] = useState(selectedIndex);
+  const [barW, setBarW] = useState(0);
+  const hasSnappedRef = useRef(false);
+  const selectedIndex = Math.max(
+    0,
+    items.findIndex((i) => i.value === value)
+  );
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
 
-  const slots = useMemo<TabSlot[]>(() => {
-    const n = Math.max(1, items.length);
-    const innerW = Math.max(40, barW - BAR_PAD * 2);
-    const slotW = innerW / n;
-    return items.map((item, idx) => ({
-      x: BAR_PAD + slotW * (idx + 0.5),
-      w: slotW,
-      off: item.disabled,
-    }));
-  }, [barW, items]);
+  const count = Math.max(1, items.length);
+  const innerW = Math.max(40, (barW > 0 ? barW : 320) - BAR_PAD * 2);
+  const slotW = innerW / count;
+  const lensH = BAR_HEIGHT - BAR_PAD * 2;
 
-  const motionRef = useRef<ReturnType<typeof createTabBarMotion> | null>(null);
-  if (!motionRef.current) {
-    motionRef.current = createTabBarMotion({ w: barW, h: BAR_HEIGHT, slots }, selectedIndex);
-  }
+  const lensX = useSharedValue<number>(BAR_PAD + selectedIndex * slotW);
+  const liftedSV = useSharedValue<number>(0);
 
-  const barX = useSharedValue(0);
-  const barY = useSharedValue(0);
-  const barSx = useSharedValue(1);
-  const barSy = useSharedValue(1);
+  // Sync lens strictly to selectedIndex (snap immediately on first measured layout!)
+  useEffect(() => {
+    if (barW <= 0) return;
+    const targetX = BAR_PAD + selectedIndex * slotW;
+    if (!hasSnappedRef.current) {
+      hasSnappedRef.current = true;
+      lensX.value = targetX;
+    } else if (dragIdx === null) {
+      lensX.value = withSpring(targetX, CRISP_SPRING);
+    }
+  }, [barW, dragIdx, lensX, selectedIndex, slotW]);
 
-  const lensX = useSharedValue(slots[selectedIndex]?.x ?? barW / 2);
-  const lensW = useSharedValue(slots[selectedIndex]?.w ?? 80);
-  const lensGrow = useSharedValue(0);
-  const lensSy = useSharedValue(1);
-  const lensUp = useSharedValue(0);
-
-  const rafRef = useRef<number | null>(null);
-  const lastTsRef = useRef<number>(0);
-
-  const startLoop = useCallback(() => {
-    if (rafRef.current !== null) return;
-    lastTsRef.current = performance.now();
-    const tick = (now: number) => {
-      const m = motionRef.current;
-      if (!m) {
-        rafRef.current = null;
+  const commitIndex = useCallback(
+    (idx: number) => {
+      setDragIdx(null);
+      const clamped = Math.max(0, Math.min(items.length - 1, idx));
+      const target = items[clamped];
+      if (!target || target.disabled) {
+        lensX.value = withSpring(BAR_PAD + selectedIndex * slotW, CRISP_SPRING);
         return;
       }
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTsRef.current) / 1000));
-      lastTsRef.current = now;
-      const frame = m.step(dt);
-      barX.value = frame.bar.x;
-      barY.value = frame.bar.y;
-      barSx.value = frame.bar.sx;
-      barSy.value = frame.bar.sy;
-      lensX.value = frame.lens.x;
-      lensW.value = frame.lens.w;
-      lensGrow.value = frame.lens.grow;
-      lensSy.value = frame.lens.sy;
-      lensUp.value = frame.up;
-
-      if (frame.moving) {
-        rafRef.current = requestAnimationFrame(tick);
-      } else {
-        rafRef.current = null;
-      }
-    };
-    rafRef.current = requestAnimationFrame(tick);
-  }, [barSx, barSy, barX, barY, lensGrow, lensSy, lensUp, lensW, lensX]);
-
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    const m = motionRef.current;
-    if (!m) return;
-    m.layout({ w: barW, h: BAR_HEIGHT, slots });
-    startLoop();
-  }, [barW, slots, startLoop]);
-
-  useEffect(() => {
-    const m = motionRef.current;
-    if (!m) return;
-    m.select(selectedIndex);
-    setOverIdx(selectedIndex);
-    startLoop();
-  }, [selectedIndex, startLoop]);
-
-  const onPressJS = useCallback(
-    (x: number, y: number) => {
-      const m = motionRef.current;
-      if (!m) return;
-      if (m.press({ x, y })) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        setOverIdx(m.over);
-        startLoop();
-      }
-    },
-    [startLoop]
-  );
-
-  const onMoveJS = useCallback(
-    (x: number, y: number) => {
-      const m = motionRef.current;
-      if (!m) return;
-      const prevOver = m.over;
-      m.move({ x, y });
-      if (m.over !== prevOver) {
-        void Haptics.selectionAsync();
-        setOverIdx(m.over);
-      }
-      startLoop();
-    },
-    [startLoop]
-  );
-
-  const onReleaseJS = useCallback(
-    (choose: boolean) => {
-      const m = motionRef.current;
-      if (!m) return;
-      const landed = m.release(choose);
-      setOverIdx(landed);
-      startLoop();
-      const targetItem = items[landed];
-      if (targetItem && targetItem.value !== value) {
-        onValueChange(targetItem.value);
-      }
-    },
-    [items, onValueChange, startLoop, value]
-  );
-
-  const onTapJS = useCallback(
-    (x: number) => {
-      if (barW <= 0 || items.length === 0) return;
-      const idx = Math.max(0, Math.min(items.length - 1, Math.floor((x / barW) * items.length)));
-      const target = items[idx];
-      if (!target || target.disabled) return;
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      setOverIdx(idx);
-      motionRef.current?.select(idx);
-      startLoop();
+      lensX.value = withSpring(BAR_PAD + clamped * slotW, CRISP_SPRING);
       if (target.value !== value) {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         onValueChange(target.value);
       }
     },
-    [barW, items, onValueChange, startLoop, value]
+    [items, lensX, onValueChange, selectedIndex, slotW, value]
   );
+
+  const updateDragIdx = useCallback(
+    (idx: number) => {
+      const clamped = Math.max(0, Math.min(items.length - 1, idx));
+      setDragIdx((prev) => {
+        if (prev !== clamped) {
+          void Haptics.selectionAsync();
+          return clamped;
+        }
+        return prev;
+      });
+    },
+    [items.length]
+  );
+
+  const cancelDrag = useCallback(() => {
+    setDragIdx(null);
+    lensX.value = withSpring(BAR_PAD + selectedIndex * slotW, CRISP_SPRING);
+  }, [lensX, selectedIndex, slotW]);
 
   const gesture = useMemo(() => {
     const tap = Gesture.Tap()
       .maxDistance(14)
       .onEnd((e, ok) => {
-        if (ok) runOnJS(onTapJS)(e.x);
+        if (!ok) return;
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        runOnJS(commitIndex)(idx);
       });
 
     const pan = Gesture.Pan()
-      .minDistance(6)
+      .minDistance(5)
       .onBegin((e) => {
-        runOnJS(onPressJS)(e.x, e.y);
+        liftedSV.value = withSpring(1, CRISP_SPRING);
+        const clampedX = Math.max(BAR_PAD, Math.min(BAR_PAD + (count - 1) * slotW, e.x - slotW * 0.5));
+        lensX.value = withSpring(clampedX, CRISP_SPRING);
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        runOnJS(updateDragIdx)(idx);
       })
       .onUpdate((e) => {
-        runOnJS(onMoveJS)(e.x, e.y);
+        const clampedX = Math.max(BAR_PAD, Math.min(BAR_PAD + (count - 1) * slotW, e.x - slotW * 0.5));
+        lensX.value = clampedX;
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        runOnJS(updateDragIdx)(idx);
       })
-      .onEnd(() => {
-        runOnJS(onReleaseJS)(true);
+      .onEnd((e) => {
+        liftedSV.value = withSpring(0, CRISP_SPRING);
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        runOnJS(commitIndex)(idx);
       })
-      .onFinalize((_, success) => {
-        if (!success) {
-          runOnJS(onReleaseJS)(false);
-        }
+      .onFinalize((_, ok) => {
+        liftedSV.value = withSpring(0, CRISP_SPRING);
+        if (!ok) runOnJS(cancelDrag)();
       });
 
     return Gesture.Exclusive(tap, pan);
-  }, [onMoveJS, onPressJS, onReleaseJS, onTapJS]);
+  }, [cancelDrag, commitIndex, count, lensX, liftedSV, slotW, updateDragIdx]);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
-    if (w > 40) setBarW(w);
-  }, []);
-
-  const barAnimStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: barX.value },
-      { translateY: barY.value },
-      { scaleX: barSx.value },
-      { scaleY: barSy.value },
-    ],
-  }));
+    if (w > 60 && Math.abs(w - barW) > 0.5) setBarW(w);
+  }, [barW]);
 
   const lensAnimStyle = useAnimatedStyle(() => {
-    const h = (BAR_HEIGHT - BAR_PAD * 2 + lensGrow.value) * lensSy.value;
-    const w = Math.max(36, lensW.value);
+    const s = 1 + liftedSV.value * 0.04;
     return {
-      width: w,
-      height: h,
-      borderRadius: h / 2,
-      left: lensX.value - w / 2,
-      top: BAR_HEIGHT / 2 - h / 2,
+      width: slotW,
+      height: lensH,
+      transform: [{ translateX: lensX.value }, { scale: s }],
     };
   });
 
-  const restPillStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(lensUp.value, [0, 0.7, 1], [1, 0.25, 0.08]),
-  }));
-
-  const liftedRimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(lensUp.value, [0, 0.35, 1], [0, 0.72, 1]),
-  }));
-
-  const barBg = isDark ? 'rgba(28,30,36,0.78)' : 'rgba(255,255,255,0.82)';
-  const restPillBg = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)';
-  const mutedText = isDark ? 'rgba(226,232,240,0.65)' : 'rgba(17,24,39,0.58)';
+  const activeVisualIdx = dragIdx !== null ? dragIdx : selectedIndex;
+  const accent = accentColor ?? (isDark ? '#38BDF8' : '#007AFF');
+  const muted = isDark ? 'rgba(226,232,240,0.66)' : 'rgba(17,24,39,0.56)';
 
   return (
     <GestureDetector gesture={gesture}>
-      <Animated.View
+      <View
         onLayout={onLayout}
         accessibilityRole="tablist"
-        style={[styles.barOuter, barAnimStyle, style]}
+        style={[
+          styles.bar,
+          {
+            borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.09)',
+            backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : isDark ? 'rgba(22,24,30,0.88)' : 'rgba(255,255,255,0.90)',
+          },
+          style,
+        ]}
       >
-        {/* Main Floating Glass Capsule */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.barBg,
-            {
-              backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : barBg,
-              borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.10)',
-            },
-          ]}
-        >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
-              groupId={groupId}
-              isDark={isDark}
-              cornerRadius={BAR_HEIGHT / 2}
-              surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-              blurRadius={16}
-              refraction={0.34}
-              chromatic={0.12}
-              edgeReflection={0.32}
-              vibrancy={1.25}
-              frost={isDark ? 0.38 : 0.50}
-              tintColor={barBg}
-              style={[StyleSheet.absoluteFill, { borderRadius: BAR_HEIGHT / 2 }]}
-            />
-          ) : null}
-        </View>
-
-        {/* Lifted Crystal Magnifying Lens (drags & stretches along bar) */}
-        <Animated.View pointerEvents="none" style={[styles.lensWrap, lensAnimStyle]}>
-          <Animated.View
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: restPillBg, borderRadius: 999 },
-              restPillStyle,
-            ]}
+        {HAS_NATIVE_GLASS ? (
+          <AdaptiveNativeGlass
+            groupId={groupId}
+            isDark={isDark}
+            cornerRadius={BAR_HEIGHT / 2}
+            surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+            style={StyleSheet.absoluteFill}
           />
-          {HAS_NATIVE_GLASS ? (
-            <Animated.View style={[StyleSheet.absoluteFill, liftedRimStyle]}>
-              <NativeGlass
+        ) : null}
+
+        {barW > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.lens,
+              {
+                top: BAR_PAD,
+                left: 0,
+                borderRadius: lensH / 2,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.86)',
+                borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.95)',
+              },
+              lensAnimStyle,
+            ]}
+          >
+            {HAS_NATIVE_GLASS ? (
+              <AdaptiveNativeGlass
                 groupId={groupId}
                 isDark={isDark}
-                cornerRadius={38}
+                cornerRadius={lensH / 2}
                 surfaceMode={3}
-                blurRadius={2}
-                refraction={0.65}
-                chromatic={0.22}
-                edgeReflection={0.56}
-                vibrancy={1.28}
-                frost={0.04}
-                causticStrength={0.16}
-                rimMirrorStrength={0.22}
-                tintColor="rgba(255,255,255,0.06)"
-                style={[StyleSheet.absoluteFill, { borderRadius: 38 }]}
+                blurRadius={0}
+                liveTrack={true}
+                style={[StyleSheet.absoluteFill, { borderRadius: lensH / 2 }]}
               />
-            </Animated.View>
-          ) : null}
-          <Animated.View style={[StyleSheet.absoluteFill, liftedRimStyle]}>
-            <Svg width="100%" height="100%" viewBox="0 0 120 68" preserveAspectRatio="none">
-              <Defs>
-                <SvgGrad id="tbRim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.52" />
-                  <Stop offset="0.35" stopColor="#FFFFFF" stopOpacity="0.16" />
-                  <Stop offset="0.72" stopColor="#FFFFFF" stopOpacity="0.10" />
-                  <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.34" />
-                </SvgGrad>
-              </Defs>
-              <Rect
-                x="1.5"
-                y="1.5"
-                width="117"
-                height="65"
-                rx="32.5"
-                fill="rgba(255,255,255,0.09)"
-                stroke="url(#tbRim)"
-                strokeWidth="1.2"
-              />
-            </Svg>
+            ) : null}
           </Animated.View>
-        </Animated.View>
+        ) : null}
 
-        {/* Tab Slots */}
-        <View pointerEvents="none" style={styles.slotsRow}>
+        <View pointerEvents="none" style={styles.row}>
           {items.map((item, idx) => {
-            const active = idx === overIdx;
-            const col = active ? accentColor : mutedText;
+            const active = idx === activeVisualIdx;
+            const col = active ? accent : muted;
             return (
-              <View key={item.value} style={[styles.slot, { opacity: item.disabled ? 0.4 : 1 }]}>
+              <View key={item.value} style={[styles.item, item.disabled && { opacity: 0.4 }]}>
                 {item.icon(active, col)}
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.slotLabel,
-                    { color: col, fontWeight: active ? '700' : '600' },
-                  ]}
-                >
+                <Text style={[styles.lbl, { color: col, fontWeight: active ? '700' : '600' }]} numberOfLines={1}>
                   {item.label}
                 </Text>
               </View>
             );
           })}
         </View>
-      </Animated.View>
+      </View>
     </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
-  barOuter: {
+  bar: {
     width: '100%',
     height: BAR_HEIGHT,
-    position: 'relative',
-    overflow: 'visible',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.22,
-    shadowRadius: 18,
-  },
-  barBg: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
     borderRadius: BAR_HEIGHT / 2,
+    padding: BAR_PAD,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.6,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    position: 'relative',
   },
-  lensWrap: {
+  lens: {
     position: 'absolute',
     overflow: 'hidden',
-    zIndex: 1,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
   },
-  slotsRow: {
+  row: {
     flex: 1,
     flexDirection: 'row',
-    padding: BAR_PAD,
-    zIndex: 2,
+    alignItems: 'center',
   },
-  slot: {
+  item: {
     flex: 1,
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 3,
   },
-  slotLabel: {
-    fontSize: 10.5,
+  lbl: {
+    fontSize: 11,
     letterSpacing: -0.1,
   },
 });

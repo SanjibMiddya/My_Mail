@@ -100,7 +100,7 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
         setMounted(true);
         requestAnimationFrame(() => {
           setActive(true);
-          contentOp.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
+          contentOp.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
         });
       });
     };
@@ -114,7 +114,7 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
 
   const handleClose = useCallback(() => {
     setActive(false);
-    contentOp.value = withTiming(0, { duration: 150, easing: Easing.in(Easing.quad) });
+    contentOp.value = withTiming(0, { duration: 85, easing: Easing.in(Easing.quad) });
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     closeTimerRef.current = setTimeout(() => {
       setMounted(false);
@@ -134,12 +134,13 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
   const selectedLabel = options.find((o) => o.value === value)?.label;
   const menuW = Math.max(anchor.w, 220);
   const menuH = Math.min(264, Math.max(132, filtered.length * 44 + (searchPlaceholder ? 54 : 18)));
-  const spaceBelow = win.height - (anchor.y + anchor.h) - 24;
-  const openAbove = spaceBelow < menuH && anchor.y > menuH + 36;
+  const safeBottom = 138;
+  const spaceBelow = win.height - safeBottom - (anchor.y + anchor.h);
+  const openAbove = spaceBelow < menuH && anchor.y > menuH + 54;
   const menuLeft = Math.max(12, Math.min(win.width - menuW - 12, anchor.x));
   const menuTop = openAbove
-    ? Math.max(48, anchor.y - menuH - 12)
-    : Math.min(win.height - menuH - 20, anchor.y + anchor.h + 12);
+    ? Math.max(54, anchor.y - menuH - 12)
+    : Math.min(win.height - safeBottom - menuH, anchor.y + anchor.h + 12);
 
   const contentAnimStyle = useAnimatedStyle(() => ({
     opacity: contentOp.value,

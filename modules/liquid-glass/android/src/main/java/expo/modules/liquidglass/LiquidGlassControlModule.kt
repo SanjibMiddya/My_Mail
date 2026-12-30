@@ -141,32 +141,34 @@ half4 main(float2 fragCoord) {
   float clarity = 0.0;
 
   if (uControlType < 0.5) {
-    // Switch knob: crisp white pill at rest -> 1.50x clear magnifying lens mid-flight/held
-    float restH = max(uTrackH - 4.4 * uDensity, 8.0);
-    float restW = restH * 1.32;
-    float travel = max(uTrackW - restW - 4.4 * uDensity, 1.0);
+    // Switch knob: exact liquid-glass-main proportions (TRACK 137x60, KNOB 81x51 -> aspect 1.588)
+    float pad = uTrackH * 0.075;
+    float restH = max(uTrackH - pad * 2.0, 8.0);
+    float restW = restH * 1.588;
+    float travel = max(uTrackW - restW - pad * 2.0, 1.0);
     lensC.x = center.x - travel * 0.5 + v * travel;
-    float grow = mix(1.0, 1.48, openL);
-    lensB = float2(restW * 0.5 * grow * (1.0 + absSt * 0.10), restH * 0.5 * grow * (1.0 - absSt * 0.06));
+    float growW = mix(1.0, 1.38, openL);
+    float growH = mix(1.0, 1.34, openL);
+    lensB = float2(restW * 0.5 * growW, restH * 0.5 * growH);
     lensR = min(lensB.x, lensB.y);
     clarity = mix(1.0 - uRestFrost, 1.0, openL);
   } else if (uControlType < 1.5) {
-    // RangeSlider thumb: crisp white pill at rest -> wide 1.62x crystal magnifying lens when held
+    // RangeSlider thumb: crisp white pill at rest -> wide sleek crystal lens when held
     float restW = 34.0 * uDensity;
     float restH = max(uTrackH * 1.65, 20.0 * uDensity);
     float openW = 54.0 * uDensity;
-    float openH = max(uTrackH * 2.55, 32.0 * uDensity);
+    float openH = max(uTrackH * 2.45, 30.0 * uDensity);
     lensC.x = center.x - uTrackW * 0.5 + v * uTrackW;
-    float hw = mix(restW, openW, openL) * 0.5 * (1.0 + absSt * 0.12);
-    float hh = mix(restH, openH, openL) * 0.5 * (1.0 - absSt * 0.07);
+    float hw = mix(restW, openW, openL) * 0.5;
+    float hh = mix(restH, openH, openL) * 0.5;
     lensB = float2(hw, hh);
     lensR = min(lensB.x, lensB.y);
     clarity = mix(1.0 - uRestFrost, 1.0, openL);
   } else {
-    // Checkbox: always-on crystal magnifying glass cap over well, swells on press
-    float capHalf = uTrackH * 0.5 * mix(1.18, 1.32, openL);
+    // Checkbox: exact liquid-glass-main CAP=1.20 overhanging crystal cap, swells 1.16x on press
+    float capHalf = uTrackH * 0.5 * mix(1.20, 1.36, openL);
     lensB = float2(capHalf, capHalf);
-    lensR = mix(capHalf * 0.58, capHalf, uShapeCircle);
+    lensR = mix(capHalf * 0.60, capHalf, uShapeCircle);
     clarity = 1.0;
   }
 
@@ -198,16 +200,22 @@ half4 main(float2 fragCoord) {
   float2 n = gLen > 0.001 ? (grad / gLen) : float2(0.0, -1.0);
 
   float minB = min(lensB.x, lensB.y);
-  float rimW = clamp(minB * 0.78, 8.0 * uDensity, 30.0 * uDensity);
+  float isCb = step(1.5, uControlType);
+  float rimW = isCb > 0.5
+    ? clamp(minB * 0.42, 4.0 * uDensity, 14.0 * uDensity)
+    : clamp(minB * 0.58, 7.0 * uDensity, 22.0 * uDensity);
   float rimRamp = smoothstep(rimW, 0.0, distInside);
-  float edgeGuard = smoothstep(0.0, 2.2 * uDensity, distInside);
+  float edgeGuard = smoothstep(0.0, 2.0 * uDensity, distInside);
 
-  // Genuine optical refraction + center magnification of BOTH track & backdrop!
-  float2 magShift = (fragCoord - lensC) * (-0.11 * clarity);
-  float bendPx = pow(rimRamp, 1.72) * rimW * 0.70 * clarity * edgeGuard;
+  // Genuine optical refraction: gentle outer bevel on Checkbox (keeps checkmark razor-sharp!),
+  // strong curved lens magnification on Switch & RangeSlider!
+  float magGain = isCb > 0.5 ? -0.045 : -0.10;
+  float bendGain = isCb > 0.5 ? mix(0.34, 0.52, openL) : 0.64;
+  float2 magShift = (fragCoord - lensC) * (magGain * clarity);
+  float bendPx = pow(rimRamp, 1.80) * rimW * bendGain * clarity * edgeGuard;
   float2 sCoord = fragCoord + magShift - n * bendPx;
 
-  float dispPx = 0.095 * rimRamp * rimRamp * rimW * clarity * edgeGuard;
+  float dispPx = (isCb > 0.5 ? 0.055 : 0.088) * rimRamp * rimRamp * rimW * clarity * edgeGuard;
   float3 refracted;
   if (dispPx > 0.16 && clarity > 0.05) {
     refracted = float3(

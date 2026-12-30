@@ -66,7 +66,7 @@ export const GlassInputError: React.FC<{
 
   useEffect(() => {
     prog.value = visible
-      ? withSpring(1, { damping: 16, stiffness: 300, mass: 0.72 })
+      ? withSpring(1, { damping: 26, stiffness: 300, mass: 0.72 })
       : withTiming(0, { duration: 190, easing: Easing.out(Easing.quad) });
   }, [prog, visible]);
 
@@ -126,10 +126,12 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
   const shakeX = useSharedValue<number>(0);
   const clearOp = useSharedValue<number>(hasClear ? 1 : 0);
+  const marginRightSV = useSharedValue<number>(hasClear ? h + gap : 0);
 
   useEffect(() => {
-    clearOp.value = withTiming(hasClear ? 1 : 0, { duration: 220 });
-  }, [clearOp, hasClear]);
+    clearOp.value = withTiming(hasClear ? 1 : 0, { duration: 200 });
+    marginRightSV.value = withTiming(hasClear ? h + gap : 0, { duration: 280, easing: Easing.out(Easing.cubic) });
+  }, [clearOp, gap, h, hasClear, marginRightSV]);
 
   useEffect(() => {
     if (!invalid) {
@@ -172,6 +174,10 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeX.value }],
+  }));
+
+  const inputWrapAnimStyle = useAnimatedStyle(() => ({
+    marginRight: marginRightSV.value,
   }));
 
   const clearGlyphStyle = useAnimatedStyle(() => ({
@@ -253,14 +259,11 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
         {/* Interactive TextInput + Clear Droplet Hitbox */}
         <View style={[styles.fgRow, { height: h, width: hostW }]}>
-          <View
+          <Animated.View
             style={[
               styles.inputBox,
-              {
-                height: h,
-                flex: 1,
-                marginRight: hasClear ? h + gap : 0,
-              },
+              { height: h, flex: 1 },
+              inputWrapAnimStyle,
             ]}
           >
             {start ? <View style={styles.addon}>{start}</View> : null}
@@ -274,15 +277,15 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               {...rest}
             />
             {end ? <View style={styles.addon}>{end}</View> : null}
-          </View>
+          </Animated.View>
 
           {hasClear ? (
             <Pressable
               onPress={handleClear}
-              hitSlop={6}
+              hitSlop={4}
               accessibilityRole="button"
               accessibilityLabel="Clear"
-              style={[styles.clearHit, { width: h, height: h }]}
+              style={[styles.clearHit, { width: h, height: h, top: 0, right: 0 }]}
             >
               <Animated.View style={clearGlyphStyle}>
                 <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">

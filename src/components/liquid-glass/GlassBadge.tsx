@@ -37,17 +37,17 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
   color = '#3291FF',
   textColor = '#FFFFFF',
   dotColor,
-  speed = 0.36,
+  speed = 0.38,
   tint = 0.82,
   groupId = 'mail_settings',
   isDark = true,
   style,
 }) => {
-  const [itemW, setItemW] = useState(54);
+  const [itemW, setItemW] = useState(66);
   const shift = useSharedValue<number>(0);
 
   useEffect(() => {
-    const duration = Math.max(1100, Math.round(1000 / Math.max(speed, 0.1)));
+    const duration = Math.max(1500, Math.round(1000 / Math.max(speed, 0.1)));
     shift.value = 0;
     shift.value = withRepeat(
       withTiming(-itemW, { duration, easing: Easing.linear }),
@@ -62,7 +62,7 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
 
   const onMeasureItem = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
-    if (w > 12 && Math.abs(w - itemW) > 0.5) {
+    if (w > 24 && Math.abs(w - itemW) > 0.5) {
       setItemW(w);
     }
   };
@@ -75,11 +75,11 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
         <AdaptiveNativeGlass
           groupId={groupId}
           isDark={isDark}
-          cornerRadius={12}
+          cornerRadius={11}
           surfaceMode={0}
           tintColor={color}
           tintAlpha={tint}
-          style={[StyleSheet.absoluteFill, { borderRadius: 12 }]}
+          style={[StyleSheet.absoluteFill, { borderRadius: 11 }]}
         />
       ) : null}
 
@@ -91,20 +91,22 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
               onLayout={i === 0 ? onMeasureItem : undefined}
               style={styles.marqueeItem}
             >
-              <Text style={[styles.text, { color: textColor }]}>{children}</Text>
+              <Text style={[styles.text, { color: textColor }]} numberOfLines={1}>
+                {children}
+              </Text>
               <View style={[styles.dot, { backgroundColor: sepColor }]} />
             </View>
           ))}
         </Animated.View>
       </View>
 
-      {/* Curved Glass Top Specular Meniscus */}
+      {/* Curved Glass Top/Bottom Specular Meniscus */}
       <LinearGradient
         pointerEvents="none"
         colors={[
-          'rgba(255,255,255,0.42)',
-          'rgba(255,255,255,0.06)',
-          'rgba(0,0,0,0.08)',
+          'rgba(255,255,255,0.44)',
+          'rgba(255,255,255,0.04)',
+          'rgba(0,0,0,0.10)',
           'rgba(255,255,255,0.28)',
         ]}
         locations={[0, 0.34, 0.74, 1]}
@@ -119,9 +121,9 @@ export const GlassBadge: React.FC<GlassBadgeProps> = ({
 
 const styles = StyleSheet.create({
   badge: {
-    height: 24,
-    width: 72,
-    borderRadius: 12,
+    height: 22,
+    width: 68,
+    borderRadius: 11,
     overflow: 'hidden',
     justifyContent: 'center',
   },
@@ -138,18 +140,21 @@ const styles = StyleSheet.create({
   marqueeItem: {
     flexDirection: 'row',
     alignItems: 'center',
+    minWidth: 66,
+    justifyContent: 'space-between',
+    paddingRight: 14,
   },
   text: {
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 0.25,
-    paddingHorizontal: 8,
+    letterSpacing: 0.3,
+    paddingHorizontal: 14,
   },
   dot: {
     width: 3.5,
     height: 3.5,
-    borderRadius: 1.75,
-    opacity: 0.85,
+    borderRadius: 0.5,
+    opacity: 0.9,
   },
   rim: {
     position: 'absolute',
@@ -157,9 +162,9 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    borderRadius: 12,
+    borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth * 1.4,
-    borderColor: 'rgba(255,255,255,0.42)',
+    borderColor: 'rgba(255,255,255,0.46)',
   },
 });
 
