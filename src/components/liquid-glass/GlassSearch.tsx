@@ -1,24 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withSpring,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
+import {
+  isLiquidGlassMetaballAvailable,
+  isLiquidGlassNativeAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import {
   DEFAULT_SURFACE,
@@ -27,8 +26,8 @@ import {
   type GlassSurface,
 } from './glass-surface';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
+const HAS_NATIVE = isLiquidGlassNativeAvailable();
 
 export interface GlassSearchItem {
   value: string;
@@ -39,8 +38,7 @@ export interface GlassSearchItem {
 export interface GlassSearchLayer {
   value: string;
   label: string;
-  badgeText?: string;
-  icon?: React.ReactNode;
+  badgeText: string;
   items: readonly GlassSearchItem[];
 }
 
@@ -55,146 +53,56 @@ export interface GlassSearchProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const SearchGlyph: React.FC<{ color: string }> = ({ color }) => (
-  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-    <Circle cx={11} cy={11} r={7} stroke={color} strokeWidth={2.2} />
-    <Path d="M20 20l-3.6-3.6" stroke={color} strokeWidth={2.2} strokeLinecap="round" />
-  </Svg>
-);
-
-const BudDroplet: React.FC<{
-  layer: GlassSearchLayer;
-  index: number;
-  visible: boolean;
-  active: boolean;
-  isDark: boolean;
-  groupId: string;
-  surfaceMode: number;
-  onPress: () => void;
-}> = React.memo(({ layer, index, visible, active, isDark, groupId, surfaceMode, onPress }) => {
-  const budSV = useSharedValue(visible ? 1 : 0);
-
-  useEffect(() => {
-    const delayMs = visible ? 40 + index * 55 : 0;
-    budSV.value = withDelay(
-      delayMs,
-      withSpring(visible ? 1 : 0, {
-        damping: visible ? 14 : 18,
-        stiffness: visible ? 220 : 280,
-        mass: 0.78,
-      })
-    );
-  }, [budSV, index, visible]);
-
-  const wrapStyle = useAnimatedStyle(() => ({
-    width: interpolate(budSV.value, [0, 1], [0, 44]),
-    marginLeft: interpolate(budSV.value, [0, 1], [0, 7]),
-    opacity: interpolate(budSV.value, [0, 0.3, 1], [0, 0.75, 1]),
-    transform: [
-      { scale: interpolate(budSV.value, [0, 1], [0.42, 1]) },
-      { translateX: interpolate(budSV.value, [0, 1], [-14, 0]) },
-    ],
-  }));
-
-  const bg = active
-    ? '#3291FF'
-    : isDark
-      ? 'rgba(38,40,48,0.82)'
-      : 'rgba(255,255,255,0.86)';
-
-  return (
-    <Animated.View style={[styles.budSlot, wrapStyle]}>
-      <Pressable
-        disabled={!visible}
-        onPress={onPress}
-        style={[
-          styles.budBtn,
-          {
-            backgroundColor: !active && HAS_NATIVE_GLASS ? 'transparent' : bg,
-            borderColor: active
-              ? '#60A5FA'
-              : isDark
-                ? 'rgba(255,255,255,0.22)'
-                : 'rgba(0,0,0,0.12)',
-          },
-        ]}
-      >
-        {!active && HAS_NATIVE_GLASS ? (
-          <NativeGlass
-            groupId={groupId}
-            isDark={isDark}
-            cornerRadius={22}
-            surfaceMode={surfaceMode}
-            blurRadius={12}
-            refraction={0.44}
-            chromatic={0.14}
-            edgeReflection={0.34}
-            frost={isDark ? 0.36 : 0.48}
-            tintColor={bg}
-            style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
-          />
-        ) : null}
-        {layer.icon ?? (
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '700',
-              color: active ? '#FFFFFF' : isDark ? '#F1F5F9' : '#111827',
-            }}
-          >
-            {layer.badgeText ?? layer.label.slice(0, 1).toUpperCase()}
-          </Text>
-        )}
-      </Pressable>
-    </Animated.View>
-  );
-});
+const BAR_H = 48;
+const DROP_GAP = 7;
 
 export const GlassSearch: React.FC<GlassSearchProps> = ({
   layers,
-  placeholder = 'Search mail, people, files…',
-  layersAfter = 420,
+  placeholder = 'Search',
+  layersAfter = 900,
   onAction,
   surface,
   groupId = 'mail_settings',
   isDark = true,
   style,
 }) => {
+  const glassMode = useGlassStyleMode();
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
-  const surfaceMode = surfaceModeToNativeInt(resolvedSurface);
 
+  const [hostW, setHostW] = useState(320);
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
-  const [budsOut, setBudsOut] = useState(true);
   const [activeLayer, setActiveLayer] = useState<string | null>(null);
-  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const [budded, setBudded] = useState(true);
 
-  const budLayers = useMemo(() => layers.slice(0, 4), [layers]);
+  const visibleLayers = useMemo(() => layers.slice(0, 4), [layers]);
+  const nDrops = visibleLayers.length;
 
-  // Empty & idle -> bud layer droplets out; typing -> melt back in
   useEffect(() => {
     if (query.trim().length > 0) {
-      setBudsOut(false);
+      setBudded(false);
       return undefined;
     }
-    if (!focused) {
-      setBudsOut(true);
-      return undefined;
+    if (focused) {
+      const id = setTimeout(() => setBudded(true), layersAfter);
+      return () => clearTimeout(id);
     }
-    const t = setTimeout(() => setBudsOut(true), layersAfter);
-    return () => clearTimeout(t);
+    setBudded(true);
+    return undefined;
   }, [focused, layersAfter, query]);
 
-  const matches = useMemo(() => {
+  const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q && !activeLayer) return [];
+    if (!q) return [];
     const out: Array<{ item: GlassSearchItem; layer: GlassSearchLayer }> = [];
     for (const layer of layers) {
       if (activeLayer && layer.value !== activeLayer) continue;
       for (const item of layer.items) {
-        const hay = `${item.label} ${item.subtitle ?? ''}`.toLowerCase();
-        if (!q || hay.includes(q)) {
+        if (
+          item.label.toLowerCase().includes(q) ||
+          (item.subtitle && item.subtitle.toLowerCase().includes(q))
+        ) {
           out.push({ item, layer });
         }
       }
@@ -202,265 +110,190 @@ export const GlassSearch: React.FC<GlassSearchProps> = ({
     return out.slice(0, 6);
   }, [activeLayer, layers, query]);
 
-  const completion = useMemo(() => {
-    const q = query.trim();
-    const firstMatch = matches[0];
-    if (!q || !firstMatch) return '';
-    const top = firstMatch.item.label;
-    if (top.toLowerCase().startsWith(q.toLowerCase()) && top.length > q.length) {
-      return top.slice(q.length);
-    }
-    return '';
-  }, [matches, query]);
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 120) setHostW(w);
+  }, []);
 
-  const openResults = matches.length > 0 || query.trim().length > 0;
-  const resultsSV = useSharedValue(openResults ? 1 : 0);
-
-  useEffect(() => {
-    resultsSV.value = withSpring(openResults ? 1 : 0, {
-      damping: 20,
-      stiffness: 240,
-      mass: 0.78,
-    });
-  }, [openResults, resultsSV]);
-
-  const panelAnimStyle = useAnimatedStyle(() => ({
-    opacity: resultsSV.value,
-    maxHeight: interpolate(resultsSV.value, [0, 1], [0, 310]),
-    marginTop: interpolate(resultsSV.value, [0, 1], [0, 8]),
-  }));
-
-  const handleSelectItem = useCallback(
-    (item: GlassSearchItem, layer: GlassSearchLayer) => {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      onAction?.(item, layer);
-      setQuery('');
-      setActiveLayer(null);
-      inputRef.current?.blur();
-    },
-    [onAction]
-  );
-
-  const activeLayerObj = layers.find((l) => l.value === activeLayer) ?? null;
-  const fillBg = isDark ? 'rgba(30,32,38,0.78)' : 'rgba(255,255,255,0.84)';
-  const borderCol = focused
-    ? '#3291FF'
-    : isDark
-      ? 'rgba(255,255,255,0.22)'
-      : 'rgba(0,0,0,0.12)';
-  const textColor = isDark ? '#F8FAFC' : '#111827';
-  const mutedColor = isDark ? 'rgba(226,232,240,0.52)' : 'rgba(17,24,39,0.46)';
+  const showDroplets = budded && query.trim().length === 0 && nDrops > 0;
+  const dropsSpace = showDroplets ? nDrops * (BAR_H + DROP_GAP) : 0;
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
+  const padV = 12;
 
   return (
     <View style={[styles.wrap, style]}>
-      {/* Search Bar + Budding Layer Droplets Row */}
-      <View style={styles.topRow}>
-        <Pressable
-          onPress={() => inputRef.current?.focus()}
-          style={[
-            styles.bar,
-            {
-              backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-              borderColor: borderCol,
-            },
-          ]}
-        >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
-              groupId={groupId}
-              isDark={isDark}
-              cornerRadius={22}
-              surfaceMode={surfaceMode}
-              blurRadius={12}
-              refraction={0.36}
-              chromatic={0.12}
-              edgeReflection={0.30}
-              frost={isDark ? 0.38 : 0.50}
-              tintColor={fillBg}
-              style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
-            />
-          ) : (
-            <LinearGradient
-              pointerEvents="none"
-              colors={
-                isDark
-                  ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.02)']
-                  : ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.55)']
-              }
-              style={StyleSheet.absoluteFill}
-            />
-          )}
-
-          <SearchGlyph color={mutedColor} />
-
-          {activeLayerObj ? (
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setActiveLayer(null);
+      <View
+        onLayout={onLayout}
+        style={[styles.barStage, { height: BAR_H + padV * 2, marginVertical: -padV }]}
+      >
+        {useMetaball ? (
+          <LiquidGlassMetaballView
+            groupId={groupId}
+            mode="bud_row"
+            isDark={isDark}
+            surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+            primaryX={0}
+            primaryY={padV}
+            primaryW={hostW}
+            primaryH={BAR_H}
+            primaryRadius={BAR_H / 2}
+            dropletCount={nDrops}
+            dropletGap={DROP_GAP}
+            smoothK={24}
+            tintColorA={isDark ? '#121622' : '#FFFFFF'}
+            tintAlphaA={isDark ? 0.38 : 0.14}
+            active={showDroplets}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : (
+          <View pointerEvents="none" style={[styles.fbRow, { width: hostW, height: BAR_H }]}>
+            <View
+              style={{
+                flex: 1,
+                height: BAR_H,
+                borderRadius: BAR_H / 2,
+                overflow: 'hidden',
+                backgroundColor: HAS_NATIVE ? 'transparent' : isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)',
               }}
-              style={styles.activeChip}
             >
-              <Text style={styles.activeChipText}>{activeLayerObj.label} ×</Text>
-            </Pressable>
-          ) : null}
+              {HAS_NATIVE ? (
+                <AdaptiveNativeGlass
+                  groupId={groupId}
+                  isDark={isDark}
+                  cornerRadius={BAR_H / 2}
+                  surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </View>
+            {showDroplets
+              ? visibleLayers.map((l) => (
+                  <View
+                    key={l.value}
+                    style={{
+                      width: BAR_H,
+                      height: BAR_H,
+                      marginLeft: DROP_GAP,
+                      borderRadius: BAR_H / 2,
+                      backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)',
+                    }}
+                  />
+                ))
+              : null}
+          </View>
+        )}
 
-          <View style={styles.inputBox}>
+        {/* Foreground Input + Droplet Buttons */}
+        <View style={[styles.fgRow, { width: hostW, height: BAR_H }]}>
+          <View style={[styles.inputBox, { flex: 1, marginRight: dropsSpace }]}>
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+              <Circle cx={11} cy={11} r={7} stroke={isDark ? '#94A3B8' : '#64748B'} strokeWidth={2} />
+              <Path d="M20 20l-3.6-3.6" stroke={isDark ? '#94A3B8' : '#64748B'} strokeWidth={2} strokeLinecap="round" />
+            </Svg>
+            {activeLayer ? (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setActiveLayer(null);
+                }}
+                style={styles.layerChip}
+              >
+                <Text style={styles.layerChipTxt}>
+                  {layers.find((l) => l.value === activeLayer)?.label ?? activeLayer} ×
+                </Text>
+              </Pressable>
+            ) : null}
             <TextInput
-              ref={inputRef}
               value={query}
               onChangeText={setQuery}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               placeholder={placeholder}
-              placeholderTextColor={mutedColor}
-              style={[styles.input, { color: textColor }]}
+              placeholderTextColor={isDark ? 'rgba(255,255,255,0.44)' : 'rgba(17,24,39,0.44)'}
+              style={[styles.input, { color: isDark ? '#F8FAFC' : '#111827' }]}
             />
-            {completion ? (
-              <Text
-                pointerEvents="none"
-                numberOfLines={1}
-                style={[styles.completionGhost, { color: mutedColor }]}
-              >
-                <Text style={{ color: 'transparent' }}>{query}</Text>
-                {completion}
-              </Text>
-            ) : null}
           </View>
-        </Pressable>
 
-        {/* Up to 4 Budding Layer Droplets */}
-        {budLayers.map((layer, idx) => (
-          <BudDroplet
-            key={layer.value}
-            layer={layer}
-            index={idx}
-            visible={budsOut && !openResults}
-            active={activeLayer === layer.value}
-            isDark={isDark}
-            groupId={groupId}
-            surfaceMode={surfaceMode}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setActiveLayer((cur) => (cur === layer.value ? null : layer.value));
-              inputRef.current?.focus();
-            }}
-          />
-        ))}
+          {showDroplets ? (
+            <View style={[styles.dropsOverlay, { gap: DROP_GAP }]}>
+              {visibleLayers.map((layer) => {
+                const isSel = activeLayer === layer.value;
+                return (
+                  <Pressable
+                    key={layer.value}
+                    onPress={() => {
+                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setActiveLayer((cur) => (cur === layer.value ? null : layer.value));
+                    }}
+                    style={[
+                      styles.dropHit,
+                      isSel && { backgroundColor: 'rgba(50,145,255,0.28)' },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: '800',
+                        color: isSel ? '#3291FF' : isDark ? '#E2E8F0' : '#1E293B',
+                      }}
+                    >
+                      {layer.badgeText}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
       </View>
 
-      {/* Expanding Glass Results Sheet */}
-      <Animated.View style={[styles.resultsOuter, panelAnimStyle]}>
-        <View
+      {/* Growing Frosted Results Drawer */}
+      {results.length > 0 ? (
+        <Animated.View
+          entering={FadeIn.duration(160)}
+          exiting={FadeOut.duration(120)}
           style={[
-            styles.resultsCard,
+            styles.resultsBox,
             {
-              backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-              borderColor: isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.10)',
+              borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)',
+              backgroundColor: HAS_NATIVE ? 'transparent' : isDark ? 'rgba(24,26,32,0.92)' : 'rgba(255,255,255,0.95)',
             },
           ]}
         >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
+          {HAS_NATIVE ? (
+            <AdaptiveNativeGlass
               groupId={groupId}
               isDark={isDark}
-              cornerRadius={20}
-              surfaceMode={surfaceMode}
-              blurRadius={14}
-              refraction={0.30}
-              chromatic={0.08}
-              edgeReflection={0.26}
-              frost={isDark ? 0.46 : 0.58}
-              tintColor={fillBg}
-              style={[StyleSheet.absoluteFill, { borderRadius: 20 }]}
+              cornerRadius={22}
+              surfaceMode={1}
+              style={StyleSheet.absoluteFill}
             />
           ) : null}
-
-          {/* Layer Filter Chips */}
-          <View style={styles.chipRow}>
+          {results.map(({ item, layer }) => (
             <Pressable
-              onPress={() => setActiveLayer(null)}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor:
-                    activeLayer === null
-                      ? '#3291FF'
-                      : isDark
-                        ? 'rgba(255,255,255,0.08)'
-                        : 'rgba(0,0,0,0.06)',
-                },
-              ]}
+              key={`${layer.value}-${item.value}`}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onAction?.(item, layer);
+                setQuery('');
+              }}
+              style={styles.resRow}
             >
-              <Text
-                style={{
-                  fontSize: 11.5,
-                  fontWeight: '600',
-                  color: activeLayer === null ? '#FFFFFF' : textColor,
-                }}
-              >
-                All
-              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: isDark ? '#F8FAFC' : '#111827' }}>
+                  {item.label}
+                </Text>
+                {item.subtitle ? (
+                  <Text style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.55)' : 'rgba(17,24,39,0.55)' }}>
+                    {item.subtitle}
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#3291FF' }}>{layer.label}</Text>
             </Pressable>
-            {layers.map((l) => {
-              const sel = activeLayer === l.value;
-              return (
-                <Pressable
-                  key={l.value}
-                  onPress={() => setActiveLayer(sel ? null : l.value)}
-                  style={[
-                    styles.filterChip,
-                    {
-                      backgroundColor: sel
-                        ? '#3291FF'
-                        : isDark
-                          ? 'rgba(255,255,255,0.08)'
-                          : 'rgba(0,0,0,0.06)',
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11.5,
-                      fontWeight: '600',
-                      color: sel ? '#FFFFFF' : textColor,
-                    }}
-                  >
-                    {l.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {matches.length === 0 ? (
-            <Text style={[styles.emptyText, { color: mutedColor }]}>No matching items</Text>
-          ) : (
-            matches.map(({ item, layer }) => (
-              <Pressable
-                key={`${layer.value}:${item.value}`}
-                onPress={() => handleSelectItem(item, layer)}
-                style={[
-                  styles.resultRow,
-                  { borderTopColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' },
-                ]}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.resultTitle, { color: textColor }]} numberOfLines={1}>
-                    {item.label}
-                  </Text>
-                  {item.subtitle ? (
-                    <Text style={[styles.resultSub, { color: mutedColor }]} numberOfLines={1}>
-                      {item.subtitle}
-                    </Text>
-                  ) : null}
-                </View>
-                <Text style={[styles.layerTag, { color: mutedColor }]}>{layer.label}</Text>
-              </Pressable>
-            ))
-          )}
-        </View>
-      </Animated.View>
+          ))}
+        </Animated.View>
+      ) : null}
     </View>
   );
 };
@@ -469,106 +302,70 @@ const styles = StyleSheet.create({
   wrap: {
     width: '100%',
   },
-  topRow: {
+  barStage: {
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  fbRow: {
+    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
   },
-  bar: {
-    flex: 1,
-    height: 44,
-    borderRadius: 22,
+  fgRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  inputBox: {
+    height: BAR_H,
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.6,
   },
-  activeChip: {
-    backgroundColor: '#3291FF',
+  input: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '500',
+    paddingVertical: 0,
+  },
+  layerChip: {
+    backgroundColor: 'rgba(50,145,255,0.20)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
   },
-  activeChipText: {
-    color: '#FFFFFF',
+  layerChipTxt: {
+    color: '#3291FF',
     fontSize: 11.5,
     fontWeight: '700',
   },
-  inputBox: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  input: {
-    fontSize: 14,
-    fontWeight: '500',
-    paddingVertical: 0,
-  },
-  completionGhost: {
+  dropsOverlay: {
     position: 'absolute',
-    left: 0,
     right: 0,
-    fontSize: 14,
-    fontWeight: '500',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  budSlot: {
-    overflow: 'visible',
+  dropHit: {
+    width: BAR_H,
+    height: BAR_H,
+    borderRadius: BAR_H / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  budBtn: {
-    width: 44,
-    height: 44,
+  resultsBox: {
+    marginTop: 8,
     borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
+    paddingVertical: 6,
   },
-  resultsOuter: {
-    overflow: 'hidden',
-  },
-  resultsCard: {
-    borderRadius: 20,
-    padding: 10,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
-  },
-  filterChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  emptyText: {
-    fontSize: 12.5,
-    textAlign: 'center',
-    paddingVertical: 12,
-  },
-  resultRow: {
+  resRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 6,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 8,
-  },
-  resultTitle: {
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  resultSub: {
-    fontSize: 11.5,
-    marginTop: 1,
-  },
-  layerTag: {
-    fontSize: 11,
-    fontWeight: '600',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
   },
 });
 

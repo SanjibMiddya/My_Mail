@@ -3,24 +3,27 @@ import {
   Pressable,
   StyleSheet,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Easing,
-  interpolate,
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
-  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
+import {
+  isLiquidGlassMetaballAvailable,
+  isLiquidGlassNativeAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import {
   DEFAULT_SURFACE,
@@ -29,14 +32,14 @@ import {
   type GlassSurface,
 } from './glass-surface';
 import type { PaletteName, WaveType } from './glass-wave-model';
-import { fireLiquidWave, firePageGatherRipple } from './waveController';
 import { GlassSwap } from './GlassSwap';
+import { fireLiquidWave } from './waveController';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
+const HAS_NATIVE = isLiquidGlassNativeAvailable();
 
-export type GlassActionState = 'idle' | 'pending' | 'success';
+export type GlassActionState = 'idle' | 'pending' | 'success' | 'error';
 
 export interface GlassActionSweep {
   from?: WaveType;
@@ -67,76 +70,45 @@ export interface GlassActionButtonProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const SIZES = {
-  sm: { h: 34, pl: 16, gap: 9, iconSize: 15, fontSize: 13 },
-  md: { h: 42, pl: 20, gap: 11, iconSize: 17, fontSize: 14 },
-  lg: { h: 50, pl: 24, gap: 13, iconSize: 19, fontSize: 15 },
+const DIMS = {
+  sm: { h: 36, px: 16, fontSize: 13.5, gap: 8 },
+  md: { h: 44, px: 20, fontSize: 14.5, gap: 9 },
+  lg: { h: 50, px: 24, fontSize: 15.5, gap: 10 },
 } as const;
 
-const DROP_SPRING_OUT = { damping: 14, stiffness: 210, mass: 0.82 } as const;
-const DROP_SPRING_IN = { damping: 18, stiffness: 260, mass: 0.76 } as const;
-
-const ArrowIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => (
-  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M4 12h14M11 5l7 7-7 7"
-      stroke={color}
-      strokeWidth={2.2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </Svg>
-);
-
-const SpinnerIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => {
-  const spin = useSharedValue(0);
+const SpinnerSvg: React.FC<{ color: string }> = ({ color }) => {
+  const rot = useSharedValue<number>(0);
   useEffect(() => {
-    spin.value = 0;
-    spin.value = withRepeat(withTiming(360, { duration: 800, easing: Easing.linear }), -1, false);
-  }, [spin]);
-
-  const anim = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${spin.value}deg` }],
-  }));
-
+    rot.value = 0;
+    rot.value = withRepeat(withTiming(360, { duration: 760, easing: Easing.linear }), -1, false);
+  }, [rot]);
+  const s = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.value}deg` }] }));
   return (
-    <Animated.View style={anim}>
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M21 12a9 9 0 1 1-6.22-8.56"
-          stroke={color}
-          strokeWidth={2.5}
-          strokeLinecap="round"
-        />
+    <Animated.View style={s}>
+      <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+        <Path d="M21 12a9 9 0 1 1-6.22-8.56" stroke={color} strokeWidth={2.5} strokeLinecap="round" />
       </Svg>
     </Animated.View>
   );
 };
 
-const CheckDrawIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => {
-  const draw = useSharedValue(26);
+const SelfDrawingCheck: React.FC<{ color: string }> = ({ color }) => {
+  const dash = useSharedValue<number>(28);
   useEffect(() => {
-    draw.value = 26;
-    draw.value = withTiming(0, {
-      duration: 420,
-      easing: Easing.bezier(0.65, 0, 0.35, 1),
-    });
-  }, [draw]);
-
-  const pathProps = useAnimatedProps(() => ({
-    strokeDashoffset: draw.value,
-  }));
-
+    dash.value = 28;
+    dash.value = withTiming(0, { duration: 380, easing: Easing.bezier(0.65, 0, 0.35, 1) });
+  }, [dash]);
+  const p = useAnimatedProps(() => ({ strokeDashoffset: dash.value }));
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
       <AnimatedPath
-        d="M4.5 12.75l6 6 9-13.5"
+        d="M5 13l4.5 4.5L19 8"
         stroke={color}
-        strokeWidth={2.6}
+        strokeWidth={2.7}
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeDasharray="26"
-        animatedProps={pathProps}
+        strokeDasharray="28"
+        animatedProps={p}
       />
     </Svg>
   );
@@ -153,7 +125,7 @@ export const GlassActionButton: React.FC<GlassActionButtonProps> = ({
   resetKey,
   icon,
   sweep = false,
-  material = 'tinted',
+  material = 'clear',
   surface,
   size = 'md',
   tint,
@@ -164,7 +136,8 @@ export const GlassActionButton: React.FC<GlassActionButtonProps> = ({
   disabled = false,
   style,
 }) => {
-  const s = SIZES[size];
+  const glassMode = useGlassStyleMode();
+  const dims = DIMS[size];
   const around = useGlassSurface(
     surface === 'clear' ? undefined : surface,
     tint === undefined ? DEFAULT_SURFACE : 'liquid'
@@ -172,15 +145,14 @@ export const GlassActionButton: React.FC<GlassActionButtonProps> = ({
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
   const [state, setState] = useState<GlassActionState>('idle');
-  const [failed, setFailed] = useState(false);
-
-  const runIdRef = useRef(0);
+  const [pillW, setPillW] = useState(176);
   const aliveRef = useRef(true);
-  const lastResetKeyRef = useRef(resetKey);
+  const runIdRef = useRef(0);
+  const firstResetRef = useRef(true);
 
-  const apartSV = useSharedValue(1);
-  const pulseSV = useSharedValue(0);
-  const pressSV = useSharedValue(0);
+  const merged = state === 'pending' || state === 'success';
+  const dropShift = useSharedValue<number>(0);
+  const scaleSV = useSharedValue<number>(1);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -190,311 +162,226 @@ export const GlassActionButton: React.FC<GlassActionButtonProps> = ({
   }, []);
 
   useEffect(() => {
-    const apart = state === 'idle';
-    apartSV.value = withSpring(apart ? 1 : 0, apart ? DROP_SPRING_OUT : DROP_SPRING_IN);
-  }, [apartSV, state]);
-
-  useEffect(() => {
-    if (state !== 'success' || !resetAfter) return;
-    const t = setTimeout(() => {
-      if (aliveRef.current) setState('idle');
-    }, resetAfter);
-    return () => clearTimeout(t);
-  }, [state, resetAfter]);
-
-  useEffect(() => {
-    if (Object.is(lastResetKeyRef.current, resetKey)) return;
-    lastResetKeyRef.current = resetKey;
+    if (firstResetRef.current) {
+      firstResetRef.current = false;
+      return;
+    }
     runIdRef.current += 1;
     setState('idle');
-    setFailed(false);
   }, [resetKey]);
 
-  const triggerSuccessPulse = useCallback(() => {
-    pulseSV.value = withSequence(
-      withSpring(1, { damping: 14, stiffness: 280 }),
-      withTiming(1, { duration: 540 }),
-      withSpring(0, { damping: 16, stiffness: 220 })
-    );
-  }, [pulseSV]);
+  useEffect(() => {
+    dropShift.value = withSpring(merged ? 1 : 0, { damping: 18, stiffness: 260, mass: 0.8 });
+    if (state === 'success') {
+      scaleSV.value = withSpring(1.045, { damping: 14, stiffness: 320 }, () => {
+        scaleSV.value = withSpring(1, { damping: 18, stiffness: 260 });
+      });
+    }
+  }, [dropShift, merged, scaleSV, state]);
+
+  useEffect(() => {
+    if (state !== 'success' || !resetAfter) return undefined;
+    const id = setTimeout(() => {
+      if (aliveRef.current) setState('idle');
+    }, resetAfter);
+    return () => clearTimeout(id);
+  }, [resetAfter, state]);
 
   const handlePress = useCallback(() => {
-    if (disabled || state !== 'idle') return;
+    if (disabled || state === 'pending' || state === 'success') return;
+    const myRun = ++runIdRef.current;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-    const id = ++runIdRef.current;
-    const isCurrent = () => aliveRef.current && id === runIdRef.current;
-
-    setFailed(false);
     setState('pending');
 
-    const sweepCfg: GlassActionSweep | null =
-      sweep === true ? {} : sweep ? sweep : null;
-    if (sweepCfg) {
-      firePageGatherRipple();
-    }
-
-    const work = new Promise<unknown>((resolve) => resolve(onAction()));
-    work.then(
-      () => {
-        if (!isCurrent()) return;
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setState('success');
-        triggerSuccessPulse();
-        if (sweepCfg) {
-          fireLiquidWave({
-            type: sweepCfg.from ?? 'center',
-            palette: sweepCfg.palette ?? 'colorful',
-          });
-          sweepCfg.change?.();
-        }
-      },
-      (err: unknown) => {
-        if (isCurrent()) {
+    Promise.resolve()
+      .then(() => onAction())
+      .then(
+        () => {
+          if (!aliveRef.current || runIdRef.current !== myRun) return;
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          setState('success');
+          if (sweep) {
+            const opts: GlassActionSweep = typeof sweep === 'object' ? sweep : {};
+            opts.change?.();
+            fireLiquidWave({ type: opts.from ?? 'center', palette: opts.palette ?? 'ocean' });
+          }
+        },
+        (err: unknown) => {
+          if (!aliveRef.current || runIdRef.current !== myRun) return;
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          setState('idle');
-          setFailed(true);
+          setState('error');
+          onActionError?.(err);
         }
-        onActionError?.(err);
-      }
-    );
-  }, [disabled, onAction, onActionError, state, sweep, triggerSuccessPulse]);
+      );
+  }, [disabled, onAction, onActionError, state, sweep]);
 
-  const label =
+  const onPillLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 60) setPillW(w);
+  }, []);
+
+  const totalW = pillW + dims.gap + dims.h;
+  const hostH = dims.h + 24;
+  const resolvedTint =
+    material === 'tinted'
+      ? tintColor ?? '#0A6CFF'
+      : isDark
+        ? '#121622'
+        : '#FFFFFF';
+  const fg = textColor ?? (material === 'tinted' ? '#FFFFFF' : isDark ? '#F8FAFC' : '#111827');
+  const activeLabel =
     state === 'pending'
-      ? (pendingLabel ?? children)
+      ? pendingLabel ?? children
       : state === 'success'
-        ? (successLabel ?? children)
-        : failed
-          ? (errorLabel ?? children)
+        ? successLabel ?? children
+        : state === 'error'
+          ? errorLabel ?? children
           : children;
 
-  const baseFill =
-    material === 'tinted'
-      ? tintColor ?? (isDark ? '#18181B' : '#111827')
-      : tintColor ?? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.72)');
-  const inkColor =
-    textColor ?? (material === 'tinted' ? '#FFFFFF' : isDark ? '#F8FAFC' : '#111827');
-  const borderCol =
-    material === 'tinted'
-      ? 'rgba(255,255,255,0.22)'
-      : isDark
-        ? 'rgba(255,255,255,0.26)'
-        : 'rgba(0,0,0,0.11)';
-
-  const rootAnimStyle = useAnimatedStyle(() => {
-    const scale = 1 + pressSV.value * 0.045 + pulseSV.value * 0.065;
-    return {
-      transform: [{ scale }],
-    };
-  });
-
-  const dropletAnimStyle = useAnimatedStyle(() => {
-    const tx = interpolate(apartSV.value, [0, 1], [-s.h * 0.88 - s.gap, 0]);
-    const sx = 1 + Math.sin(apartSV.value * Math.PI) * 0.14;
-    const sy = 1 - Math.sin(apartSV.value * Math.PI) * 0.08;
-    return {
-      transform: [{ translateX: tx }, { scaleX: sx }, { scaleY: sy }],
-    };
-  });
-
-  const bodyPadRightStyle = useAnimatedStyle(() => ({
-    width: interpolate(apartSV.value, [0, 1], [s.h * 0.92, s.pl * 0.85]),
+  const wrapScaleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scaleSV.value }],
   }));
 
-  const bridgeAnimStyle = useAnimatedStyle(() => {
-    const mid = Math.sin(Math.max(0, Math.min(1, apartSV.value)) * Math.PI);
-    return {
-      opacity: mid * 0.96,
-      transform: [{ scaleY: 0.48 + mid * 0.52 }, { scaleX: 0.85 + apartSV.value * 0.35 }],
-    };
-  });
+  const dropletGlyphStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -dropShift.value * (dims.gap + dims.h * 0.44) }],
+  }));
 
-  const radius = s.h / 2;
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
 
   return (
     <Pressable
-      disabled={disabled || state !== 'idle'}
+      disabled={disabled || state === 'pending' || state === 'success'}
       onPress={handlePress}
-      onPressIn={() => {
-        if (!disabled && state === 'idle') {
-          pressSV.value = withSpring(1, { damping: 18, stiffness: 360 });
-        }
-      }}
-      onPressOut={() => {
-        pressSV.value = withSpring(0, { damping: 18, stiffness: 360 });
-      }}
       accessibilityRole="button"
-      accessibilityState={{ disabled: disabled || state !== 'idle', busy: state === 'pending' }}
-      style={[styles.pressable, style]}
+      style={[{ opacity: disabled ? 0.45 : 1 }, style]}
     >
-      <Animated.View style={[styles.row, rootAnimStyle, { opacity: disabled ? 0.45 : 1 }]}>
-        <View
-          style={[
-            styles.pill,
-            {
-              height: s.h,
-              borderRadius: radius,
-              paddingLeft: s.pl,
-              backgroundColor: material === 'clear' && HAS_NATIVE_GLASS ? 'transparent' : baseFill,
-              borderColor: borderCol,
-              borderWidth: StyleSheet.hairlineWidth * 1.5,
-            },
-          ]}
-        >
-          {material === 'clear' && HAS_NATIVE_GLASS ? (
-            <NativeGlass
-              groupId={groupId}
-              isDark={isDark}
-              cornerRadius={radius}
-              surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-              blurRadius={10}
-              refraction={0.44}
-              chromatic={0.14}
-              edgeReflection={0.34}
-              vibrancy={1.2}
-              frost={tint ?? 0.25}
-              tintColor={baseFill}
-              style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
-            />
-          ) : (
-            <LinearGradient
-              pointerEvents="none"
-              colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0.03)', 'rgba(0,0,0,0.14)']}
-              start={{ x: 0.15, y: 0 }}
-              end={{ x: 0.85, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
-
-          <GlassSwap
-            quick
-            textStyle={{
-              fontSize: s.fontSize,
-              fontWeight: '600',
-              color: inkColor,
-              letterSpacing: -0.15,
-            }}
+      <Animated.View
+        style={[
+          styles.stage,
+          { width: totalW, height: hostH, marginVertical: -12 },
+          wrapScaleStyle,
+        ]}
+      >
+        {useMetaball ? (
+          <LiquidGlassMetaballView
+            groupId={groupId}
+            mode="droplet_merge"
+            isDark={isDark}
+            surfaceMode={material === 'tinted' ? 0 : surfaceModeToNativeInt(resolvedSurface)}
+            primaryW={pillW}
+            primaryH={dims.h}
+            primaryRadius={dims.h / 2}
+            dropletGap={dims.gap}
+            smoothK={28}
+            tintColorA={resolvedTint}
+            tintAlphaA={material === 'tinted' ? 0.86 : isDark ? 0.34 : 0.08}
+            active={merged}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.fbRow,
+              { height: dims.h, gap: merged ? 0 : dims.gap },
+            ]}
           >
-            {label}
-          </GlassSwap>
-          <Animated.View style={bodyPadRightStyle} />
-        </View>
-
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.bridge,
-            {
-              width: s.gap + 14,
-              height: s.h * 0.72,
-              marginLeft: -7,
-              marginRight: -7,
-            },
-            bridgeAnimStyle,
-          ]}
-        >
-          <Svg width="100%" height="100%" viewBox="0 0 32 32" preserveAspectRatio="none">
-            <Path
-              d="M0,2 C10,10 22,10 32,2 L32,30 C22,22 10,22 0,30 Z"
-              fill={baseFill}
-            />
-          </Svg>
-        </Animated.View>
-
-        <Animated.View
-          style={[
-            styles.droplet,
-            {
-              width: s.h,
-              height: s.h,
-              borderRadius: radius,
-              marginLeft: s.gap,
-              backgroundColor:
-                state === 'idle'
-                  ? material === 'clear' && HAS_NATIVE_GLASS
-                    ? 'transparent'
-                    : baseFill
-                  : 'transparent',
-              borderColor: state === 'idle' ? borderCol : 'transparent',
-              borderWidth: state === 'idle' ? StyleSheet.hairlineWidth * 1.5 : 0,
-            },
-            dropletAnimStyle,
-          ]}
-        >
-          {state === 'idle' && material === 'clear' && HAS_NATIVE_GLASS ? (
-            <NativeGlass
-              groupId={groupId}
-              isDark={isDark}
-              cornerRadius={radius}
-              surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-              blurRadius={10}
-              refraction={0.48}
-              chromatic={0.16}
-              edgeReflection={0.38}
-              vibrancy={1.2}
-              frost={tint ?? 0.25}
-              tintColor={baseFill}
-              style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
-            />
-          ) : state === 'idle' ? (
-            <LinearGradient
-              pointerEvents="none"
-              colors={['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.03)', 'rgba(0,0,0,0.14)']}
-              start={{ x: 0.2, y: 0 }}
-              end={{ x: 0.8, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
-
-          <View pointerEvents="none" style={styles.iconCenter}>
-            {state === 'pending' ? (
-              <SpinnerIcon size={s.iconSize} color={inkColor} />
-            ) : state === 'success' ? (
-              <CheckDrawIcon size={s.iconSize} color={inkColor} />
-            ) : (
-              icon ?? <ArrowIcon size={s.iconSize} color={inkColor} />
-            )}
+            <View
+              style={{
+                width: merged ? pillW + dims.h * 0.4 : pillW,
+                height: dims.h,
+                borderRadius: dims.h / 2,
+                overflow: 'hidden',
+                backgroundColor: HAS_NATIVE ? 'transparent' : resolvedTint,
+              }}
+            >
+              {HAS_NATIVE ? (
+                <AdaptiveNativeGlass
+                  groupId={groupId}
+                  isDark={isDark}
+                  cornerRadius={dims.h / 2}
+                  surfaceMode={material === 'tinted' ? 0 : surfaceModeToNativeInt(resolvedSurface)}
+                  tintColor={resolvedTint}
+                  tintAlpha={material === 'tinted' ? 0.86 : undefined}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </View>
+            {!merged ? (
+              <View
+                style={{
+                  width: dims.h,
+                  height: dims.h,
+                  borderRadius: dims.h / 2,
+                  backgroundColor: resolvedTint,
+                }}
+              />
+            ) : null}
           </View>
-        </Animated.View>
+        )}
+
+        {/* Foreground Label + Droplet/Spinner/Check Icon */}
+        <View style={[styles.fgRow, { height: dims.h }]}>
+          <View
+            onLayout={onPillLayout}
+            style={[styles.labelPill, { height: dims.h, paddingHorizontal: dims.px }]}
+          >
+            <GlassSwap textStyle={{ fontSize: dims.fontSize, fontWeight: '600', color: fg }}>
+              {activeLabel}
+            </GlassSwap>
+          </View>
+
+          <Animated.View
+            style={[
+              styles.dropIcon,
+              { width: dims.h, height: dims.h, marginLeft: dims.gap },
+              dropletGlyphStyle,
+            ]}
+          >
+            {state === 'pending' ? (
+              <SpinnerSvg color={fg} />
+            ) : state === 'success' ? (
+              <SelfDrawingCheck color={fg} />
+            ) : (
+              icon ?? (
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M5 12h14M13 6l6 6-6 6"
+                    stroke={fg}
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              )
+            )}
+          </Animated.View>
+        </View>
       </Animated.View>
     </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
-  pressable: {
-    alignSelf: 'flex-start',
+  stage: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
   },
-  row: {
+  fbRow: {
+    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
   },
-  pill: {
+  fgRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 12,
   },
-  bridge: {
-    zIndex: 0,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  droplet: {
+  labelPill: {
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    zIndex: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 10,
   },
-  iconCenter: {
+  dropIcon: {
     alignItems: 'center',
     justifyContent: 'center',
   },

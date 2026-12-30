@@ -7,7 +7,9 @@
       "expo.modules.liquidglass.LiquidGlassBackdropModule",
       "expo.modules.liquidglass.LiquidGlassSurfaceModule",
       "expo.modules.liquidglass.LiquidGlassMorphBridgeModule",
-      "expo.modules.liquidglass.LiquidGlassWaveModule"
+      "expo.modules.liquidglass.LiquidGlassWaveModule",
+      "expo.modules.liquidglass.LiquidGlassControlModule",
+      "expo.modules.liquidglass.LiquidGlassMetaballModule"
     ]
   }
 }

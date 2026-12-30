@@ -192,9 +192,32 @@ export function GlassTabBar<T extends string>({
     [items, onValueChange, startLoop, value]
   );
 
+  const onTapJS = useCallback(
+    (x: number) => {
+      if (barW <= 0 || items.length === 0) return;
+      const idx = Math.max(0, Math.min(items.length - 1, Math.floor((x / barW) * items.length)));
+      const target = items[idx];
+      if (!target || target.disabled) return;
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      setOverIdx(idx);
+      motionRef.current?.select(idx);
+      startLoop();
+      if (target.value !== value) {
+        onValueChange(target.value);
+      }
+    },
+    [barW, items, onValueChange, startLoop, value]
+  );
+
   const gesture = useMemo(() => {
-    return Gesture.Pan()
-      .minDistance(0)
+    const tap = Gesture.Tap()
+      .maxDistance(14)
+      .onEnd((e, ok) => {
+        if (ok) runOnJS(onTapJS)(e.x);
+      });
+
+    const pan = Gesture.Pan()
+      .minDistance(6)
       .onBegin((e) => {
         runOnJS(onPressJS)(e.x, e.y);
       })
@@ -209,7 +232,9 @@ export function GlassTabBar<T extends string>({
           runOnJS(onReleaseJS)(false);
         }
       });
-  }, [onMoveJS, onPressJS, onReleaseJS]);
+
+    return Gesture.Exclusive(tap, pan);
+  }, [onMoveJS, onPressJS, onReleaseJS, onTapJS]);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;

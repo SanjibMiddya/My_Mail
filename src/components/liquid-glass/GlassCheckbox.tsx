@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -8,23 +8,15 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-  Easing,
-  interpolate,
-  useAnimatedProps,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
-import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import {
+  isLiquidGlassControlAvailable,
+  LiquidGlassControlView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { glassTokens } from './controls/glass/tokens';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
+const HAS_NATIVE_CONTROL = isLiquidGlassControlAvailable();
 
 export interface GlassCheckboxProps {
   checked?: boolean;
@@ -42,7 +34,6 @@ export interface GlassCheckboxProps {
 }
 
 const BOX_SIZES = { sm: 20, md: 24, lg: 30 } as const;
-const CAP_RATIO = 1.24;
 
 export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
   checked = false,
@@ -54,26 +45,15 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
   shape = 'rounded',
   size = 'md',
   disabled = false,
-  swell = 1.16,
   groupId = 'mail_settings',
   style,
 }) => {
+  const mode = useGlassStyleMode();
   const tokens = isDark ? glassTokens.dark : glassTokens.light;
   const accent = color ?? tokens.accent;
   const box = BOX_SIZES[size];
-  const radius = shape === 'circle' ? box / 2 : box * 0.32;
-  const capSize = Math.round(box * CAP_RATIO);
-  const capRadius = shape === 'circle' ? capSize / 2 : Math.round(radius * CAP_RATIO);
-
-  const fillSV = useSharedValue<number>(checked ? 1 : 0);
-  const pressSV = useSharedValue<number>(0);
-
-  useEffect(() => {
-    fillSV.value = withTiming(checked ? 1 : 0, {
-      duration: 240,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
-    });
-  }, [checked, fillSV]);
+  const hostSize = box + 24;
+  const [pressed, setPressed] = useState(false);
 
   const toggle = useCallback(() => {
     if (disabled) return;
@@ -81,112 +61,65 @@ export const GlassCheckbox: React.FC<GlassCheckboxProps> = ({
     onChange?.(!checked);
   }, [checked, disabled, onChange]);
 
-  const capAnimStyle = useAnimatedStyle(() => {
-    const sc = interpolate(pressSV.value, [0, 1], [1, swell]);
-    return {
-      transform: [{ scale: sc }],
-    };
-  });
-
-  const fillStyle = useAnimatedStyle(() => ({
-    opacity: fillSV.value,
-    transform: [{ scale: 0.72 + fillSV.value * 0.28 }],
-  }));
-
-  const checkPathProps = useAnimatedProps(() => ({
-    strokeDashoffset: (1 - fillSV.value) * 90,
-  }));
+  const useNative = HAS_NATIVE_CONTROL && mode !== 'solid';
 
   return (
     <Pressable
       disabled={disabled}
       onPress={toggle}
       onPressIn={() => {
-        if (!disabled) pressSV.value = withSpring(1, { damping: 16, stiffness: 360 });
+        if (!disabled) setPressed(true);
       }}
-      onPressOut={() => {
-        pressSV.value = withSpring(0, { damping: 16, stiffness: 300 });
-      }}
+      onPressOut={() => setPressed(false)}
       accessibilityRole="checkbox"
       accessibilityState={{ checked, disabled }}
-      style={[styles.row, { opacity: disabled ? 0.42 : 1 }, style]}
+      style={[styles.row, { opacity: disabled ? 0.45 : 1 }, style]}
     >
-      <Animated.View style={[styles.boxWrap, { width: capSize, height: capSize }, capAnimStyle]}>
-        {/* Layer 1: Native AGSL Clear Glass Lens BEHIND well (refracts grid around the overhanging cap!) */}
-        {HAS_NATIVE_GLASS ? (
-          <AdaptiveNativeGlass
+      <View
+        style={[
+          styles.host,
+          { width: hostSize, height: hostSize, margin: -10 },
+        ]}
+      >
+        {useNative ? (
+          <LiquidGlassControlView
             groupId={groupId}
+            controlType="checkbox"
             isDark={isDark}
-            cornerRadius={capRadius}
-            surfaceMode={3}
-            blurRadius={0}
-            liveTrack={false}
-            style={[StyleSheet.absoluteFill, { borderRadius: capRadius }]}
-          />
-        ) : null}
-
-        {/* Layer 2: Inner Checkbox Well + Vibrant Accent Fill + Self-Drawing White Checkmark */}
-        <View
-          style={[
-            styles.well,
-            {
-              width: box,
-              height: box,
-              borderRadius: radius,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)',
-              borderColor: checked
-                ? accent
-                : isDark
-                  ? 'rgba(255,255,255,0.24)'
-                  : 'rgba(0,0,0,0.18)',
-            },
-          ]}
-        >
-          <Animated.View
-            style={[
-              StyleSheet.absoluteFill,
-              { borderRadius: radius, backgroundColor: accent },
-              fillStyle,
-            ]}
-          />
-          <Svg width={box} height={box} viewBox="0 0 100 100" fill="none">
-            <AnimatedPath
-              d="M23 52 L42 70 L79 30"
-              stroke="#FFFFFF"
-              strokeWidth={13}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeDasharray="90"
-              animatedProps={checkPathProps}
-            />
-          </Svg>
-        </View>
-
-        {/* Layer 3: Translucent Optical Glass Dome Sheen + Specular Hairline Rim ON TOP */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.capOverlay,
-            {
-              borderRadius: capRadius,
-              borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.82)',
-            },
-          ]}
-        >
-          <LinearGradient
-            colors={[
-              'rgba(255,255,255,0.38)',
-              'rgba(255,255,255,0.04)',
-              'rgba(0,0,0,0.05)',
-              'rgba(255,255,255,0.24)',
-            ]}
-            locations={[0, 0.36, 0.72, 1]}
-            start={{ x: 0.15, y: 0 }}
-            end={{ x: 0.85, y: 1 }}
+            accentColor={accent}
+            shapeCircle={shape === 'circle'}
+            trackWidth={box}
+            trackHeight={box}
+            value={checked ? 1 : 0}
+            pressed={pressed}
+            restFrost={0}
             style={StyleSheet.absoluteFill}
           />
-        </View>
-      </Animated.View>
+        ) : (
+          <View
+            style={{
+              width: box,
+              height: box,
+              borderRadius: shape === 'circle' ? box / 2 : box * 0.3,
+              backgroundColor: checked ? accent : isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {checked ? (
+              <Svg width={box * 0.72} height={box * 0.72} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M5 13l4.5 4.5L19 8"
+                  stroke="#FFFFFF"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            ) : null}
+          </View>
+        )}
+      </View>
 
       {label ? (
         <View style={styles.labelCol}>
@@ -206,25 +139,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  boxWrap: {
+  host: {
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-  },
-  well: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth * 1.4,
-    overflow: 'hidden',
-  },
-  capOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    borderWidth: 1,
-    overflow: 'hidden',
+    overflow: 'visible',
   },
   labelCol: {
     flexShrink: 1,

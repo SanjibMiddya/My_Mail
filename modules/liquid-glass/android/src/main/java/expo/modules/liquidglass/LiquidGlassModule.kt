@@ -45,11 +45,16 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.min
 
+internal interface BackdropAware {
+  fun notifyBackdropUpdated()
+}
+
 internal object LiquidGlassRegistry {
   private val backdrops = HashMap<String, WeakReference<LiquidGlassBackdropView>>()
   private val surfaces = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassSurfaceView>>>()
   private val bridges = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassMorphBridgeView>>>()
   private val waves = HashMap<String, CopyOnWriteArrayList<WeakReference<LiquidGlassWaveView>>>()
+  private val listeners = HashMap<String, CopyOnWriteArrayList<WeakReference<BackdropAware>>>()
 
   val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
   val lumaHandler: Handler by lazy {
@@ -114,10 +119,23 @@ internal object LiquidGlassRegistry {
     waves[groupId]?.removeAll { it.get() == null || it.get() === wave }
   }
 
+  @Synchronized
+  fun registerListener(groupId: String, listener: BackdropAware) {
+    val list = listeners.getOrPut(groupId) { CopyOnWriteArrayList() }
+    list.removeAll { it.get() == null || it.get() === listener }
+    list.add(WeakReference(listener))
+  }
+
+  @Synchronized
+  fun unregisterListener(groupId: String, listener: BackdropAware) {
+    listeners[groupId]?.removeAll { it.get() == null || it.get() === listener }
+  }
+
   fun notifySurfaces(groupId: String) {
     surfaces[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
     bridges[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
     waves[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
+    listeners[groupId]?.forEach { it.get()?.notifyBackdropUpdated() }
   }
 }
 
@@ -1267,7 +1285,7 @@ class LiquidGlassSurfaceModule : Module() {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
     Constant("engineVersion") {
-      6
+      7
     }
     View(LiquidGlassSurfaceView::class) {
       Events("onContrastChange")

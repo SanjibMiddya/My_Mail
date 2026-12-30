@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -9,22 +9,16 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  interpolate,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient as SvgGrad, Rect, Stop } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
-import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import { runOnJS } from 'react-native-reanimated';
+import {
+  isLiquidGlassControlAvailable,
+  LiquidGlassControlView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { glassTokens } from './controls/glass/tokens';
 import { GlassCounter } from './GlassSwap';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_NATIVE_CONTROL = isLiquidGlassControlAvailable();
 
 export interface GlassRangeSliderProps {
   value?: number;
@@ -44,10 +38,9 @@ export interface GlassRangeSliderProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const TRACK = 32;
-const LENS = { w: 245, h: 120 };
-const REST = { w: 132, h: 68 };
 const TRACK_HEIGHTS = { sm: 8, md: 12, lg: 16, xl: 22 } as const;
+const PAD_H = 30;
+const HOST_H = 54;
 
 export const GlassRangeSlider: React.FC<GlassRangeSliderProps> = ({
   value = 50,
@@ -56,225 +49,158 @@ export const GlassRangeSlider: React.FC<GlassRangeSliderProps> = ({
   max = 100,
   step = 1,
   label,
-  suffix = '',
+  suffix = '%',
   isDark = true,
   color,
   size = 'md',
   showValue = true,
   restFrost = 1,
-  lensScale = 0.85,
   groupId = 'mail_settings',
   style,
 }) => {
+  const mode = useGlassStyleMode();
   const tokens = isDark ? glassTokens.dark : glassTokens.light;
   const accent = color ?? tokens.accent;
-  const [trackW, setTrackW] = useState(260);
-
-  const unit = TRACK_HEIGHTS[size] / TRACK;
   const trackH = TRACK_HEIGHTS[size];
-  const restW = REST.w * unit;
-  const restH = REST.h * unit;
-  const lensW = LENS.w * unit * Math.max(0.57, Math.min(1, lensScale));
-  const lensH = LENS.h * unit * Math.max(0.57, Math.min(1, lensScale));
-  const areaH = Math.max(restH + 10, 34);
 
-  const fractionOf = (v: number) =>
-    max > min ? Math.max(0, Math.min(1, (v - min) / (max - min))) : 0;
+  const [hostW, setHostW] = useState(280);
+  const trackW = Math.max(80, hostW - PAD_H * 2);
 
-  const frac = useSharedValue(fractionOf(value));
-  const press = useSharedValue(0);
-  const stretch = useSharedValue(0);
-  const startFrac = useSharedValue(fractionOf(value));
-  const lastStepVal = useSharedValue(value);
+  const [isPressed, setIsPressed] = useState(false);
+  const [scrubFrac, setScrubFrac] = useState<number | null>(null);
+  const [stretch, setStretch] = useState(0);
+  const lastEmittedRef = useRef<number>(value);
 
-  useEffect(() => {
-    if (press.value < 0.05) {
-      frac.value = withSpring(fractionOf(value), { damping: 24, stiffness: 280, mass: 0.7 });
-    }
-  }, [value, min, max, frac, press]);
-
-  const emitValue = useCallback(
-    (nextVal: number, tick: boolean) => {
-      if (tick) {
-        void Haptics.selectionAsync();
-      }
-      onChange?.(nextVal);
-    },
-    [onChange]
+  const normFromValue = useCallback(
+    (v: number) => Math.max(0, Math.min(1, (v - min) / Math.max(max - min, 0.0001))),
+    [max, min]
   );
 
-  const gesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .minDistance(0)
-      .onBegin((e) => {
-        press.value = withSpring(1, { damping: 16, stiffness: 320, mass: 0.68 });
-        const tappedFrac = Math.max(0, Math.min(1, e.x / Math.max(trackW, 1)));
-        const thumbCenterX = frac.value * trackW;
-        if (Math.abs(e.x - thumbCenterX) > restW * 0.7) {
-          frac.value = withSpring(tappedFrac, { damping: 22, stiffness: 300 });
-          startFrac.value = tappedFrac;
-          const raw = min + tappedFrac * (max - min);
-          const snapped = Math.max(min, Math.min(max, Math.round((raw - min) / step) * step + min));
-          lastStepVal.value = snapped;
-          runOnJS(emitValue)(snapped, true);
-        } else {
-          startFrac.value = frac.value;
-        }
-      })
-      .onUpdate((e) => {
-        const nextF = Math.max(0, Math.min(1, startFrac.value + e.translationX / Math.max(trackW, 1)));
-        frac.value = nextF;
-        const vStretch = Math.max(-0.08, Math.min(0.08, e.velocityX * 0.000045));
-        stretch.value = vStretch;
+  const emitFraction = useCallback(
+    (f: number, haptic = false) => {
+      const clamped = Math.max(0, Math.min(1, f));
+      const raw = min + clamped * (max - min);
+      const stepped = Math.max(min, Math.min(max, Math.round(raw / step) * step));
+      if (stepped !== lastEmittedRef.current) {
+        lastEmittedRef.current = stepped;
+        if (haptic) void Haptics.selectionAsync();
+        onChange?.(stepped);
+      }
+    },
+    [max, min, onChange, step]
+  );
 
-        const raw = min + nextF * (max - min);
-        const snapped = Math.max(min, Math.min(max, Math.round((raw - min) / step) * step + min));
-        if (snapped !== lastStepVal.value) {
-          lastStepVal.value = snapped;
-          runOnJS(emitValue)(snapped, true);
-        }
-      })
-      .onFinalize(() => {
-        press.value = withSpring(0, { damping: 16, stiffness: 280 });
-        stretch.value = withTiming(0, { duration: 180 });
-      });
-    return pan;
-  }, [emitValue, frac, lastStepVal, max, min, press, restW, startFrac, step, stretch, trackW]);
+  const handleTapAtX = useCallback(
+    (x: number) => {
+      const f = Math.max(0, Math.min(1, (x - PAD_H) / Math.max(trackW, 1)));
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      emitFraction(f, false);
+    },
+    [emitFraction, trackW]
+  );
 
-  const onLayout = useCallback((e: LayoutChangeEvent) => {
-    setTrackW(Math.max(60, e.nativeEvent.layout.width));
+  const handleDragAtX = useCallback(
+    (x: number, vx: number) => {
+      const f = Math.max(0, Math.min(1, (x - PAD_H) / Math.max(trackW, 1)));
+      setScrubFrac(f);
+      setStretch(Math.max(-1, Math.min(1, vx / 1200)));
+      emitFraction(f, false);
+    },
+    [emitFraction, trackW]
+  );
+
+  const handleEnd = useCallback(() => {
+    setIsPressed(false);
+    setScrubFrac(null);
+    setStretch(0);
   }, []);
 
-  const fillStyle = useAnimatedStyle(() => ({
-    width: `${frac.value * 100}%`,
-  }));
+  const gesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .maxDistance(12)
+      .onEnd((e, ok) => {
+        if (ok) runOnJS(handleTapAtX)(e.x);
+      });
 
-  const thumbStyle = useAnimatedStyle(() => {
-    const w = interpolate(press.value, [0, 1], [restW, lensW]);
-    const h = interpolate(press.value, [0, 1], [restH, lensH]);
-    const inset = (w / 2) * (1 - 0.35 * press.value);
-    const rawCx = frac.value * trackW;
-    const cx = Math.max(inset, Math.min(trackW - inset, rawCx));
-    const absS = Math.abs(stretch.value);
-    return {
-      width: w,
-      height: h,
-      borderRadius: h / 2,
-      left: cx - w / 2,
-      top: areaH / 2 - h / 2,
-      transform: [
-        { scaleX: 1 + absS * 1.15 },
-        { scaleY: 1 - absS * 0.5 },
-      ],
-    };
-  });
+    const pan = Gesture.Pan()
+      .minDistance(3)
+      .onBegin((e) => {
+        runOnJS(setIsPressed)(true);
+        runOnJS(handleDragAtX)(e.x, 0);
+      })
+      .onUpdate((e) => {
+        runOnJS(handleDragAtX)(e.x, e.velocityX);
+      })
+      .onFinalize(() => {
+        runOnJS(handleEnd)();
+      });
 
-  const restPillStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(press.value, [0, 0.55, 1], [restFrost, restFrost * 0.2, 0]),
-  }));
+    return Gesture.Exclusive(tap, pan);
+  }, [handleDragAtX, handleEnd, handleTapAtX]);
 
-  const lensRimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(press.value, [0, 0.35, 1], [1 - restFrost, 0.78, 1]),
-  }));
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 80) setHostW(w);
+  }, []);
+
+  const displayFrac = scrubFrac !== null ? scrubFrac : normFromValue(value);
+  const useNative = HAS_NATIVE_CONTROL && mode !== 'solid';
 
   return (
     <View style={[styles.wrap, style]}>
       {label || showValue ? (
         <View style={styles.header}>
-          {label ? (
-            <Text style={[styles.label, { color: tokens.text }]}>{label}</Text>
-          ) : (
-            <View />
-          )}
+          <Text style={[styles.label, { color: tokens.text }]}>{label ?? ''}</Text>
           {showValue ? (
             <GlassCounter
-              value={value}
+              value={Math.round(min + displayFrac * (max - min))}
               suffix={suffix}
-              textStyle={{ color: tokens.textMuted, fontSize: 13, fontWeight: '600' }}
+              textStyle={{ fontSize: 13.5, fontWeight: '700', color: tokens.textMuted }}
             />
           ) : null}
         </View>
       ) : null}
 
       <GestureDetector gesture={gesture}>
-        <View onLayout={onLayout} style={[styles.trackArea, { height: areaH }]}>
-          <View
-            pointerEvents="none"
-            style={[
-              styles.track,
-              {
+        <View
+          onLayout={onLayout}
+          accessibilityRole="adjustable"
+          style={[styles.trackHost, { height: HOST_H, marginHorizontal: -PAD_H }]}
+        >
+          {useNative ? (
+            <LiquidGlassControlView
+              groupId={groupId}
+              controlType="slider"
+              isDark={isDark}
+              accentColor={accent}
+              trackWidth={trackW}
+              trackHeight={trackH}
+              value={displayFrac}
+              directScrub={scrubFrac !== null}
+              pressed={isPressed}
+              stretch={stretch}
+              restFrost={restFrost}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : (
+            <View
+              style={{
+                width: trackW,
                 height: trackH,
                 borderRadius: trackH / 2,
-                backgroundColor: tokens.track,
-              },
-            ]}
-          >
-            <Animated.View
-              style={[
-                styles.fill,
-                {
-                  borderRadius: trackH / 2,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.10)',
+                overflow: 'hidden',
+              }}
+            >
+              <View
+                style={{
+                  width: `${Math.round(displayFrac * 100)}%`,
+                  height: '100%',
                   backgroundColor: accent,
-                },
-                fillStyle,
-              ]}
-            />
-          </View>
-
-          <Animated.View pointerEvents="none" style={[styles.thumb, thumbStyle]}>
-            {HAS_NATIVE_GLASS ? (
-              <Animated.View style={[StyleSheet.absoluteFill, lensRimStyle]}>
-                <NativeGlass
-                  groupId={groupId}
-                  isDark={isDark}
-                  cornerRadius={lensH / 2}
-                  surfaceMode={3}
-                  blurRadius={2}
-                  refraction={0.65}
-                  chromatic={0.22}
-                  edgeReflection={0.56}
-                  vibrancy={1.25}
-                  frost={0.03}
-                  causticStrength={0.14}
-                  rimMirrorStrength={0.22}
-                  tintColor="rgba(255,255,255,0.06)"
-                  style={[StyleSheet.absoluteFill, { borderRadius: lensH / 2 }]}
-                />
-              </Animated.View>
-            ) : null}
-
-            <Animated.View style={[StyleSheet.absoluteFill, lensRimStyle]}>
-              <Svg width="100%" height="100%" viewBox="0 0 120 60" preserveAspectRatio="none">
-                <Defs>
-                  <SvgGrad id="slRim" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.52" />
-                    <Stop offset="0.35" stopColor="#FFFFFF" stopOpacity="0.16" />
-                    <Stop offset="0.7" stopColor="#FFFFFF" stopOpacity="0.10" />
-                    <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.34" />
-                  </SvgGrad>
-                </Defs>
-                <Rect
-                  x="1.5"
-                  y="1.5"
-                  width="117"
-                  height="57"
-                  rx="28.5"
-                  fill="rgba(255,255,255,0.08)"
-                  stroke="url(#slRim)"
-                  strokeWidth="1.2"
-                />
-              </Svg>
-            </Animated.View>
-
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                styles.restThumb,
-                { borderRadius: restH / 2 },
-                restPillStyle,
-              ]}
-            />
-          </Animated.View>
+                }}
+              />
+            </View>
+          )}
         </View>
       </GestureDetector>
     </View>
@@ -289,37 +215,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
-    paddingHorizontal: 2,
+    marginBottom: 4,
   },
   label: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
   },
-  trackArea: {
-    width: '100%',
+  trackHost: {
+    alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
-  },
-  track: {
-    width: '100%',
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-  },
-  thumb: {
-    position: 'absolute',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.24,
-    shadowRadius: 8,
-  },
-  restThumb: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(0,0,0,0.08)',
   },
 });
 

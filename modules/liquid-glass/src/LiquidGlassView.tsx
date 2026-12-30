@@ -36,6 +36,10 @@ export function isLiquidGlassV6Available(): boolean {
   return Boolean(isLiquidGlassNativeAvailable() && (nativeModule?.engineVersion ?? 0) >= 6);
 }
 
+export function isLiquidGlassV7Available(): boolean {
+  return Boolean(isLiquidGlassNativeAvailable() && (nativeModule?.engineVersion ?? 0) >= 7);
+}
+
 export interface LiquidGlassBackdropProps extends ViewProps {
   groupId?: string;
   children?: React.ReactNode;

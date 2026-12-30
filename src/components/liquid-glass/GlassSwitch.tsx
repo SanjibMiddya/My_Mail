@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,23 +8,15 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  interpolate,
-  interpolateColor,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSequence,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient as SvgGrad, Rect, Stop } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
-import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
+import { runOnJS } from 'react-native-reanimated';
+import {
+  isLiquidGlassControlAvailable,
+  LiquidGlassControlView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { glassTokens } from './controls/glass/tokens';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_NATIVE_CONTROL = isLiquidGlassControlAvailable();
 
 export interface GlassSwitchProps {
   checked?: boolean;
@@ -42,10 +34,11 @@ export interface GlassSwitchProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const TRACK = { w: 137, h: 60 };
-const KNOB = { w: 81, h: 51 };
-const PAD = (TRACK.h - KNOB.h) / 2;
-const HEIGHTS = { sm: 22, md: 28, lg: 36 } as const;
+const SIZES = {
+  sm: { w: 46, h: 24, padH: 14, padV: 12 },
+  md: { w: 56, h: 30, padH: 16, padV: 14 },
+  lg: { w: 66, h: 36, padH: 18, padV: 16 },
+} as const;
 
 export const GlassSwitch: React.FC<GlassSwitchProps> = ({
   checked = false,
@@ -57,258 +50,190 @@ export const GlassSwitch: React.FC<GlassSwitchProps> = ({
   size = 'md',
   labelSide = 'right',
   disabled = false,
-  lensScale = 1.55,
-  knobBounce = 0.3,
   groupId = 'mail_settings',
   style,
 }) => {
+  const mode = useGlassStyleMode();
   const tokens = isDark ? glassTokens.dark : glassTokens.light;
   const accent = color ?? tokens.accent;
+  const s = SIZES[size];
+  const hostW = s.w + s.padH * 2;
+  const hostH = s.h + s.padV * 2;
 
-  const unit = HEIGHTS[size] / TRACK.h;
-  const trackW = TRACK.w * unit;
-  const trackH = TRACK.h * unit;
-  const knobW = KNOB.w * unit;
-  const knobH = KNOB.h * unit;
-  const pad = PAD * unit;
-  const travel = (TRACK.w - KNOB.w - PAD * 2) * unit;
+  const [isPressed, setIsPressed] = useState(false);
+  const [scrubVal, setScrubVal] = useState<number | null>(null);
+  const [stretch, setStretch] = useState(0);
 
-  const pos = useSharedValue(checked ? 1 : 0);
-  const press = useSharedValue(0);
-  const startPos = useSharedValue(checked ? 1 : 0);
-  const movedSV = useSharedValue(0);
+  const toggle = useCallback(() => {
+    if (disabled) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onChange?.(!checked);
+  }, [checked, disabled, onChange]);
 
-  const damping = Math.max(10, 22 * (1 - knobBounce * 0.55));
-
-  useEffect(() => {
-    pos.value = withSpring(checked ? 1 : 0, { damping, stiffness: 260, mass: 0.72 });
-  }, [checked, damping, pos]);
-
-  const commit = useCallback(
-    (next: boolean) => {
+  const commitDrag = useCallback(
+    (finalFrac: number) => {
+      setIsPressed(false);
+      setScrubVal(null);
+      setStretch(0);
       if (disabled) return;
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      onChange?.(next);
+      const next = finalFrac >= 0.5;
+      if (next !== checked) {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onChange?.(next);
+      }
     },
-    [disabled, onChange]
+    [checked, disabled, onChange]
+  );
+
+  const updateDrag = useCallback(
+    (tx: number, vx: number) => {
+      const start = checked ? 1 : 0;
+      const frac = Math.max(0, Math.min(1, start + tx / Math.max(s.w - s.h, 16)));
+      setScrubVal(frac);
+      setStretch(Math.max(-1, Math.min(1, vx / 900)));
+    },
+    [checked, s.h, s.w]
   );
 
   const gesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .enabled(!disabled)
+      .maxDistance(14)
+      .onEnd((_, ok) => {
+        if (ok) runOnJS(toggle)();
+      });
+
     const pan = Gesture.Pan()
       .enabled(!disabled)
-      .minDistance(0)
+      .minDistance(6)
       .onBegin(() => {
-        movedSV.value = 0;
-        startPos.value = pos.value;
-        press.value = withSpring(1, { damping: 16, stiffness: 360, mass: 0.65 });
+        runOnJS(setIsPressed)(true);
       })
       .onUpdate((e) => {
-        if (Math.abs(e.translationX) > 3) {
-          movedSV.value = 1;
-        }
-        const nextPos = Math.max(0, Math.min(1, startPos.value + e.translationX / Math.max(travel, 1)));
-        pos.value = nextPos;
+        runOnJS(updateDrag)(e.translationX, e.velocityX);
       })
       .onEnd((e) => {
-        const flickRight = e.velocityX > 180;
-        const flickLeft = e.velocityX < -180;
-        let next: boolean;
-        if (movedSV.value === 0) {
-          next = !checked;
-          press.value = withSequence(
-            withTiming(1, { duration: 110 }),
-            withSpring(0, { damping: 16, stiffness: 280 })
-          );
-        } else if (flickRight) {
-          next = true;
-        } else if (flickLeft) {
-          next = false;
-        } else {
-          next = pos.value > 0.5;
-        }
-        pos.value = withSpring(next ? 1 : 0, { damping, stiffness: 260, mass: 0.72 });
-        if (next !== checked) {
-          runOnJS(commit)(next);
-        }
+        const start = checked ? 1 : 0;
+        const frac = Math.max(0, Math.min(1, start + e.translationX / Math.max(s.w - s.h, 16)));
+        runOnJS(commitDrag)(frac);
       })
-      .onFinalize(() => {
-        if (movedSV.value === 1) {
-          press.value = withSpring(0, { damping: 16, stiffness: 280 });
+      .onFinalize((_, ok) => {
+        if (!ok) {
+          runOnJS(setIsPressed)(false);
+          runOnJS(setScrubVal)(null);
+          runOnJS(setStretch)(0);
         }
       });
-    return pan;
-  }, [checked, commit, damping, disabled, movedSV, pos, press, startPos, travel]);
 
-  const trackAnimStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(pos.value, [0, 1], [tokens.track, accent]),
-  }));
+    return Gesture.Exclusive(tap, pan);
+  }, [checked, commitDrag, disabled, s.h, s.w, toggle, updateDrag]);
 
-  const knobWGlass = knobW * lensScale;
-  const knobHGlass = knobH * lensScale;
+  const useNative = HAS_NATIVE_CONTROL && mode !== 'solid';
+  const displayVal = scrubVal !== null ? scrubVal : checked ? 1 : 0;
 
-  const knobAnimStyle = useAnimatedStyle(() => {
-    const w = interpolate(press.value, [0, 1], [knobW, knobWGlass]);
-    const h = interpolate(press.value, [0, 1], [knobH, knobHGlass]);
-    const cx = pad + knobW / 2 + pos.value * travel;
-    const cy = trackH / 2;
-    return {
-      width: w,
-      height: h,
-      borderRadius: h / 2,
-      left: cx - w / 2,
-      top: cy - h / 2,
-    };
-  });
-
-  const restPillStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(press.value, [0, 0.55, 1], [1, 0.25, 0]),
-  }));
-
-  const glassRimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(press.value, [0, 0.35, 1], [0, 0.75, 1]),
-  }));
-
-  const control = (
+  const trackEl = (
     <GestureDetector gesture={gesture}>
       <View
         accessibilityRole="switch"
         accessibilityState={{ checked, disabled }}
         style={[
-          styles.trackWrap,
-          { width: trackW, height: trackH, opacity: disabled ? 0.42 : 1 },
+          styles.controlBox,
+          {
+            width: hostW,
+            height: hostH,
+            marginHorizontal: -s.padH + 2,
+            marginVertical: -s.padV + 4,
+          },
         ]}
       >
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            { borderRadius: trackH / 2 },
-            trackAnimStyle,
-          ]}
-        />
-
-        <Animated.View pointerEvents="none" style={[styles.knob, knobAnimStyle]}>
-          {HAS_NATIVE_GLASS ? (
-            <Animated.View style={[StyleSheet.absoluteFill, glassRimStyle]}>
-              <NativeGlass
-                groupId={groupId}
-                isDark={isDark}
-                cornerRadius={knobHGlass / 2}
-                surfaceMode={3}
-                blurRadius={2}
-                refraction={0.62}
-                chromatic={0.22}
-                edgeReflection={0.55}
-                vibrancy={1.25}
-                frost={0.04}
-                causticStrength={0.14}
-                rimMirrorStrength={0.22}
-                tintColor="rgba(255,255,255,0.06)"
-                style={[StyleSheet.absoluteFill, { borderRadius: knobHGlass / 2 }]}
-              />
-            </Animated.View>
-          ) : null}
-
-          <Animated.View style={[StyleSheet.absoluteFill, glassRimStyle]}>
-            <Svg width="100%" height="100%" viewBox="0 0 100 62" preserveAspectRatio="none">
-              <Defs>
-                <SvgGrad id="swRim" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0.52" />
-                  <Stop offset="0.35" stopColor="#FFFFFF" stopOpacity="0.18" />
-                  <Stop offset="0.72" stopColor="#FFFFFF" stopOpacity="0.12" />
-                  <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.34" />
-                </SvgGrad>
-              </Defs>
-              <Rect
-                x="1.5"
-                y="1.5"
-                width="97"
-                height="59"
-                rx="29.5"
-                fill="rgba(255,255,255,0.10)"
-                stroke="url(#swRim)"
-                strokeWidth="1.2"
-              />
-            </Svg>
-          </Animated.View>
-
-          <Animated.View
-            style={[
-              StyleSheet.absoluteFill,
-              styles.restPill,
-              { borderRadius: knobH / 2 },
-              restPillStyle,
-            ]}
+        {useNative ? (
+          <LiquidGlassControlView
+            groupId={groupId}
+            controlType="switch"
+            isDark={isDark}
+            accentColor={accent}
+            trackWidth={s.w}
+            trackHeight={s.h}
+            value={displayVal}
+            directScrub={scrubVal !== null}
+            pressed={isPressed}
+            stretch={stretch}
+            restFrost={1.0}
+            style={StyleSheet.absoluteFill}
           />
-        </Animated.View>
+        ) : (
+          <View
+            style={{
+              width: s.w,
+              height: s.h,
+              borderRadius: s.h / 2,
+              backgroundColor: checked ? accent : isDark ? '#3A3D45' : '#D1D5DB',
+              padding: 3,
+              justifyContent: 'center',
+              alignItems: checked ? 'flex-end' : 'flex-start',
+            }}
+          >
+            <View
+              style={{
+                width: s.h - 6,
+                height: s.h - 6,
+                borderRadius: (s.h - 6) / 2,
+                backgroundColor: '#FFFFFF',
+              }}
+            />
+          </View>
+        )}
       </View>
     </GestureDetector>
   );
 
-  if (!label) {
-    return <View style={[styles.inline, style]}>{control}</View>;
-  }
-
-  return (
-    <View
-      style={[
-        styles.labeledRow,
-        labelSide === 'left' ? styles.rowReverse : undefined,
-        style,
-      ]}
+  const labelEl = label ? (
+    <GestureDetector
+      gesture={Gesture.Tap()
+        .enabled(!disabled)
+        .onEnd((_, ok) => {
+          if (ok) runOnJS(toggle)();
+        })}
     >
-      {control}
       <View style={styles.labelCol}>
-        <Text style={[styles.labelText, { color: tokens.text }]}>{label}</Text>
+        <Text style={[styles.label, { color: tokens.text }]}>{label}</Text>
         {description ? (
-          <Text style={[styles.descText, { color: tokens.textMuted }]}>{description}</Text>
+          <Text style={[styles.desc, { color: tokens.textMuted }]}>{description}</Text>
         ) : null}
       </View>
+    </GestureDetector>
+  ) : null;
+
+  return (
+    <View style={[styles.row, { opacity: disabled ? 0.45 : 1 }, style]}>
+      {labelSide === 'left' && labelEl}
+      {trackEl}
+      {labelSide === 'right' && labelEl}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  inline: {
-    alignSelf: 'flex-start',
-  },
-  labeledRow: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  rowReverse: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
-    width: '100%',
+  controlBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
   },
   labelCol: {
     flexShrink: 1,
   },
-  labelText: {
-    fontSize: 14,
+  label: {
+    fontSize: 15,
     fontWeight: '600',
   },
-  descText: {
+  desc: {
     fontSize: 12,
     marginTop: 1,
-  },
-  trackWrap: {
-    position: 'relative',
-    overflow: 'visible',
-    justifyContent: 'center',
-  },
-  knob: {
-    position: 'absolute',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.22,
-    shadowRadius: 6,
-  },
-  restPill: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(0,0,0,0.08)',
   },
 });
 

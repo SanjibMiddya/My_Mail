@@ -1,34 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Dimensions,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
-import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
-import { GlassOverlayPortal } from './GlassPortal';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import {
-  DEFAULT_SURFACE,
-  surfaceModeToNativeInt,
-  useGlassSurface,
-  type GlassSurface,
-} from './glass-surface';
+  isLiquidGlassMetaballAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
+import { GlassOverlayPortal, useGlassPortal } from './GlassPortal';
+import { type GlassSurface } from './glass-surface';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
 
 export interface GlassPopoverProps {
   trigger: (props: { open: boolean; onPress: () => void }) => React.ReactNode;
@@ -48,116 +39,138 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
   title,
   description,
   children,
-  from = 'bottom',
-  width = 248,
-  surface,
+  width = 276,
   groupId = 'mail_settings',
   isDark = true,
   style,
 }) => {
-  const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
-  const surfaceMode = surfaceModeToNativeInt(surface === 'clear' ? 'clear' : around);
+  const win = useWindowDimensions();
+  const glassMode = useGlassStyleMode();
+  const portal = useGlassPortal();
 
-  const anchorRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [open, setOpen] = useState(false);
-  const [anchorRect, setAnchorRect] = useState({ x: 24, y: 200, w: 120, h: 40 });
-  const openSV = useSharedValue<number>(0);
-
-  const handleOpen = useCallback(() => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const node = anchorRef.current;
-    if (node && typeof node.measureInWindow === 'function') {
-      node.measureInWindow((x, y, w, h) => {
-        if (w > 0 && h > 0) {
-          setAnchorRect({ x, y, w, h });
-        }
-        setOpen(true);
-      });
-    } else {
-      setOpen(true);
-    }
-  }, []);
-
-  const handleClose = useCallback(() => {
-    openSV.value = withTiming(0, { duration: 150 });
-    setTimeout(() => setOpen(false), 140);
-  }, [openSV]);
+  const [mounted, setMounted] = useState(false);
+  const [active, setActive] = useState(false);
+  const [anchor, setAnchor] = useState({ x: 80, y: 280, w: 148, h: 48 });
+  const [popH, setPopH] = useState(212);
+  const trigRef = useRef<React.ComponentRef<typeof View>>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contentOp = useSharedValue<number>(0);
 
   useEffect(() => {
-    if (open) {
-      openSV.value = 0;
-      openSV.value = withSpring(1, { damping: 18, stiffness: 290, mass: 0.74 });
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const handleOpen = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
     }
-  }, [open, openSV]);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const measureAndShow = (ox: number, oy: number) => {
+      trigRef.current?.measureInWindow((x, y, w, h) => {
+        if (w > 20 && h > 16) setAnchor({ x: x - ox, y: y - oy, w, h });
+        setMounted(true);
+        requestAnimationFrame(() => {
+          setActive(true);
+          contentOp.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
+        });
+      });
+    };
+    const hostNode = portal?.hostRef.current;
+    if (hostNode && typeof hostNode.measureInWindow === 'function') {
+      hostNode.measureInWindow((hx, hy) => measureAndShow(hx, hy));
+    } else {
+      measureAndShow(0, 0);
+    }
+  }, [contentOp, portal]);
 
-  const win = Dimensions.get('window');
-  const left = Math.max(14, Math.min(win.width - width - 14, anchorRect.x + anchorRect.w / 2 - width / 2));
-  const preferTop = from === 'top' || anchorRect.y > win.height * 0.64;
-  const top = preferTop
-    ? Math.max(48, anchorRect.y - 196)
-    : Math.min(win.height - 220, anchorRect.y + anchorRect.h + 10);
+  const handleClose = useCallback(() => {
+    setActive(false);
+    contentOp.value = withTiming(0, { duration: 140, easing: Easing.in(Easing.quad) });
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => setMounted(false), 245);
+  }, [contentOp]);
 
-  const popAnimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(openSV.value, [0, 0.3, 1], [0, 0.85, 1]),
-    transform: [
-      { translateY: interpolate(openSV.value, [0, 1], [preferTop ? 12 : -12, 0]) },
-      { scale: interpolate(openSV.value, [0, 1], [0.86, 1]) },
-    ],
+  const onPopLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h > 40) setPopH(h);
+  }, []);
+
+  // Website Popover settles RIGHT AROUND the button (button in its middle!)
+  const left = Math.max(14, Math.min(win.width - width - 14, anchor.x + anchor.w * 0.5 - width * 0.5));
+  const top = Math.max(54, Math.min(win.height - popH - 28, anchor.y + anchor.h * 0.5 - popH * 0.5));
+
+  const contentAnimStyle = useAnimatedStyle(() => ({
+    opacity: contentOp.value,
+    transform: [{ scale: 0.94 + contentOp.value * 0.06 }],
   }));
 
-  const fillBg = isDark ? 'rgba(30,32,38,0.88)' : 'rgba(255,255,255,0.92)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const muted = isDark ? 'rgba(226,232,240,0.62)' : 'rgba(17,24,39,0.58)';
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
 
   return (
-    <View ref={anchorRef} collapsable={false} style={style}>
-      {trigger({ open, onPress: handleOpen })}
+    <View style={style}>
+      {/* Button hides while unfolded into popover (just like website!) */}
+      <View ref={trigRef} collapsable={false} style={{ opacity: mounted ? 0 : 1 }}>
+        {trigger({ open: mounted, onPress: handleOpen })}
+      </View>
 
-      <GlassOverlayPortal visible={open} onRequestClose={handleClose}>
-        <View style={styles.modalRoot}>
+      <GlassOverlayPortal visible={mounted} onRequestClose={handleClose}>
+        <View style={StyleSheet.absoluteFill}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
-          <Animated.View style={[styles.popWrap, { left, top, width }, popAnimStyle]}>
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-                  borderColor: isDark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.10)',
-                },
-              ]}
-            >
-              {HAS_NATIVE_GLASS ? (
-                <NativeGlass
-                  groupId={groupId}
-                  isDark={isDark}
-                  cornerRadius={24}
-                  surfaceMode={surfaceMode}
-                  blurRadius={16}
-                  refraction={0.36}
-                  chromatic={0.12}
-                  edgeReflection={0.34}
-                  frost={isDark ? 0.52 : 0.68}
-                  tintColor={fillBg}
-                  style={[StyleSheet.absoluteFill, { borderRadius: 24 }]}
-                />
-              ) : (
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={
-                    isDark
-                      ? ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.03)']
-                      : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.78)']
-                  }
-                  style={StyleSheet.absoluteFill}
-                />
-              )}
+          {/* Native 120Hz AGSL v7 Single-Body Unfold Morph (Trigger -> Popover Card!) */}
+          {useMetaball ? (
+            <LiquidGlassMetaballView
+              groupId={groupId}
+              mode="unfold_morph"
+              isDark={isDark}
+              surfaceMode={1}
+              primaryX={anchor.x}
+              primaryY={anchor.y}
+              primaryW={anchor.w}
+              primaryH={anchor.h}
+              primaryRadius={anchor.h / 2}
+              secondaryX={left}
+              secondaryY={top}
+              secondaryW={width}
+              secondaryH={popH}
+              secondaryRadius={26}
+              tintColorA={isDark ? '#151924' : '#FFFFFF'}
+              tintAlphaA={isDark ? 0.62 : 0.54}
+              active={active}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
 
-              {title ? <Text style={[styles.title, { color: ink }]}>{title}</Text> : null}
-              {description ? (
-                <Text style={[styles.desc, { color: muted }]}>{description}</Text>
-              ) : null}
-              <View style={styles.content}>{children({ close: handleClose })}</View>
+          <Animated.View
+            onLayout={onPopLayout}
+            style={[
+              styles.card,
+              {
+                left,
+                top,
+                width,
+                backgroundColor: useMetaball
+                  ? 'transparent'
+                  : isDark
+                    ? 'rgba(26,28,36,0.94)'
+                    : 'rgba(255,255,255,0.96)',
+              },
+              contentAnimStyle,
+            ]}
+          >
+            {title ? (
+              <Text style={[styles.title, { color: isDark ? '#F8FAFC' : '#111827' }]}>{title}</Text>
+            ) : null}
+            {description ? (
+              <Text style={[styles.desc, { color: isDark ? 'rgba(255,255,255,0.62)' : 'rgba(17,24,39,0.62)' }]}>
+                {description}
+              </Text>
+            ) : null}
+            <View style={{ marginTop: title || description ? 12 : 0 }}>
+              {children({ close: handleClose })}
             </View>
           </Animated.View>
         </View>
@@ -167,34 +180,20 @@ export const GlassPopover: React.FC<GlassPopoverProps> = ({
 };
 
 const styles = StyleSheet.create({
-  modalRoot: {
-    flex: 1,
-  },
-  popWrap: {
-    position: 'absolute',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.28,
-    shadowRadius: 24,
-  },
   card: {
-    borderRadius: 24,
-    padding: 14,
+    position: 'absolute',
+    borderRadius: 26,
+    padding: 18,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
   },
   title: {
-    fontSize: 14.5,
+    fontSize: 16.5,
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   desc: {
-    fontSize: 12,
-    lineHeight: 16.5,
-    marginTop: 2,
-    marginBottom: 8,
-  },
-  content: {
+    fontSize: 13,
+    lineHeight: 18,
     marginTop: 4,
   },
 });

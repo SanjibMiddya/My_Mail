@@ -1,41 +1,31 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Dimensions,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import Svg, { Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
-import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
-import { GlassOverlayPortal } from './GlassPortal';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import {
-  DEFAULT_SURFACE,
-  surfaceModeToNativeInt,
-  useGlassSurface,
-  type GlassSurface,
-} from './glass-surface';
+  isLiquidGlassMetaballAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
+import { GlassOverlayPortal, useGlassPortal } from './GlassPortal';
+import { type GlassSurface } from './glass-surface';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
 
 export type GlassMenuEntry =
-  | { type: 'separator'; key: string }
   | { type: 'label'; key: string; label: string }
+  | { type: 'separator'; key: string }
   | {
-      type?: 'item';
+      type: 'item';
       key: string;
       label: string;
       shortcut?: string;
@@ -70,225 +60,239 @@ export interface GlassMenuProps {
 export const GlassMenu: React.FC<GlassMenuProps> = ({
   trigger,
   entries,
-  width = 236,
-  surface,
+  width = 232,
   groupId = 'mail_settings',
   isDark = true,
   style,
 }) => {
-  const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
-  const surfaceMode = surfaceModeToNativeInt(surface === 'clear' ? 'clear' : around);
+  const win = useWindowDimensions();
+  const glassMode = useGlassStyleMode();
+  const portal = useGlassPortal();
 
-  const anchorRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [active, setActive] = useState(false);
   const [openSubKey, setOpenSubKey] = useState<string | null>(null);
-  const [anchorRect, setAnchorRect] = useState({ x: 24, y: 200, w: 110, h: 40 });
-  const openSV = useSharedValue<number>(0);
-
-  const handleOpen = useCallback(() => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setOpenSubKey(null);
-    const node = anchorRef.current;
-    if (node && typeof node.measureInWindow === 'function') {
-      node.measureInWindow((x, y, w, h) => {
-        if (w > 0 && h > 0) setAnchorRect({ x, y, w, h });
-        setOpen(true);
-      });
-    } else {
-      setOpen(true);
-    }
-  }, []);
-
-  const handleClose = useCallback(() => {
-    openSV.value = withTiming(0, { duration: 145 });
-    setTimeout(() => setOpen(false), 135);
-  }, [openSV]);
+  const [anchor, setAnchor] = useState({ x: 80, y: 260, w: 140, h: 48 });
+  const [menuH, setMenuH] = useState(248);
+  const trigRef = useRef<React.ComponentRef<typeof View>>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contentOp = useSharedValue<number>(0);
 
   useEffect(() => {
-    if (open) {
-      openSV.value = 0;
-      openSV.value = withSpring(1, { damping: 18, stiffness: 300, mass: 0.72 });
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const handleOpen = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
     }
-  }, [open, openSV]);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setOpenSubKey(null);
+    const measureAndShow = (ox: number, oy: number) => {
+      trigRef.current?.measureInWindow((x, y, w, h) => {
+        if (w > 20 && h > 16) setAnchor({ x: x - ox, y: y - oy, w, h });
+        setMounted(true);
+        requestAnimationFrame(() => {
+          setActive(true);
+          contentOp.value = withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) });
+        });
+      });
+    };
+    const hostNode = portal?.hostRef.current;
+    if (hostNode && typeof hostNode.measureInWindow === 'function') {
+      hostNode.measureInWindow((hx, hy) => measureAndShow(hx, hy));
+    } else {
+      measureAndShow(0, 0);
+    }
+  }, [contentOp, portal]);
 
-  const win = Dimensions.get('window');
-  const left = Math.max(12, Math.min(win.width - width - 12, anchorRect.x));
-  const preferTop = anchorRect.y > win.height * 0.58;
-  const top = preferTop
-    ? Math.max(48, anchorRect.y - 240)
-    : Math.min(win.height - 260, anchorRect.y + anchorRect.h + 8);
+  const handleClose = useCallback(() => {
+    setActive(false);
+    contentOp.value = withTiming(0, { duration: 140, easing: Easing.in(Easing.quad) });
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => setMounted(false), 245);
+  }, [contentOp]);
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(openSV.value, [0, 0.3, 1], [0, 0.86, 1]),
-    transform: [
-      { translateY: interpolate(openSV.value, [0, 1], [preferTop ? 10 : -10, 0]) },
-      { scale: interpolate(openSV.value, [0, 1], [0.84, 1]) },
-    ],
+  const onMenuLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h > 40) setMenuH(h);
+  }, []);
+
+  const openAbove = win.height - (anchor.y + anchor.h) - 24 < menuH && anchor.y > menuH + 36;
+  const left = Math.max(12, Math.min(win.width - width - 12, anchor.x + anchor.w * 0.5 - width * 0.5));
+  const top = openAbove
+    ? Math.max(48, anchor.y - menuH - 8)
+    : Math.min(win.height - menuH - 20, anchor.y + anchor.h + 8);
+
+  const contentAnimStyle = useAnimatedStyle(() => ({
+    opacity: contentOp.value,
+    transform: [{ scale: 1.04 - contentOp.value * 0.04 }],
   }));
 
-  const fillBg = isDark ? 'rgba(28,30,36,0.90)' : 'rgba(255,255,255,0.94)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const muted = isDark ? 'rgba(226,232,240,0.52)' : 'rgba(17,24,39,0.48)';
-  const sepCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)';
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
 
   return (
-    <View ref={anchorRef} collapsable={false} style={style}>
-      {trigger({ open, onPress: handleOpen })}
+    <View style={style}>
+      {/* Button transforms into the menu itself while open! */}
+      <View ref={trigRef} collapsable={false} style={{ opacity: mounted ? 0 : 1 }}>
+        {trigger({ open: mounted, onPress: handleOpen })}
+      </View>
 
-      <GlassOverlayPortal visible={open} onRequestClose={handleClose}>
-        <View style={styles.modalRoot}>
+      <GlassOverlayPortal visible={mounted} onRequestClose={handleClose}>
+        <View style={StyleSheet.absoluteFill}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
-          <Animated.View style={[styles.menuWrap, { left, top, width }, animStyle]}>
-            <View
-              style={[
-                styles.menuCard,
-                {
-                  backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-                  borderColor: isDark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.10)',
-                },
-              ]}
-            >
-              {HAS_NATIVE_GLASS ? (
-                <NativeGlass
-                  groupId={groupId}
-                  isDark={isDark}
-                  cornerRadius={22}
-                  surfaceMode={surfaceMode}
-                  blurRadius={16}
-                  refraction={0.36}
-                  chromatic={0.12}
-                  edgeReflection={0.34}
-                  frost={isDark ? 0.54 : 0.70}
-                  tintColor={fillBg}
-                  style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
-                />
-              ) : (
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={
-                    isDark
-                      ? ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.02)']
-                      : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.78)']
-                  }
-                  style={StyleSheet.absoluteFill}
-                />
-              )}
+          {/* Native 120Hz AGSL v7 Asymmetric Leading-Edge Menu Grow! */}
+          {useMetaball ? (
+            <LiquidGlassMetaballView
+              groupId={groupId}
+              mode="grow_morph"
+              isDark={isDark}
+              surfaceMode={1}
+              primaryX={anchor.x}
+              primaryY={anchor.y}
+              primaryW={anchor.w}
+              primaryH={anchor.h}
+              primaryRadius={anchor.h / 2}
+              secondaryX={left}
+              secondaryY={top}
+              secondaryW={width}
+              secondaryH={menuH}
+              secondaryRadius={24}
+              tintColorA={isDark ? '#151924' : '#FFFFFF'}
+              tintAlphaA={isDark ? 0.62 : 0.54}
+              active={active}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
 
-              {entries.map((entry) => {
-                if (entry.type === 'separator') {
-                  return <View key={entry.key} style={[styles.sep, { backgroundColor: sepCol }]} />;
-                }
-                if (entry.type === 'label') {
-                  return (
-                    <Text key={entry.key} style={[styles.groupLabel, { color: muted }]}>
-                      {entry.label}
-                    </Text>
-                  );
-                }
-                if (entry.type === 'checkbox') {
-                  return (
-                    <Pressable
-                      key={entry.key}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        entry.onToggle(!entry.checked);
-                      }}
-                      style={styles.row}
-                    >
-                      <Text style={[styles.rowText, { color: ink }]}>{entry.label}</Text>
-                      <View style={styles.checkSlot}>
-                        {entry.checked ? (
-                          <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                            <Path
-                              d="M5 13l4 4L19 7"
-                              stroke="#3291FF"
-                              strokeWidth={2.6}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </Svg>
-                        ) : null}
-                      </View>
-                    </Pressable>
-                  );
-                }
-                if (entry.type === 'submenu') {
-                  const expanded = openSubKey === entry.key;
-                  return (
-                    <View key={entry.key}>
-                      <Pressable
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          setOpenSubKey(expanded ? null : entry.key);
-                        }}
-                        style={styles.row}
-                      >
-                        <Text style={[styles.rowText, { color: ink }]}>{entry.label}</Text>
-                        <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                          <Path
-                            d={expanded ? 'M6 15l6-6 6 6' : 'M9 6l6 6-6 6'}
-                            stroke={muted}
-                            strokeWidth={2.2}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </Svg>
-                      </Pressable>
-                      {expanded ? (
-                        <View
-                          style={[
-                            styles.subWrap,
-                            {
-                              backgroundColor: isDark
-                                ? 'rgba(255,255,255,0.06)'
-                                : 'rgba(0,0,0,0.04)',
-                            },
-                          ]}
-                        >
-                          {entry.items.map((sub) => (
-                            <Pressable
-                              key={sub.key}
-                              onPress={() => {
-                                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                sub.onSelect?.();
-                                handleClose();
-                              }}
-                              style={styles.subRow}
-                            >
-                              <Text style={[styles.subText, { color: ink }]}>{sub.label}</Text>
-                            </Pressable>
-                          ))}
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                }
-
-                const textCol = entry.destructive ? '#EF4444' : ink;
+          <Animated.View
+            onLayout={onMenuLayout}
+            style={[
+              styles.menu,
+              {
+                left,
+                top,
+                width,
+                backgroundColor: useMetaball
+                  ? 'transparent'
+                  : isDark
+                    ? 'rgba(26,28,36,0.94)'
+                    : 'rgba(255,255,255,0.96)',
+              },
+              contentAnimStyle,
+            ]}
+          >
+            {entries.map((entry) => {
+              if (entry.type === 'label') {
+                return (
+                  <Text
+                    key={entry.key}
+                    style={[styles.groupLbl, { color: isDark ? 'rgba(255,255,255,0.46)' : 'rgba(17,24,39,0.48)' }]}
+                  >
+                    {entry.label}
+                  </Text>
+                );
+              }
+              if (entry.type === 'separator') {
+                return (
+                  <View
+                    key={entry.key}
+                    style={[styles.sep, { backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)' }]}
+                  />
+                );
+              }
+              if (entry.type === 'checkbox') {
                 return (
                   <Pressable
                     key={entry.key}
-                    disabled={entry.disabled}
                     onPress={() => {
-                      void Haptics.impactAsync(
-                        entry.destructive
-                          ? Haptics.ImpactFeedbackStyle.Medium
-                          : Haptics.ImpactFeedbackStyle.Light
-                      );
-                      entry.onSelect?.();
-                      handleClose();
+                      void Haptics.selectionAsync();
+                      entry.onToggle(!entry.checked);
                     }}
-                    style={[styles.row, { opacity: entry.disabled ? 0.4 : 1 }]}
+                    style={styles.row}
                   >
-                    <Text style={[styles.rowText, { color: textCol }]}>{entry.label}</Text>
-                    {entry.shortcut ? (
-                      <Text style={[styles.shortcut, { color: muted }]}>{entry.shortcut}</Text>
-                    ) : null}
+                    <Text style={{ flex: 1, fontSize: 14, fontWeight: '500', color: isDark ? '#F8FAFC' : '#111827' }}>
+                      {entry.label}
+                    </Text>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: entry.checked ? '#3291FF' : 'transparent' }}>
+                      ✓
+                    </Text>
                   </Pressable>
                 );
-              })}
-            </View>
+              }
+              if (entry.type === 'submenu') {
+                const subOpen = openSubKey === entry.key;
+                return (
+                  <View key={entry.key}>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setOpenSubKey(subOpen ? null : entry.key);
+                      }}
+                      style={styles.row}
+                    >
+                      <Text style={{ flex: 1, fontSize: 14, fontWeight: '500', color: isDark ? '#F8FAFC' : '#111827' }}>
+                        {entry.label}
+                      </Text>
+                      <Text style={{ color: isDark ? '#94A3B8' : '#64748B', fontSize: 13 }}>
+                        {subOpen ? '▾' : '▸'}
+                      </Text>
+                    </Pressable>
+                    {subOpen ? (
+                      <View style={styles.subBox}>
+                        {entry.items.map((sub) => (
+                          <Pressable
+                            key={sub.key}
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              handleClose();
+                              sub.onSelect?.();
+                            }}
+                            style={styles.subRow}
+                          >
+                            <Text style={{ fontSize: 13.5, color: isDark ? '#E2E8F0' : '#1E293B' }}>
+                              {sub.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              }
+              return (
+                <Pressable
+                  key={entry.key}
+                  disabled={entry.disabled}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    handleClose();
+                    entry.onSelect?.();
+                  }}
+                  style={[styles.row, entry.disabled && { opacity: 0.4 }]}
+                >
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 14,
+                      fontWeight: '500',
+                      color: entry.destructive ? '#EF4444' : isDark ? '#F8FAFC' : '#111827',
+                    }}
+                  >
+                    {entry.label}
+                  </Text>
+                  {entry.shortcut ? (
+                    <Text style={{ fontSize: 12, color: isDark ? 'rgba(255,255,255,0.42)' : 'rgba(17,24,39,0.44)' }}>
+                      {entry.shortcut}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
           </Animated.View>
         </View>
       </GlassOverlayPortal>
@@ -297,69 +301,41 @@ export const GlassMenu: React.FC<GlassMenuProps> = ({
 };
 
 const styles = StyleSheet.create({
-  modalRoot: {
-    flex: 1,
-  },
-  menuWrap: {
+  menu: {
     position: 'absolute',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.28,
-    shadowRadius: 22,
-  },
-  menuCard: {
-    borderRadius: 22,
+    borderRadius: 24,
     padding: 6,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
   },
-  groupLabel: {
-    fontSize: 11,
+  groupLbl: {
+    fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 0.4,
+    letterSpacing: 0.6,
     paddingHorizontal: 12,
     paddingTop: 6,
     paddingBottom: 3,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-  },
-  rowText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  shortcut: {
-    fontSize: 11.5,
-    fontWeight: '600',
-  },
-  checkSlot: {
-    width: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   sep: {
     height: StyleSheet.hairlineWidth,
     marginVertical: 4,
-    marginHorizontal: 10,
+    marginHorizontal: 8,
   },
-  subWrap: {
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: 14,
-    marginHorizontal: 6,
-    marginBottom: 4,
-    paddingVertical: 2,
+    gap: 8,
+  },
+  subBox: {
+    paddingLeft: 14,
+    paddingBottom: 4,
   },
   subRow: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-  },
-  subText: {
-    fontSize: 13,
-    fontWeight: '500',
+    borderRadius: 10,
   },
 });
 

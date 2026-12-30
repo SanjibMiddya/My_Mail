@@ -16,6 +16,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import {
   isLiquidGlassNativeAvailable,
+  isLiquidGlassControlAvailable,
+  isLiquidGlassMetaballAvailable,
   isLiquidGlassV4Available,
   isLiquidGlassWaveAvailable,
   LiquidGlassBackdrop,
@@ -1164,9 +1166,11 @@ export const LiquidGlassLabModal: React.FC<LiquidGlassLabModalProps> = ({
   };
 
   const nativeStatus = isLiquidGlassNativeAvailable()
-    ? isLiquidGlassV4Available()
-      ? 'AGSL v6'
-      : 'AGSL'
+    ? isLiquidGlassControlAvailable() && isLiquidGlassMetaballAvailable()
+      ? 'AGSL v7'
+      : isLiquidGlassV4Available()
+        ? 'AGSL v6'
+        : 'AGSL'
     : 'FALLBACK';
 
   return (

@@ -1,27 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
+import {
+  isLiquidGlassMetaballAvailable,
+  isLiquidGlassNativeAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
-import { GlassOverlayPortal } from './GlassPortal';
+import { GlassOverlayPortal, useGlassPortal } from './GlassPortal';
 import {
   DEFAULT_SURFACE,
   surfaceModeToNativeInt,
@@ -29,8 +28,8 @@ import {
   type GlassSurface,
 } from './glass-surface';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
+const HAS_NATIVE = isLiquidGlassNativeAvailable();
 
 export interface GlassSelectOption {
   value: string;
@@ -55,7 +54,7 @@ export interface GlassSelectProps {
 
 export const GlassSelect: React.FC<GlassSelectProps> = ({
   label,
-  placeholder = 'Select an option',
+  placeholder = 'Select…',
   options,
   value,
   onValueChange,
@@ -66,19 +65,61 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
   isDark = true,
   style,
 }) => {
+  const win = useWindowDimensions();
+  const glassMode = useGlassStyleMode();
+  const portal = useGlassPortal();
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
-  const surfaceMode = surfaceModeToNativeInt(surface === 'clear' ? 'clear' : around);
+  const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
-  const triggerRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [active, setActive] = useState(false);
   const [query, setQuery] = useState('');
-  const [anchor, setAnchor] = useState({ x: 18, y: 200, w: 260, h: 42 });
-  const openSV = useSharedValue<number>(0);
+  const [anchor, setAnchor] = useState({ x: 32, y: 260, w: 260, h: 48 });
+  const trigRef = useRef<React.ComponentRef<typeof View>>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contentOp = useSharedValue<number>(0);
 
-  const selectedOption = useMemo(
-    () => options.find((o) => o.value === value) ?? null,
-    [options, value]
-  );
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const handleOpen = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setQuery('');
+    const measureAndShow = (ox: number, oy: number) => {
+      trigRef.current?.measureInWindow((x, y, w, h) => {
+        if (w > 20 && h > 16) {
+          setAnchor({ x: x - ox, y: y - oy, w, h });
+        }
+        setMounted(true);
+        requestAnimationFrame(() => {
+          setActive(true);
+          contentOp.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
+        });
+      });
+    };
+    const hostNode = portal?.hostRef.current;
+    if (hostNode && typeof hostNode.measureInWindow === 'function') {
+      hostNode.measureInWindow((hx, hy) => measureAndShow(hx, hy));
+    } else {
+      measureAndShow(0, 0);
+    }
+  }, [contentOp, portal]);
+
+  const handleClose = useCallback(() => {
+    setActive(false);
+    contentOp.value = withTiming(0, { duration: 150, easing: Easing.in(Easing.quad) });
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      setMounted(false);
+    }, 265);
+  }, [contentOp]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -90,106 +131,74 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
     );
   }, [options, query]);
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, GlassSelectOption[]>();
-    for (const opt of filtered) {
-      const g = opt.group ?? '';
-      const arr = map.get(g) ?? [];
-      arr.push(opt);
-      map.set(g, arr);
-    }
-    return Array.from(map.entries());
-  }, [filtered]);
-
-  const handleOpen = useCallback(() => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setQuery('');
-    const node = triggerRef.current;
-    if (node && typeof node.measureInWindow === 'function') {
-      node.measureInWindow((x, y, w, h) => {
-        if (w > 0 && h > 0) setAnchor({ x, y, w, h });
-        setOpen(true);
-      });
-    } else {
-      setOpen(true);
-    }
-  }, []);
-
-  const handleClose = useCallback(() => {
-    openSV.value = withTiming(0, { duration: 145 });
-    setTimeout(() => setOpen(false), 135);
-  }, [openSV]);
-
-  useEffect(() => {
-    if (open) {
-      openSV.value = 0;
-      openSV.value = withSpring(1, { damping: 18, stiffness: 280, mass: 0.74 });
-    }
-  }, [open, openSV]);
-
-  const win = Dimensions.get('window');
-  const popW = Math.max(anchor.w, 236);
-  const left = Math.max(12, Math.min(win.width - popW - 12, anchor.x));
-  const estMenuH = searchPlaceholder ? 268 : 216;
+  const selectedLabel = options.find((o) => o.value === value)?.label;
+  const menuW = Math.max(anchor.w, 220);
+  const menuH = Math.min(264, Math.max(132, filtered.length * 44 + (searchPlaceholder ? 54 : 18)));
   const spaceBelow = win.height - (anchor.y + anchor.h) - 24;
-  const preferTop = spaceBelow < estMenuH && anchor.y > estMenuH + 36;
-  const top = preferTop
-    ? Math.max(48, anchor.y - estMenuH - 10)
-    : Math.min(win.height - estMenuH - 20, anchor.y + anchor.h + 10);
+  const openAbove = spaceBelow < menuH && anchor.y > menuH + 36;
+  const menuLeft = Math.max(12, Math.min(win.width - menuW - 12, anchor.x));
+  const menuTop = openAbove
+    ? Math.max(48, anchor.y - menuH - 12)
+    : Math.min(win.height - menuH - 20, anchor.y + anchor.h + 12);
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(openSV.value, [0, 0.3, 1], [0, 0.88, 1]),
-    transform: [
-      { translateY: interpolate(openSV.value, [0, 1], [preferTop ? 12 : -12, 0]) },
-      { scale: interpolate(openSV.value, [0, 1], [0.90, 1]) },
-    ],
+  const contentAnimStyle = useAnimatedStyle(() => ({
+    opacity: contentOp.value,
+    transform: [{ translateY: (1 - contentOp.value) * (openAbove ? 8 : -8) }],
   }));
 
-  const fillBg = isDark ? 'rgba(30,32,38,0.88)' : 'rgba(255,255,255,0.94)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const muted = isDark ? 'rgba(226,232,240,0.52)' : 'rgba(17,24,39,0.48)';
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
 
   return (
     <View style={[styles.wrap, style]}>
-      {label ? <Text style={[styles.fieldLabel, { color: muted }]}>{label}</Text> : null}
+      {label ? (
+        <Text style={[styles.fieldLabel, { color: isDark ? '#E2E8F0' : '#334155' }]}>
+          {label}
+        </Text>
+      ) : null}
 
-      <View ref={triggerRef} collapsable={false}>
+      <View ref={trigRef} collapsable={false}>
         <Pressable
           onPress={handleOpen}
+          accessibilityRole="button"
           style={[
             styles.trigger,
             {
-              backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-              borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.11)',
+              opacity: active && useMetaball ? 0.01 : 1,
+              borderColor: isDark ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.09)',
+              backgroundColor: HAS_NATIVE ? 'transparent' : isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.85)',
             },
           ]}
         >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
+          {HAS_NATIVE ? (
+            <AdaptiveNativeGlass
               groupId={groupId}
               isDark={isDark}
-              cornerRadius={21}
-              surfaceMode={surfaceMode}
-              blurRadius={12}
-              refraction={0.36}
-              frost={isDark ? 0.38 : 0.50}
-              tintColor={fillBg}
-              style={[StyleSheet.absoluteFill, { borderRadius: 21 }]}
+              cornerRadius={24}
+              surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+              style={StyleSheet.absoluteFill}
             />
           ) : null}
           <Text
             numberOfLines={1}
             style={[
-              styles.triggerValue,
-              { color: selectedOption ? ink : muted },
+              styles.triggerTxt,
+              {
+                color: selectedLabel
+                  ? isDark
+                    ? '#F8FAFC'
+                    : '#111827'
+                  : isDark
+                    ? 'rgba(255,255,255,0.48)'
+                    : 'rgba(17,24,39,0.48)',
+              },
             ]}
           >
-            {selectedOption ? selectedOption.label : placeholder}
+            {selectedLabel ?? placeholder}
           </Text>
           <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
             <Path
-              d="M7 10l5 5 5-5"
-              stroke={muted}
+              d="M6 9l6 6 6-6"
+              stroke={isDark ? '#CBD5E1' : '#475569'}
               strokeWidth={2.2}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -198,117 +207,139 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
         </Pressable>
       </View>
 
-      <GlassOverlayPortal visible={open} onRequestClose={handleClose}>
-        <View style={styles.modalRoot}>
+      <GlassOverlayPortal visible={mounted} onRequestClose={handleClose}>
+        <View style={StyleSheet.absoluteFill}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
-          <Animated.View style={[styles.popWrap, { left, top, width: popW }, animStyle]}>
-            <View
+          {/* Native 120Hz AGSL v7 Stretching & Snapping Liquid Neck! */}
+          {useMetaball ? (
+            <LiquidGlassMetaballView
+              groupId={groupId}
+              mode="neck_stretch"
+              isDark={isDark}
+              surfaceMode={1}
+              primaryX={anchor.x}
+              primaryY={anchor.y}
+              primaryW={anchor.w}
+              primaryH={anchor.h}
+              primaryRadius={anchor.h / 2}
+              secondaryX={menuLeft}
+              secondaryY={menuTop}
+              secondaryW={menuW}
+              secondaryH={menuH}
+              secondaryRadius={24}
+              smoothK={34}
+              tintColorA={isDark ? '#141824' : '#FFFFFF'}
+              tintAlphaA={isDark ? 0.56 : 0.46}
+              tintColorB={isDark ? '#161A26' : '#FFFFFF'}
+              tintAlphaB={isDark ? 0.62 : 0.54}
+              active={active}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+
+          {/* Trigger label overlay while metaball draws the fused trigger */}
+          {useMetaball ? (
+            <Pressable
+              onPress={handleClose}
               style={[
-                styles.card,
-                {
-                  backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-                  borderColor: isDark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.10)',
-                },
+                styles.floatingTriggerHit,
+                { left: anchor.x, top: anchor.y, width: anchor.w, height: anchor.h },
               ]}
             >
-              {HAS_NATIVE_GLASS ? (
-                <NativeGlass
-                  groupId={groupId}
-                  isDark={isDark}
-                  cornerRadius={22}
-                  surfaceMode={surfaceMode}
-                  blurRadius={16}
-                  refraction={0.34}
-                  chromatic={0.10}
-                  edgeReflection={0.32}
-                  frost={isDark ? 0.56 : 0.72}
-                  tintColor={fillBg}
-                  style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
-                />
-              ) : null}
+              <Text
+                numberOfLines={1}
+                style={[styles.triggerTxt, { color: isDark ? '#F8FAFC' : '#111827' }]}
+              >
+                {selectedLabel ?? placeholder}
+              </Text>
+            </Pressable>
+          ) : null}
 
-              {searchPlaceholder ? (
-                <View
-                  style={[
-                    styles.searchBox,
-                    {
-                      backgroundColor: isDark
-                        ? 'rgba(255,255,255,0.08)'
-                        : 'rgba(0,0,0,0.05)',
-                    },
-                  ]}
-                >
-                  <TextInput
-                    value={query}
-                    onChangeText={setQuery}
-                    placeholder={searchPlaceholder}
-                    placeholderTextColor={muted}
-                    style={[styles.searchInput, { color: ink }]}
-                  />
-                </View>
-              ) : null}
+          {/* List Content */}
+          <Animated.View
+            style={[
+              styles.menuBox,
+              {
+                left: menuLeft,
+                top: menuTop,
+                width: menuW,
+                height: menuH,
+                backgroundColor: useMetaball
+                  ? 'transparent'
+                  : isDark
+                    ? 'rgba(26,28,36,0.94)'
+                    : 'rgba(255,255,255,0.96)',
+              },
+              contentAnimStyle,
+            ]}
+          >
+            {searchPlaceholder ? (
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder={searchPlaceholder}
+                placeholderTextColor={isDark ? 'rgba(255,255,255,0.44)' : 'rgba(17,24,39,0.44)'}
+                style={[
+                  styles.searchInput,
+                  {
+                    color: isDark ? '#F8FAFC' : '#111827',
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
+                  },
+                ]}
+              />
+            ) : null}
 
-              <ScrollView style={styles.listScroll} keyboardShouldPersistTaps="handled">
-                {grouped.length === 0 ? (
-                  <Text style={[styles.empty, { color: muted }]}>{emptyText}</Text>
-                ) : (
-                  grouped.map(([groupName, groupOpts]) => (
-                    <View key={groupName || '__root'}>
-                      {groupName ? (
-                        <Text style={[styles.groupTitle, { color: muted }]}>{groupName}</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 6 }}>
+              {filtered.length === 0 ? (
+                <Text style={styles.emptyTxt}>{emptyText}</Text>
+              ) : (
+                filtered.map((opt, idx) => {
+                  const prevGroup = idx > 0 ? filtered[idx - 1]?.group : undefined;
+                  const showHeading = Boolean(opt.group && opt.group !== prevGroup);
+                  const isSel = opt.value === value;
+                  return (
+                    <React.Fragment key={opt.value}>
+                      {showHeading ? (
+                        <Text
+                          style={[
+                            styles.groupHead,
+                            { color: isDark ? 'rgba(255,255,255,0.46)' : 'rgba(17,24,39,0.48)' },
+                          ]}
+                        >
+                          {opt.group}
+                        </Text>
                       ) : null}
-                      {groupOpts.map((opt) => {
-                        const sel = opt.value === value;
-                        return (
-                          <Pressable
-                            key={opt.value}
-                            disabled={opt.disabled}
-                            onPress={() => {
-                              void Haptics.selectionAsync();
-                              onValueChange(opt.value);
-                              handleClose();
-                            }}
-                            style={[
-                              styles.optRow,
-                              sel && {
-                                backgroundColor: isDark
-                                  ? 'rgba(50,145,255,0.18)'
-                                  : 'rgba(50,145,255,0.12)',
-                              },
-                              { opacity: opt.disabled ? 0.4 : 1 },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.optText,
-                                {
-                                  color: sel ? '#3291FF' : ink,
-                                  fontWeight: sel ? '700' : '500',
-                                },
-                              ]}
-                            >
-                              {opt.label}
-                            </Text>
-                            {sel ? (
-                              <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
-                                <Path
-                                  d="M5 13l4 4L19 7"
-                                  stroke="#3291FF"
-                                  strokeWidth={2.6}
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                />
-                              </Svg>
-                            ) : null}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ))
-                )}
-              </ScrollView>
-            </View>
+                      <Pressable
+                        disabled={opt.disabled}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          onValueChange(opt.value);
+                          handleClose();
+                        }}
+                        style={[
+                          styles.optRow,
+                          isSel && { backgroundColor: isDark ? 'rgba(50,145,255,0.22)' : 'rgba(50,145,255,0.12)' },
+                          opt.disabled && { opacity: 0.4 },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            flex: 1,
+                            fontSize: 14,
+                            fontWeight: isSel ? '700' : '500',
+                            color: isSel ? '#3291FF' : isDark ? '#F8FAFC' : '#111827',
+                          }}
+                        >
+                          {opt.label}
+                        </Text>
+                        {isSel ? <Text style={{ color: '#3291FF', fontWeight: '800' }}>✓</Text> : null}
+                      </Pressable>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </ScrollView>
           </Animated.View>
         </View>
       </GlassOverlayPortal>
@@ -321,79 +352,66 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   fieldLabel: {
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: '600',
     marginBottom: 6,
-    marginLeft: 4,
+    marginLeft: 6,
   },
   trigger: {
-    height: 42,
-    borderRadius: 21,
-    paddingHorizontal: 15,
+    height: 48,
+    borderRadius: 24,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
   },
-  triggerValue: {
-    fontSize: 14,
+  floatingTriggerHit: {
+    position: 'absolute',
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  triggerTxt: {
+    fontSize: 15,
     fontWeight: '600',
     flex: 1,
-    marginRight: 8,
   },
-  modalRoot: {
-    flex: 1,
-  },
-  popWrap: {
+  menuBox: {
     position: 'absolute',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.28,
-    shadowRadius: 24,
-  },
-  card: {
-    borderRadius: 22,
-    padding: 8,
+    borderRadius: 24,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-  },
-  searchBox: {
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    marginBottom: 6,
   },
   searchInput: {
+    margin: 8,
+    marginBottom: 4,
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: 12,
     fontSize: 13.5,
-    paddingVertical: 0,
   },
-  listScroll: {
-    maxHeight: 220,
-  },
-  groupTitle: {
-    fontSize: 11,
+  groupHead: {
+    fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
     paddingHorizontal: 10,
-    paddingTop: 6,
-    paddingBottom: 3,
+    paddingTop: 8,
+    paddingBottom: 4,
   },
   optRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
   },
-  optText: {
-    fontSize: 13.5,
-  },
-  empty: {
-    fontSize: 13,
+  emptyTxt: {
     textAlign: 'center',
-    paddingVertical: 14,
+    paddingVertical: 20,
+    color: '#94A3B8',
+    fontSize: 13,
   },
 });
 

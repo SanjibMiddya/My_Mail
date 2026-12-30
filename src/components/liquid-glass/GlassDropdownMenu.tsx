@@ -1,25 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Dimensions,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Animated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
+import {
+  isLiquidGlassMetaballAvailable,
+  isLiquidGlassNativeAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
-import { GlassOverlayPortal } from './GlassPortal';
+import { GlassOverlayPortal, useGlassPortal } from './GlassPortal';
 import {
   DEFAULT_SURFACE,
   surfaceModeToNativeInt,
@@ -27,13 +26,14 @@ import {
   type GlassSurface,
 } from './glass-surface';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
+const HAS_NATIVE = isLiquidGlassNativeAvailable();
 
 export interface GlassDropdownItem {
   key: string;
   label: string;
   destructive?: boolean;
+  disabled?: boolean;
   separatorBefore?: boolean;
   onSelect?: () => void;
 }
@@ -57,171 +57,200 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
   isDark = true,
   style,
 }) => {
+  const win = useWindowDimensions();
+  const glassMode = useGlassStyleMode();
+  const portal = useGlassPortal();
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
-  const surfaceMode = surfaceModeToNativeInt(surface === 'clear' ? 'clear' : around);
+  const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
-  const triggerRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState({ x: 20, y: 180, w: 112, h: 38 });
-  const openSV = useSharedValue<number>(0);
-
-  const handleOpen = useCallback(() => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const node = triggerRef.current;
-    if (node && typeof node.measureInWindow === 'function') {
-      node.measureInWindow((x, y, w, h) => {
-        if (w > 0 && h > 0) setAnchor({ x, y, w, h });
-        setOpen(true);
-      });
-    } else {
-      setOpen(true);
-    }
-  }, []);
-
-  const handleClose = useCallback(() => {
-    openSV.value = withTiming(0, { duration: 150 });
-    setTimeout(() => setOpen(false), 140);
-  }, [openSV]);
+  const [mounted, setMounted] = useState(false);
+  const [active, setActive] = useState(false);
+  const [anchor, setAnchor] = useState({ x: 80, y: 260, w: 132, h: 46 });
+  const trigRef = useRef<React.ComponentRef<typeof View>>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contentOp = useSharedValue<number>(0);
 
   useEffect(() => {
-    if (open) {
-      openSV.value = 0;
-      openSV.value = withSpring(1, { damping: 16, stiffness: 270, mass: 0.78 });
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const handleOpen = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
     }
-  }, [open, openSV]);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const measureAndShow = (ox: number, oy: number) => {
+      trigRef.current?.measureInWindow((x, y, w, h) => {
+        if (w > 20 && h > 16) setAnchor({ x: x - ox, y: y - oy, w, h });
+        setMounted(true);
+        requestAnimationFrame(() => {
+          setActive(true);
+          contentOp.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
+        });
+      });
+    };
+    const hostNode = portal?.hostRef.current;
+    if (hostNode && typeof hostNode.measureInWindow === 'function') {
+      hostNode.measureInWindow((hx, hy) => measureAndShow(hx, hy));
+    } else {
+      measureAndShow(0, 0);
+    }
+  }, [contentOp, portal]);
 
-  const win = Dimensions.get('window');
-  const left = Math.max(12, Math.min(win.width - width - 12, anchor.x));
-  const top = Math.min(win.height - 230, anchor.y + anchor.h + 8);
-  const neckLeft = Math.max(18, Math.min(width - 44, anchor.x + anchor.w / 2 - left - 16));
+  const handleClose = useCallback(() => {
+    setActive(false);
+    contentOp.value = withTiming(0, { duration: 150, easing: Easing.in(Easing.quad) });
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => setMounted(false), 265);
+  }, [contentOp]);
 
-  const listAnimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(openSV.value, [0, 0.25, 1], [0, 0.85, 1]),
-    transform: [
-      { translateY: interpolate(openSV.value, [0, 1], [-14, 0]) },
-      { scaleY: interpolate(openSV.value, [0, 1], [0.76, 1]) },
-      { scaleX: interpolate(openSV.value, [0, 1], [0.92, 1]) },
-    ],
+  const estH = items.length * 42 + 16;
+  const openAbove = win.height - (anchor.y + anchor.h) - 24 < estH && anchor.y > estH + 36;
+  const menuLeft = Math.max(12, Math.min(win.width - width - 12, anchor.x + anchor.w * 0.5 - width * 0.5));
+  const menuTop = openAbove
+    ? Math.max(48, anchor.y - estH - 12)
+    : Math.min(win.height - estH - 20, anchor.y + anchor.h + 12);
+
+  const contentAnimStyle = useAnimatedStyle(() => ({
+    opacity: contentOp.value,
+    transform: [{ translateY: (1 - contentOp.value) * (openAbove ? 8 : -8) }],
   }));
 
-  const neckAnimStyle = useAnimatedStyle(() => {
-    const mid = Math.sin(Math.max(0, Math.min(1, openSV.value)) * Math.PI);
-    return {
-      opacity: mid * 0.92,
-      transform: [{ scaleX: 0.65 + mid * 0.45 }],
-    };
-  });
-
-  const fillBg = isDark ? 'rgba(30,32,38,0.88)' : 'rgba(255,255,255,0.92)';
-  const ink = isDark ? '#F8FAFC' : '#111827';
-  const sepCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)';
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
 
   return (
-    <View ref={triggerRef} collapsable={false} style={style}>
-      <Pressable
-        onPress={handleOpen}
-        style={[
-          styles.trigger,
-          {
-            backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-            borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.10)',
-          },
-        ]}
-      >
-        {HAS_NATIVE_GLASS ? (
-          <NativeGlass
-            groupId={groupId}
-            isDark={isDark}
-            cornerRadius={19}
-            surfaceMode={surfaceMode}
-            blurRadius={12}
-            refraction={0.40}
-            frost={isDark ? 0.36 : 0.48}
-            tintColor={fillBg}
-            style={[StyleSheet.absoluteFill, { borderRadius: 19 }]}
-          />
-        ) : null}
-        <Text style={[styles.triggerText, { color: ink }]}>{label}</Text>
-        <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M6 9l6 6 6-6"
-            stroke={ink}
-            strokeWidth={2.2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </Svg>
-      </Pressable>
+    <View style={style}>
+      <View ref={trigRef} collapsable={false}>
+        <Pressable
+          onPress={handleOpen}
+          accessibilityRole="button"
+          style={[
+            styles.trigger,
+            {
+              opacity: active && useMetaball ? 0.01 : 1,
+              borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.09)',
+              backgroundColor: HAS_NATIVE ? 'transparent' : isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.88)',
+            },
+          ]}
+        >
+          {HAS_NATIVE ? (
+            <AdaptiveNativeGlass
+              groupId={groupId}
+              isDark={isDark}
+              cornerRadius={23}
+              surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          <Text style={{ fontSize: 15, fontWeight: '600', color: isDark ? '#F8FAFC' : '#111827' }}>
+            {label}
+          </Text>
+          <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M6 9l6 6 6-6"
+              stroke={isDark ? '#CBD5E1' : '#475569'}
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </Pressable>
+      </View>
 
-      <GlassOverlayPortal visible={open} onRequestClose={handleClose}>
-        <View style={styles.modalRoot}>
+      <GlassOverlayPortal visible={mounted} onRequestClose={handleClose}>
+        <View style={StyleSheet.absoluteFill}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
-          {/* Gooey liquid neck connecting trigger & dropdown mid-morph */}
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.neck, { left: left + neckLeft, top: top - 11 }, neckAnimStyle]}
-          >
-            <Svg width={32} height={14} viewBox="0 0 32 14" preserveAspectRatio="none">
-              <Path d="M2,0 C10,5 22,5 30,0 L26,14 C20,10 12,10 6,14 Z" fill={fillBg} />
-            </Svg>
-          </Animated.View>
+          {useMetaball ? (
+            <LiquidGlassMetaballView
+              groupId={groupId}
+              mode="neck_stretch"
+              isDark={isDark}
+              surfaceMode={1}
+              primaryX={anchor.x}
+              primaryY={anchor.y}
+              primaryW={anchor.w}
+              primaryH={anchor.h}
+              primaryRadius={anchor.h / 2}
+              secondaryX={menuLeft}
+              secondaryY={menuTop}
+              secondaryW={width}
+              secondaryH={estH}
+              secondaryRadius={24}
+              smoothK={34}
+              tintColorA={isDark ? '#141824' : '#FFFFFF'}
+              tintAlphaA={isDark ? 0.54 : 0.44}
+              tintColorB={isDark ? '#161A26' : '#FFFFFF'}
+              tintAlphaB={isDark ? 0.62 : 0.54}
+              active={active}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
 
-          <Animated.View style={[styles.listWrap, { left, top, width }, listAnimStyle]}>
-            <View
+          {useMetaball ? (
+            <Pressable
+              onPress={handleClose}
               style={[
-                styles.listCard,
-                {
-                  backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-                  borderColor: isDark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.10)',
-                },
+                styles.floatingTrig,
+                { left: anchor.x, top: anchor.y, width: anchor.w, height: anchor.h },
               ]}
             >
-              {HAS_NATIVE_GLASS ? (
-                <NativeGlass
-                  groupId={groupId}
-                  isDark={isDark}
-                  cornerRadius={22}
-                  surfaceMode={surfaceMode}
-                  blurRadius={16}
-                  refraction={0.36}
-                  chromatic={0.12}
-                  edgeReflection={0.34}
-                  frost={isDark ? 0.54 : 0.70}
-                  tintColor={fillBg}
-                  style={[StyleSheet.absoluteFill, { borderRadius: 22 }]}
-                />
-              ) : null}
+              <Text style={{ fontSize: 15, fontWeight: '600', color: isDark ? '#F8FAFC' : '#111827' }}>
+                {label}
+              </Text>
+            </Pressable>
+          ) : null}
 
-              {items.map((it) => (
-                <View key={it.key}>
-                  {it.separatorBefore ? (
-                    <View style={[styles.sep, { backgroundColor: sepCol }]} />
-                  ) : null}
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.impactAsync(
-                        it.destructive
-                          ? Haptics.ImpactFeedbackStyle.Medium
-                          : Haptics.ImpactFeedbackStyle.Light
-                      );
-                      it.onSelect?.();
-                      handleClose();
+          <Animated.View
+            style={[
+              styles.menuBox,
+              {
+                left: menuLeft,
+                top: menuTop,
+                width,
+                backgroundColor: useMetaball
+                  ? 'transparent'
+                  : isDark
+                    ? 'rgba(26,28,36,0.94)'
+                    : 'rgba(255,255,255,0.96)',
+              },
+              contentAnimStyle,
+            ]}
+          >
+            {items.map((item) => (
+              <React.Fragment key={item.key}>
+                {item.separatorBefore ? (
+                  <View
+                    style={[
+                      styles.sep,
+                      { backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)' },
+                    ]}
+                  />
+                ) : null}
+                <Pressable
+                  disabled={item.disabled}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    handleClose();
+                    item.onSelect?.();
+                  }}
+                  style={[styles.row, item.disabled && { opacity: 0.4 }]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 14.5,
+                      fontWeight: '500',
+                      color: item.destructive ? '#EF4444' : isDark ? '#F8FAFC' : '#111827',
                     }}
-                    style={styles.row}
                   >
-                    <Text
-                      style={[
-                        styles.rowText,
-                        { color: it.destructive ? '#EF4444' : ink },
-                      ]}
-                    >
-                      {it.label}
-                    </Text>
-                  </Pressable>
-                </View>
-              ))}
-            </View>
+                    {item.label}
+                  </Text>
+                </Pressable>
+              </React.Fragment>
+            ))}
           </Animated.View>
         </View>
       </GlassOverlayPortal>
@@ -231,54 +260,35 @@ export const GlassDropdownMenu: React.FC<GlassDropdownMenuProps> = ({
 
 const styles = StyleSheet.create({
   trigger: {
-    height: 38,
-    paddingHorizontal: 16,
-    borderRadius: 19,
+    height: 46,
+    borderRadius: 23,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
-    alignSelf: 'flex-start',
+    borderWidth: StyleSheet.hairlineWidth * 1.4,
   },
-  triggerText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  modalRoot: {
-    flex: 1,
-  },
-  neck: {
+  floatingTrig: {
     position: 'absolute',
-    zIndex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  listWrap: {
+  menuBox: {
     position: 'absolute',
-    zIndex: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.28,
-    shadowRadius: 22,
-  },
-  listCard: {
-    borderRadius: 22,
+    borderRadius: 24,
     padding: 6,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
+  },
+  sep: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 4,
+    marginHorizontal: 8,
   },
   row: {
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
-  },
-  rowText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  sep: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: 4,
-    marginHorizontal: 10,
   },
 });
 

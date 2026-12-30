@@ -428,17 +428,12 @@ export const WelcomeGlassScreen: React.FC<WelcomeGlassScreenProps> = ({
 
   const heroStageAnimStyle = useAnimatedStyle(() => {
     const lean = pageLeanSV.value;
-    const sc = interpolate(lean, [0, 1], [1, 0.962], Extrapolation.CLAMP);
-    const tx = interpolate(lean, [0, 1], [0, 8], Extrapolation.CLAMP);
-    const ty = interpolate(lean, [0, 1], [0, 10], Extrapolation.CLAMP);
-    const rotDeg = interpolate(lean, [0, 1], [0, -2.1], Extrapolation.CLAMP);
+    const sc = interpolate(lean, [0, 1], [1, 0.985], Extrapolation.CLAMP);
     return {
       opacity: enterHeroSV.value,
       transform: [
-        { translateY: (1 - enterHeroSV.value) * 18 + ty },
-        { translateX: tx },
+        { translateY: (1 - enterHeroSV.value) * 14 },
         { scale: sc },
-        { rotateZ: `${rotDeg}deg` },
       ],
     };
   });
@@ -477,8 +472,7 @@ export const WelcomeGlassScreen: React.FC<WelcomeGlassScreenProps> = ({
     return {
       transform: [
         { translateX: slideX.value + hintNudgeSV.value },
-        { scaleX: holdGrow * successPop * (1 + absS * 1.25) },
-        { scaleY: holdGrow * successPop * (1 - absS * 0.55) },
+        { scale: holdGrow * successPop },
       ],
     };
   });

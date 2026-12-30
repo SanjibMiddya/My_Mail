@@ -1,27 +1,32 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Easing,
-  interpolate,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { isLiquidGlassNativeAvailable } from '../../../modules/liquid-glass';
+import {
+  isLiquidGlassMetaballAvailable,
+  isLiquidGlassNativeAvailable,
+  LiquidGlassMetaballView,
+} from '../../../modules/liquid-glass';
+import { useGlassStyleMode } from '../../theme/glassPreset';
 import { AdaptiveNativeGlass } from './AdaptiveNativeGlass';
 import {
   DEFAULT_SURFACE,
@@ -30,8 +35,8 @@ import {
   type GlassSurface,
 } from './glass-surface';
 
-const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
-const NativeGlass = AdaptiveNativeGlass;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
+const HAS_NATIVE = isLiquidGlassNativeAvailable();
 
 export interface GlassInputProps extends Omit<TextInputProps, 'style'> {
   value?: string;
@@ -50,65 +55,40 @@ export interface GlassInputProps extends Omit<TextInputProps, 'style'> {
   style?: StyleProp<ViewStyle>;
 }
 
-const INPUT_SIZES = {
-  sm: { h: 36, px: 14, fontSize: 13.5, gap: 8 },
-  md: { h: 44, px: 16, fontSize: 14.5, gap: 9 },
-  lg: { h: 52, px: 18, fontSize: 15.5, gap: 10 },
-} as const;
-
-const ClearIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => (
-  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M7 7l10 10M17 7L7 17"
-      stroke={color}
-      strokeWidth={2.2}
-      strokeLinecap="round"
-    />
-  </Svg>
-);
+const INPUT_H = { sm: 36, md: 44, lg: 48 } as const;
 
 export const GlassInputError: React.FC<{
   message?: string;
   visible: boolean;
   isDark?: boolean;
 }> = ({ message, visible, isDark = true }) => {
-  const showSV = useSharedValue(visible ? 1 : 0);
+  const prog = useSharedValue<number>(0);
 
   useEffect(() => {
-    showSV.value = withSpring(visible && Boolean(message) ? 1 : 0, {
-      damping: 20,
-      stiffness: 300,
-      mass: 0.72,
-    });
-  }, [message, showSV, visible]);
+    prog.value = visible
+      ? withSpring(1, { damping: 16, stiffness: 300, mass: 0.72 })
+      : withTiming(0, { duration: 190, easing: Easing.out(Easing.quad) });
+  }, [prog, visible]);
 
   const animStyle = useAnimatedStyle(() => ({
-    opacity: showSV.value,
+    opacity: prog.value,
     transform: [
-      { translateY: interpolate(showSV.value, [0, 1], [-8, 0]) },
-      { scale: interpolate(showSV.value, [0, 1], [0.94, 1]) },
+      { translateY: (1 - prog.value) * 8 },
+      { scale: 0.94 + prog.value * 0.06 },
     ],
-    maxHeight: interpolate(showSV.value, [0, 1], [0, 34]),
-    marginTop: interpolate(showSV.value, [0, 1], [0, 6]),
   }));
 
   if (!message) return null;
-
   return (
-    <Animated.View style={[styles.errorWrap, animStyle]}>
-      <View
-        style={[
-          styles.errorPill,
-          {
-            backgroundColor: isDark ? 'rgba(239,68,68,0.22)' : 'rgba(239,68,68,0.12)',
-            borderColor: isDark ? 'rgba(248,113,113,0.45)' : 'rgba(220,38,38,0.35)',
-          },
-        ]}
-      >
-        <Text style={[styles.errorText, { color: isDark ? '#FCA5A5' : '#DC2626' }]}>
-          {message}
-        </Text>
-      </View>
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.errPill,
+        { backgroundColor: isDark ? 'rgba(239,68,68,0.22)' : 'rgba(239,68,68,0.12)' },
+        animStyle,
+      ]}
+    >
+      <Text style={styles.errText}>{message}</Text>
     </Animated.View>
   );
 };
@@ -117,248 +97,210 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   value: controlledValue,
   defaultValue = '',
   onValueChange,
-  onChangeText,
   start,
   end,
   clearable = true,
   invalid = false,
   errorMessage,
-  errorHideAfter = 2400,
+  errorHideAfter = 2200,
   size = 'md',
   surface,
   groupId = 'mail_settings',
   isDark = true,
-  placeholder,
-  placeholderTextColor,
   style,
+  placeholderTextColor,
   ...rest
 }) => {
-  const s = INPUT_SIZES[size];
+  const glassMode = useGlassStyleMode();
+  const [innerVal, setInnerVal] = useState(defaultValue);
+  const val = controlledValue !== undefined ? controlledValue : innerVal;
+  const [hostW, setHostW] = useState(280);
+  const [showError, setShowError] = useState(false);
+
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
-  const [uncontrolled, setUncontrolled] = useState(defaultValue);
-  const isControlled = controlledValue !== undefined;
-  const text = isControlled ? controlledValue : uncontrolled;
-  const [focused, setFocused] = useState(false);
-  const [showError, setShowError] = useState(false);
+  const h = INPUT_H[size];
+  const gap = 8;
+  const hasClear = clearable && val.length > 0;
 
-  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const hasText = clearable && text.length > 0;
-
-  // 1 = clear droplet pinched off to trailing side, 0 = melted inside field
-  const dropSV = useSharedValue(hasText ? 1 : 0);
-  const shakeX = useSharedValue(0);
+  const shakeX = useSharedValue<number>(0);
+  const clearOp = useSharedValue<number>(hasClear ? 1 : 0);
 
   useEffect(() => {
-    dropSV.value = withSpring(hasText ? 1 : 0, {
-      damping: hasText ? 14 : 19,
-      stiffness: hasText ? 220 : 280,
-      mass: 0.78,
-    });
-  }, [dropSV, hasText]);
+    clearOp.value = withTiming(hasClear ? 1 : 0, { duration: 220 });
+  }, [clearOp, hasClear]);
 
   useEffect(() => {
     if (!invalid) {
       setShowError(false);
-      return;
+      return undefined;
     }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     setShowError(true);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    // Verbatim Lue Studio shake keyframes [0, -4, 4, -4, 4, 0]
     shakeX.value = withSequence(
-      withTiming(-4, { duration: 40, easing: Easing.in(Easing.quad) }),
-      withTiming(4, { duration: 40, easing: Easing.in(Easing.quad) }),
-      withTiming(-4, { duration: 40, easing: Easing.in(Easing.quad) }),
-      withTiming(4, { duration: 40, easing: Easing.in(Easing.quad) }),
-      withTiming(0, { duration: 40, easing: Easing.in(Easing.quad) })
+      withTiming(-3.5, { duration: 40 }),
+      withTiming(3.5, { duration: 40 }),
+      withTiming(-2.5, { duration: 40 }),
+      withTiming(2.5, { duration: 40 }),
+      withTiming(0, { duration: 40 })
     );
     if (errorHideAfter > 0) {
       const t = setTimeout(() => setShowError(false), errorHideAfter);
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [invalid, errorHideAfter, shakeX]);
+  }, [errorHideAfter, invalid, shakeX]);
 
   const handleChange = useCallback(
     (next: string) => {
-      if (!isControlled) setUncontrolled(next);
+      if (controlledValue === undefined) setInnerVal(next);
       onValueChange?.(next);
-      onChangeText?.(next);
     },
-    [isControlled, onChangeText, onValueChange]
+    [controlledValue, onValueChange]
   );
 
   const handleClear = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     handleChange('');
-    inputRef.current?.focus();
   }, [handleChange]);
+
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 80) setHostW(w);
+  }, []);
 
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeX.value }],
   }));
 
-  const dropletWrapStyle = useAnimatedStyle(() => {
-    const w = interpolate(dropSV.value, [0, 1], [0, s.h + s.gap]);
-    return {
-      width: w,
-      opacity: interpolate(dropSV.value, [0, 0.25, 1], [0, 0.75, 1]),
-    };
-  });
-
-  const dropletScaleStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: interpolate(dropSV.value, [0, 1], [0.45, 1]) },
-      { translateX: interpolate(dropSV.value, [0, 1], [-12, 0]) },
-    ],
+  const clearGlyphStyle = useAnimatedStyle(() => ({
+    opacity: clearOp.value,
+    transform: [{ scale: 0.65 + clearOp.value * 0.35 }],
   }));
 
-  const bridgeStyle = useAnimatedStyle(() => {
-    const mid = Math.sin(Math.max(0, Math.min(1, dropSV.value)) * Math.PI);
-    return {
-      opacity: mid * 0.85,
-      transform: [{ scaleY: 0.45 + mid * 0.55 }],
-    };
-  });
-
-  const radius = s.h / 2;
-  const fillBg = isDark ? 'rgba(34,36,42,0.72)' : 'rgba(255,255,255,0.78)';
-  const borderCol = invalid
-    ? '#EF4444'
-    : focused
-      ? '#3291FF'
-      : isDark
-        ? 'rgba(255,255,255,0.22)'
-        : 'rgba(0,0,0,0.12)';
-  const textColor = isDark ? '#F8FAFC' : '#111827';
-  const mutedColor = isDark ? 'rgba(226,232,240,0.52)' : 'rgba(17,24,39,0.44)';
+  const useMetaball = HAS_METABALL && glassMode !== 'solid';
+  const padV = 12;
 
   return (
-    <Animated.View style={[styles.wrap, shakeStyle, style]}>
-      <View style={styles.row}>
-        {/* Main Glass Field */}
-        <Pressable
-          onPress={() => inputRef.current?.focus()}
-          style={[
-            styles.field,
-            {
-              height: s.h,
-              borderRadius: radius,
-              paddingHorizontal: s.px,
-              backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-              borderColor: borderCol,
-            },
-          ]}
-        >
-          {HAS_NATIVE_GLASS ? (
-            <NativeGlass
-              groupId={groupId}
-              isDark={isDark}
-              cornerRadius={radius}
-              surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-              blurRadius={12}
-              refraction={0.34}
-              chromatic={0.10}
-              edgeReflection={0.28}
-              vibrancy={1.2}
-              frost={isDark ? 0.36 : 0.48}
-              tintColor={fillBg}
-              style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
-            />
-          ) : (
-            <LinearGradient
-              pointerEvents="none"
-              colors={
-                isDark
-                  ? ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.02)']
-                  : ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.55)']
-              }
-              style={StyleSheet.absoluteFill}
-            />
-          )}
-
-          {start ? <View style={styles.adornStart}>{start}</View> : null}
-          <TextInput
-            ref={inputRef}
-            value={text}
-            onChangeText={handleChange}
-            onFocus={(e) => {
-              setFocused(true);
-              rest.onFocus?.(e);
-            }}
-            onBlur={(e) => {
-              setFocused(false);
-              rest.onBlur?.(e);
-            }}
-            placeholder={placeholder}
-            placeholderTextColor={placeholderTextColor ?? mutedColor}
-            style={[styles.input, { fontSize: s.fontSize, color: textColor }]}
-            {...rest}
+    <View style={[styles.wrap, style]}>
+      <Animated.View
+        onLayout={onLayout}
+        style={[
+          styles.fieldStage,
+          { height: h + padV * 2, marginVertical: -padV },
+          shakeStyle,
+        ]}
+      >
+        {useMetaball ? (
+          <LiquidGlassMetaballView
+            groupId={groupId}
+            mode="pinch_right"
+            isDark={isDark}
+            surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
+            primaryX={0}
+            primaryY={padV}
+            primaryW={hostW}
+            primaryH={h}
+            primaryRadius={h / 2}
+            dropletGap={gap}
+            smoothK={24}
+            tintColorA={isDark ? '#121622' : '#FFFFFF'}
+            tintAlphaA={isDark ? 0.38 : 0.14}
+            active={hasClear}
+            style={StyleSheet.absoluteFill}
           />
-          {end ? <View style={styles.adornEnd}>{end}</View> : null}
-        </Pressable>
-
-        {/* Gooey Bridge during pinch-off */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.bridge,
-            { width: s.gap + 10, height: s.h * 0.62, marginHorizontal: -5 },
-            bridgeStyle,
-          ]}
-        >
-          <Svg width="100%" height="100%" viewBox="0 0 24 24" preserveAspectRatio="none">
-            <Path
-              d="M0,2 C8,8 16,8 24,2 L24,22 C16,16 8,16 0,22 Z"
-              fill={isDark ? 'rgba(48,52,60,0.85)' : 'rgba(255,255,255,0.88)'}
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Pinched-Off Clear Droplet */}
-        <Animated.View style={[styles.dropSlot, dropletWrapStyle]}>
-          <Animated.View style={dropletScaleStyle}>
-            <Pressable
-              disabled={!hasText}
-              onPress={handleClear}
-              accessibilityRole="button"
-              accessibilityLabel="Clear text"
-              style={[
-                styles.clearDrop,
-                {
-                  width: s.h,
-                  height: s.h,
-                  borderRadius: radius,
-                  marginLeft: s.gap,
-                  backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : fillBg,
-                  borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.12)',
-                },
-              ]}
+        ) : (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.fbRow,
+              { height: h, width: hostW },
+            ]}
+          >
+            <View
+              style={{
+                flex: 1,
+                height: h,
+                borderRadius: h / 2,
+                overflow: 'hidden',
+                backgroundColor: HAS_NATIVE ? 'transparent' : isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)',
+              }}
             >
-              {HAS_NATIVE_GLASS ? (
-                <NativeGlass
+              {HAS_NATIVE ? (
+                <AdaptiveNativeGlass
                   groupId={groupId}
                   isDark={isDark}
-                  cornerRadius={radius}
+                  cornerRadius={h / 2}
                   surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
-                  blurRadius={12}
-                  refraction={0.44}
-                  chromatic={0.14}
-                  edgeReflection={0.34}
-                  frost={isDark ? 0.36 : 0.48}
-                  tintColor={fillBg}
-                  style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+                  style={StyleSheet.absoluteFill}
                 />
               ) : null}
-              <ClearIcon size={15} color={textColor} />
+            </View>
+            {hasClear ? (
+              <View
+                style={{
+                  width: h,
+                  height: h,
+                  marginLeft: gap,
+                  borderRadius: h / 2,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)',
+                }}
+              />
+            ) : null}
+          </View>
+        )}
+
+        {/* Interactive TextInput + Clear Droplet Hitbox */}
+        <View style={[styles.fgRow, { height: h, width: hostW }]}>
+          <View
+            style={[
+              styles.inputBox,
+              {
+                height: h,
+                flex: 1,
+                marginRight: hasClear ? h + gap : 0,
+              },
+            ]}
+          >
+            {start ? <View style={styles.addon}>{start}</View> : null}
+            <TextInput
+              value={val}
+              onChangeText={handleChange}
+              placeholderTextColor={
+                placeholderTextColor ?? (isDark ? 'rgba(255,255,255,0.42)' : 'rgba(17,24,39,0.42)')
+              }
+              style={[styles.input, { color: isDark ? '#F8FAFC' : '#111827' }]}
+              {...rest}
+            />
+            {end ? <View style={styles.addon}>{end}</View> : null}
+          </View>
+
+          {hasClear ? (
+            <Pressable
+              onPress={handleClear}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Clear"
+              style={[styles.clearHit, { width: h, height: h }]}
+            >
+              <Animated.View style={clearGlyphStyle}>
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M6 6l12 12M18 6L6 18"
+                    stroke={isDark ? '#E2E8F0' : '#374151'}
+                    strokeWidth={2.3}
+                    strokeLinecap="round"
+                  />
+                </Svg>
+              </Animated.View>
             </Pressable>
-          </Animated.View>
-        </Animated.View>
-      </View>
+          ) : null}
+        </View>
+      </Animated.View>
 
       <GlassInputError message={errorMessage} visible={showError} isDark={isDark} />
-    </Animated.View>
+    </View>
   );
 };
 
@@ -366,54 +308,50 @@ const styles = StyleSheet.create({
   wrap: {
     width: '100%',
   },
-  row: {
+  fieldStage: {
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  fbRow: {
+    position: 'absolute',
     flexDirection: 'row',
     alignItems: 'center',
   },
-  field: {
-    flex: 1,
+  fgRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.6,
+    position: 'relative',
   },
-  adornStart: {
-    marginRight: 8,
-  },
-  adornEnd: {
-    marginLeft: 8,
+  inputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
   },
   input: {
     flex: 1,
-    paddingVertical: 0,
+    fontSize: 15,
     fontWeight: '500',
+    paddingVertical: 0,
   },
-  bridge: {
-    zIndex: 0,
+  addon: {
+    marginHorizontal: 4,
   },
-  dropSlot: {
-    overflow: 'visible',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-  },
-  clearDrop: {
+  clearHit: {
+    position: 'absolute',
+    right: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth * 1.5,
   },
-  errorWrap: {
-    overflow: 'hidden',
-    alignItems: 'flex-start',
-  },
-  errorPill: {
+  errPill: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth * 1.4,
   },
-  errorText: {
-    fontSize: 12,
+  errText: {
+    color: '#EF4444',
+    fontSize: 12.5,
     fontWeight: '600',
   },
 });
