@@ -344,7 +344,7 @@ class LiquidGlassControlView(context: Context, appContext: AppContext) :
   private var animLensOpen: Float = 0f
   private var lensAnimator: ValueAnimator? = null
 
-  var pressed: Boolean = false
+  var lensPressed: Boolean = false
     set(v) {
       if (field == v) return
       field = v
@@ -415,7 +415,7 @@ class LiquidGlassControlView(context: Context, appContext: AppContext) :
     val isSwitch = controlType == "switch"
     val dur = if (isSwitch) 290L else 220L
     // For switch tap transitions, smoothly open the magnifying lens mid-flight then settle!
-    if (isSwitch && !pressed) {
+    if (isSwitch && !lensPressed) {
       animateLensPulse()
     }
     valueAnimator = ValueAnimator.ofFloat(start, target).apply {
@@ -522,9 +522,10 @@ class LiquidGlassControlView(context: Context, appContext: AppContext) :
       val rec = node.beginRecording(width, height)
       try {
         rec.drawColor(if (isDark) Color.rgb(12, 12, 16) else Color.WHITE)
-        if (hasValidBg && backdropView?.backdropNode != null) {
+        val bgNode = if (hasValidBg) backdropView?.backdropNode else null
+        if (bgNode != null) {
           rec.concat(mBgToSurf)
-          rec.drawRenderNode(backdropView.backdropNode!!)
+          rec.drawRenderNode(bgNode)
         }
       } finally {
         node.endRecording()
@@ -612,7 +613,7 @@ class LiquidGlassControlModule : Module() {
       Prop("restFrost") { v: LiquidGlassControlView, f: Float -> v.restFrost = f }
       Prop("value") { v: LiquidGlassControlView, f: Float -> v.value = f }
       Prop("directScrub") { v: LiquidGlassControlView, b: Boolean -> v.directScrub = b }
-      Prop("pressed") { v: LiquidGlassControlView, b: Boolean -> v.pressed = b }
+      Prop("pressed") { v: LiquidGlassControlView, b: Boolean -> v.lensPressed = b }
       Prop("stretch") { v: LiquidGlassControlView, f: Float -> v.stretch = f }
     }
   }

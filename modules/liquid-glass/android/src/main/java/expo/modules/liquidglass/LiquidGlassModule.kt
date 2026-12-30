@@ -45,7 +45,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.min
 
-internal interface BackdropAware {
+interface BackdropAware {
   fun notifyBackdropUpdated()
 }
 

@@ -504,7 +504,6 @@ class LiquidGlassMetaballView(context: Context, appContext: AppContext) :
       "droplet_merge" -> {
         // p=0: droplet floats apart to right by gap; p=1: droplet melts completely into main pill!
         val e = easeInOutCubic(p)
-        val totalW = pw0 + (ph0 + gapPx) * (1f - e * 0.62f)
         val mainW = lerp(pw0, pw0 + ph0 * 0.42f, e)
         val cy = height * 0.5f
         val leftEdge = (width - (pw0 + gapPx + ph0)) * 0.5f
