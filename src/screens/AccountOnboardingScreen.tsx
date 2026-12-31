@@ -36,7 +36,7 @@ import { getOAuthRedirectUri, signInWithOAuthPKCE } from '../services/oauthServi
 import { pickNextAccountColor, testAndAddAccount } from '../services/syncEngine';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SmoothAccordion, SmoothRotatingChevron } from '../components/SmoothAccordion';
-import { SmoothSegmentedControl } from '../components/SmoothSegmentedControl';
+import { GlassTabs } from '../components/liquid-glass';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import type { MailProtocolType, MailProviderId } from '../types/mail';
 
@@ -839,22 +839,20 @@ export const AccountOnboardingScreen: React.FC<Props> = ({
             <SmoothAccordion expanded={showAdvanced}>
               <View style={{ marginTop: 10, gap: 12 }}>
                 {preset && preset.supportedProtocols.length > 1 && (
-                  <SmoothSegmentedControl
+                  <GlassTabs
                     options={preset.supportedProtocols.map((proto) => ({
-                      id: proto,
+                      value: proto,
                       label: protocolLabel(proto),
                     }))}
-                    selectedId={protocol}
-                    onSelect={(proto) => {
+                    value={protocol}
+                    onValueChange={(proto) => {
                       setProtocol(proto);
                       setErrorMessage(null);
                     }}
-                    trackBg={theme.sheetCard}
-                    activeBg={theme.accentBlue}
-                    activeTextColor="#FFFFFF"
-                    inactiveTextColor={theme.textSecondary}
-                    borderRadius={12}
-                    height={38}
+                    size="md"
+                    groupId="mail_onboarding"
+                    isDark={theme.mode === 'dark'}
+                    style={{ alignSelf: 'stretch' }}
                   />
                 )}
 

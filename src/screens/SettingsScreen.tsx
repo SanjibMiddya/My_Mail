@@ -31,8 +31,7 @@ import {
   setNativeAppIconStyle,
   showUndoSendHyperIsland,
 } from '../../modules/liquid-glass';
-import { LiquidGlassLabModal } from '../components/liquid-glass/LiquidGlassLabModal';
-import { useLiquidGlassWaveState } from '../components/liquid-glass/waveController';
+import { setAuroraEnabled, setAuroraPalette, useLiquidGlassWaveState } from '../components/liquid-glass/waveController';
 import {
   getAngusMailEngineVersion,
   isAngusMailNativeAvailable,
@@ -46,7 +45,7 @@ import { AppleGlassCapsule } from '../components/AppleMailGlass';
 import { IosCardSheet } from '../components/IosCardSheet';
 import { ProgressiveEdgeScrim } from '../components/ProgressiveEdgeScrim';
 import { IosGlassPopover } from '../components/IosGlassPopover';
-import { IosSwitch } from '../components/IosSwitch';
+import { GlassSwitch } from '../components/liquid-glass/GlassSwitch';
 import { APP_ICON_PREVIEW_SOURCES } from '../constants/appIcons';
 import { MailAttachmentPickerSheet } from '../components/MailAttachmentPickerSheet';
 import { normalizeSignatureToHtml, RichSignatureEditor } from '../components/RichSignatureEditor';
@@ -286,12 +285,11 @@ export const SettingsScreen: React.FC<Props> = ({
   const [quietHourTarget, setQuietHourTarget] = useState<'start' | 'end' | null>(null);
   const [pinDraft, setPinDraft] = useState('');
   const [notice, setNotice] = useState<{ title: string; subtitle: string } | null>(null);
-  const [showGlassLab, setShowGlassLab] = useState(false);
-  const [auroraEnabled, setAuroraEnabled] = useState(false);
-  const [wavePalette, setWavePalette] = useState<WavePaletteName>('colorful');
+  const globalWave = useLiquidGlassWaveState();
+  const [auroraEnabled, setAuroraEnabledLocal] = useState(globalWave.auroraEnabled);
+  const [wavePalette, setWavePaletteLocal] = useState<WavePaletteName>(globalWave.auroraPalette);
   const [waveTrigger, setWaveTrigger] = useState<{ id: number; type: WaveType }>({ id: 0, type: 'vertical' });
   const [gatherTriggerId, setGatherTriggerId] = useState(0);
-  const globalWave = useLiquidGlassWaveState();
   const [confirmRemoveAcc, setConfirmRemoveAcc] = useState<{ id: string; label: string } | null>(null);
 
   const currentRoute = routeStack[routeStack.length - 1] ?? 'root';
@@ -651,6 +649,7 @@ export const SettingsScreen: React.FC<Props> = ({
         <Animated.View style={[styles.root, pageAnimStyle]}>
         <Animated.ScrollView
           overScrollMode="never"
+          decelerationRate={0.998}
           onScroll={onSettingsScroll}
           scrollEventThrottle={16}
           contentContainerStyle={[styles.scrollPad, { paddingTop: 58 }]}
@@ -765,17 +764,6 @@ export const SettingsScreen: React.FC<Props> = ({
                   label="Glass Style"
                   value={GLASS_STYLE_LABELS[glassStyleMode]}
                   onPress={() => pushRoute('glass_style')}
-                />
-                <NavRow
-                  theme={theme}
-                  badgeIcon="sparkles"
-                  badgeColor="#0A84FF"
-                  label="Liquid Glass Studio"
-                  value="24 Demos"
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setShowGlassLab(true);
-                  }}
                 />
                 <NavRow
                   theme={theme}
@@ -1000,7 +988,6 @@ export const SettingsScreen: React.FC<Props> = ({
               </View>
             </>
           )}
-
 
           {/* ================= SUB-PAGE: ACCOUNT DETAIL (CONTEXTUAL SETTINGS) ================= */}
           {currentRoute === 'account_detail' && (() => {
@@ -1265,21 +1252,22 @@ export const SettingsScreen: React.FC<Props> = ({
                 Solid gives crisp opaque surfaces, Blur uses classic Android frosted blur, and Liquid Glass enables full iOS 27 optical refraction.
               </Text>
 
-              <SectionHeader theme={theme} text="LIQUID GLASS EFFECTS LAB (PHASE 1)" />
+              <SectionHeader theme={theme} text="AMBIENT AURORA & MOTION" />
               <View style={[styles.card, { backgroundColor: theme.sheetCard }]}>
                 <SwitchRow
                   theme={theme}
                   label="Ambient Aurora Rim"
-                  subtitle="120Hz OKLab glowing border around Settings"
-                  value={auroraEnabled}
+                  subtitle="Vivid 120Hz glowing liquid border across the app"
+                  value={auroraEnabled || globalWave.auroraEnabled}
                   onValueChange={(v) => {
                     if (!isLiquidGlassWaveAvailable()) {
                       setNotice({
-                        title: 'New Dev APK Needed',
-                        subtitle: 'Install the latest GitHub Actions Dev APK build to enable the native Android 13+ AGSL Wave, Aurora & Gather shaders.',
+                        title: 'Aurora Unavailable',
+                        subtitle: 'Ambient Aurora requires Android 13 or newer with hardware shader support.',
                       });
                       return;
                     }
+                    setAuroraEnabledLocal(v);
                     setAuroraEnabled(v);
                   }}
                   isLast
@@ -1300,7 +1288,8 @@ export const SettingsScreen: React.FC<Props> = ({
                       key={p.id}
                       onPress={() => {
                         void Haptics.selectionAsync();
-                        setWavePalette(p.id);
+                        setWavePaletteLocal(p.id);
+                        setAuroraPalette(p.id);
                       }}
                       style={{
                         paddingHorizontal: 13,
@@ -1331,8 +1320,8 @@ export const SettingsScreen: React.FC<Props> = ({
                       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                       if (!isLiquidGlassWaveAvailable()) {
                         setNotice({
-                          title: 'New Dev APK Needed',
-                          subtitle: 'Push this commit & install the new GitHub Actions Dev APK to launch native 120Hz Distortion Waves.',
+                          title: 'Effects Unavailable',
+                          subtitle: 'Distortion Waves require Android 13 or newer with hardware shader support.',
                         });
                         return;
                       }
@@ -1358,8 +1347,8 @@ export const SettingsScreen: React.FC<Props> = ({
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   if (!isLiquidGlassWaveAvailable()) {
                     setNotice({
-                      title: 'New Dev APK Needed',
-                      subtitle: 'Push this commit & install the new GitHub Actions Dev APK to test the Page Gather & Outward Ripple shader.',
+                      title: 'Effects Unavailable',
+                      subtitle: 'Page Gather & Ripple requires Android 13 or newer with hardware shader support.',
                     });
                     return;
                   }
@@ -1378,26 +1367,6 @@ export const SettingsScreen: React.FC<Props> = ({
               >
                 <Text style={{ fontSize: 13.5, fontFamily: SF_FONT.semibold, color: theme.accentBlue }}>
                   Test Page Gather + Outward Ripple
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setShowGlassLab(true);
-                }}
-                style={{
-                  marginTop: 12,
-                  paddingVertical: 13,
-                  borderRadius: 16,
-                  alignItems: 'center',
-                  backgroundColor: theme.sheetCard,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: theme.separator,
-                }}
-              >
-                <Text style={{ fontSize: 14, fontFamily: SF_FONT.semibold, color: theme.accentBlue }}>
-                  Open Liquid Glass Studio (All 24 Demos)
                 </Text>
               </Pressable>
 
@@ -1478,8 +1447,6 @@ export const SettingsScreen: React.FC<Props> = ({
                           </Text>
                           {selected && <SfMailIcon name="checkmark" size={16} color={theme.accentBlue} />}
                         </View>
-
-
 
                         <Text
                           numberOfLines={2}
@@ -2461,13 +2428,6 @@ export const SettingsScreen: React.FC<Props> = ({
           items={[{ id: 'ok', label: 'OK', primary: true, onPress: () => {} }]}
         />
 
-        <LiquidGlassLabModal
-          visible={showGlassLab}
-          theme={theme}
-          onClose={() => setShowGlassLab(false)}
-          onReplayWelcome={onReplayWelcome}
-        />
-
         {/* iOS Glass Confirm Account Removal */}
         <IosGlassPopover
           visible={confirmRemoveAcc !== null}
@@ -2606,7 +2566,13 @@ const SwitchRow: React.FC<{
           </Text>
         ) : null}
       </View>
-      <IosSwitch value={value} onValueChange={onValueChange} theme={theme} />
+      <GlassSwitch
+        checked={value}
+        onChange={onValueChange}
+        size="md"
+        groupId="mail_settings"
+        isDark={theme.mode === 'dark'}
+      />
     </View>
     {!isLast && (
       <View style={[styles.indentedSep, { marginLeft: 16, backgroundColor: theme.separator }]} />
@@ -2876,7 +2842,4 @@ const styles = StyleSheet.create({
     letterSpacing: 12,
   },
 });
-
-
-
 

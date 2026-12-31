@@ -258,13 +258,13 @@ const IosGlassPopoverInner: React.FC<PopoverProps> = ({
                 edgeReflection={menuOptics.edgeReflection}
                 vibrancy={menuOptics.vibrancy}
                 frost={menuOptics.frost}
-                surfaceMode={_glassStyleMode === 'blur' ? 1 : 0}
-                causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.08 : 0.10) : 0}
-                rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.15 : 0.18) : 0}
+                surfaceMode={_glassStyleMode === 'blur' ? 1 : 2}
+                causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.10 : 0.12) : 0}
+                rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.19 : 0.22) : 0}
                 tintColor={menuOptics.tintColor}
                 tintAlpha={menuOptics.tintAlpha}
                 interactive={false}
-                liveTrack={animating}
+                liveTrack={animating && groupId !== 'mail_reader'}
                 adaptiveContrast={false}
                 style={StyleSheet.absoluteFill}
               />

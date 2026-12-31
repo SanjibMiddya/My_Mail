@@ -19,7 +19,7 @@ import { AppleGlassCapsule, AppleGlassCircleButton } from './AppleMailGlass';
 import { SfMailIcon } from './SfMailIcons';
 
 const HAS_BRIDGE = isLiquidGlassBridgeAvailable();
-const BRIDGE_SPRING = { damping: 16, stiffness: 185, mass: 0.92 } as const;
+const BRIDGE_SPRING = { damping: 26, stiffness: 260, mass: 0.85 } as const;
 
 interface ReaderBridgeDockProps {
   theme: MailThemeTokens;
@@ -95,6 +95,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
         <AppleGlassCapsule
           theme={theme}
           groupId={groupId}
+          allowTouchLive={false}
           borderRadius={23}
           style={{ height: 46, paddingHorizontal: 5 }}
           contentStyle={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
@@ -145,6 +146,7 @@ const ReaderLiquidBridgeDockInner: React.FC<ReaderBridgeDockProps> = ({
           <AppleGlassCircleButton
             theme={theme}
             groupId={groupId}
+            allowTouchLive={false}
             size={46}
             tintColor={theme.destructiveRed}
             onPress={onConfirmTrash}

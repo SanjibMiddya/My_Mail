@@ -503,13 +503,14 @@ class LiquidGlassBackdropView(context: Context, appContext: AppContext) : ExpoVi
       if (recorded) {
         val now = SystemClock.uptimeMillis()
         lastBackdropDrawMs = now
+        val minIntervalMs = if (groupId == "mail_reader") 24L else 16L
         val elapsed = now - lastNotifyMs
-        if (elapsed >= 16L) {
+        if (elapsed >= minIntervalMs) {
           lastNotifyMs = now
           LiquidGlassRegistry.notifySurfaces(groupId)
         } else if (!notifyScheduled) {
           notifyScheduled = true
-          postDelayed(notifyRunnable, 16L - elapsed)
+          postDelayed(notifyRunnable, minIntervalMs - elapsed)
         }
       }
     } else {

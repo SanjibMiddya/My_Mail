@@ -370,8 +370,8 @@ function buildReaderHtml(params: {
       if (!root) return;
       try {
         var r = root.getBoundingClientRect();
-        var visualH = Math.ceil(Math.max(r.height || 0, root.scrollHeight || 0, document.body.scrollHeight || 0, 80)) + 28;
-        if (force || !readySent || Math.abs(visualH - lastPostedH) >= 4) {
+        var visualH = Math.ceil(Math.max(r.height || 0, root.scrollHeight || 0, 80)) + 16;
+        if (force || !readySent || Math.abs(visualH - lastPostedH) >= 8) {
           lastPostedH = visualH;
           readySent = true;
           if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
@@ -608,7 +608,11 @@ function buildReaderHtml(params: {
         });
       });
       if (typeof ResizeObserver !== 'undefined') {
-        var ro = new ResizeObserver(function() { scheduleMeasure(false); });
+        var roTimer = null;
+        var ro = new ResizeObserver(function() {
+          if (roTimer) clearTimeout(roTimer);
+          roTimer = setTimeout(function() { scheduleMeasure(false); }, 64);
+        });
         if (root) ro.observe(root);
       }
     } catch (e) {}
@@ -656,10 +660,9 @@ const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
     }, []);
 
     useEffect(() => {
-      setPainted(false);
       setWideTableWidth(0);
       setFitWideTables(false);
-      const t = setTimeout(() => setPainted(true), 220);
+      const t = setTimeout(() => setPainted(true), 120);
       return () => clearTimeout(t);
     }, [msg.id, useDarkInversion]);
 
@@ -736,7 +739,7 @@ const MemoMailWebView: React.FC<MemoMailWebViewProps> = React.memo(
               return;
             }
             if (data.type === 'height' && typeof data.height === 'number') {
-              onHeight(msg.id, Math.ceil(data.height) + 14);
+              onHeight(msg.id, Math.ceil(data.height));
             }
           } catch {
             // Ignore
@@ -852,7 +855,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
   const handleWebHeight = useCallback((mid: string, nextH: number) => {
     setCachedWebHeight(mid, nextH);
     setWebHeights((prev) =>
-      Math.abs((prev[mid] ?? 0) - nextH) >= 4 ? { ...prev, [mid]: nextH } : prev
+      Math.abs((prev[mid] ?? 0) - nextH) >= 8 ? { ...prev, [mid]: nextH } : prev
     );
   }, []);
   const [webHeights, setWebHeights] = useState<Record<string, number>>({});
@@ -1169,6 +1172,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
       >
         <Animated.ScrollView
           overScrollMode="never"
+          decelerationRate={0.998}
           onScroll={onScroll}
           scrollEventThrottle={16}
           contentContainerStyle={{
@@ -1485,6 +1489,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
         <AppleGlassCircleButton
           theme={readerTheme}
           groupId="mail_reader"
+          allowTouchLive={false}
           size={40}
           onPress={onClose}
         >
@@ -1513,6 +1518,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
         <AppleGlassCapsule
           theme={readerTheme}
           groupId="mail_reader"
+          allowTouchLive={false}
           borderRadius={20}
           style={{ height: 40, paddingHorizontal: 6 }}
           contentStyle={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
@@ -1588,6 +1594,7 @@ export const ThreadReaderModal: React.FC<Props> = ({
           <AppleGlassCircleButton
             theme={readerTheme}
             groupId="mail_reader"
+            allowTouchLive={false}
             size={46}
             onPress={() => {
               onClose();

@@ -140,6 +140,7 @@ const DEFAULT_TOKENS: SearchFilterTokens = {
   flaggedOnly: false,
   hasAttachments: false,
   scope: 'all',
+  field: null,
 };
 
 const lastFolderAutoSyncTs = new Map<string, number>();

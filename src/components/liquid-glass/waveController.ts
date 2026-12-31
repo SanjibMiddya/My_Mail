@@ -88,8 +88,12 @@ export function setAuroraEnabled(enabled: boolean): void {
 }
 
 export function setAuroraPalette(palette: PaletteName): void {
-  if (state.auroraPalette === palette) return;
-  state = { ...state, auroraPalette: palette };
+  if (state.auroraPalette === palette && state.lastWave.palette === palette) return;
+  state = {
+    ...state,
+    auroraPalette: palette,
+    lastWave: { ...state.lastWave, palette },
+  };
   emit();
 }
 

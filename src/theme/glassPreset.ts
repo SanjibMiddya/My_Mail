@@ -172,14 +172,14 @@ export function getPillGlassOptics(
       };
     }
     return {
-      blurRadius: isDark ? 4.0 : 3.0,
-      refraction: isDark ? 1.38 : 1.72,
-      chromatic: isDark ? 0.056 : 0.068,
-      edgeReflection: isDark ? 0.055 : 0.085,
-      vibrancy: isDark ? 1.26 : 1.36,
-      frost: isDark ? 0.04 : 0.0,
-      tintColor: isDark ? '#111520' : '#64748B',
-      tintAlpha: isDark ? 0.42 : 0.075,
+      blurRadius: isDark ? 3.8 : 2.8,
+      refraction: isDark ? 1.48 : 1.76,
+      chromatic: isDark ? 0.062 : 0.072,
+      edgeReflection: isDark ? 0.085 : 0.105,
+      vibrancy: isDark ? 1.32 : 1.38,
+      frost: isDark ? 0.03 : 0.0,
+      tintColor: isDark ? '#10141F' : '#64748B',
+      tintAlpha: isDark ? 0.34 : 0.07,
     };
   }
 
@@ -294,13 +294,13 @@ export function getMenuGlassOptics(
     };
   }
   return {
-    blurRadius: isDark ? 5.2 : 4.2,
-    refraction: isDark ? 1.55 : 1.88,
-    chromatic: isDark ? 0.062 : 0.074,
-    edgeReflection: isDark ? 0.065 : 0.088,
-    vibrancy: isDark ? 1.28 : 1.38,
-    frost: isDark ? 0.04 : 0.0,
-    tintColor: isDark ? '#111622' : '#64748B',
-    tintAlpha: isDark ? 0.44 : 0.085,
+    blurRadius: isDark ? 4.8 : 3.8,
+    refraction: isDark ? 1.60 : 1.90,
+    chromatic: isDark ? 0.066 : 0.076,
+    edgeReflection: isDark ? 0.095 : 0.115,
+    vibrancy: isDark ? 1.32 : 1.40,
+    frost: isDark ? 0.03 : 0.0,
+    tintColor: isDark ? '#101521' : '#64748B',
+    tintAlpha: isDark ? 0.38 : 0.08,
   };
 }

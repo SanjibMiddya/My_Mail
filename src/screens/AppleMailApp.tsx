@@ -91,7 +91,7 @@ import { SettingsScreen, type SettingsRoute } from './SettingsScreen';
 import { ThreadReaderModal } from './ThreadReaderModal';
 import { WelcomeGlassScreen } from './WelcomeGlassScreen';
 
-const IOS_NAV_SPRING = { damping: 26, stiffness: 360, mass: 0.85 } as const;
+const IOS_NAV_SPRING = { damping: 38, stiffness: 420, mass: 1, overshootClamping: true } as const;
 
 function useKeepMounted(active: boolean, delayMs = 260): boolean {
   const [keep, setKeep] = useState(active);
@@ -323,7 +323,7 @@ export const AppleMailApp: React.FC = () => {
       navProgress.value = frac;
     })
     .onEnd((ev) => {
-      if (navProgress.value < 0.68 || ev.velocityX > 600) {
+      if (navProgress.value < 0.68 || ev.velocityX > 450) {
         navProgress.value = withSpring(0, IOS_NAV_SPRING, (finished) => {
           if (finished) runOnJS(setInboxOpen)(false);
         });
@@ -346,7 +346,7 @@ export const AppleMailApp: React.FC = () => {
   }));
 
   const mailboxesDimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(navProgress.value, [0, 1], [0, 0.32], Extrapolation.CLAMP),
+    opacity: interpolate(navProgress.value, [0, 1], [0, 0.14], Extrapolation.CLAMP),
   }));
 
   const readerEdgeSwipeBack = Gesture.Pan()
@@ -358,7 +358,7 @@ export const AppleMailApp: React.FC = () => {
       readerProgress.value = frac;
     })
     .onEnd((ev) => {
-      if (readerProgress.value < 0.68 || ev.velocityX > 600) {
+      if (readerProgress.value < 0.68 || ev.velocityX > 450) {
         readerProgress.value = withSpring(0, IOS_NAV_SPRING, (finished) => {
           if (finished) {
             runOnJS(closeMessage)();
@@ -381,7 +381,7 @@ export const AppleMailApp: React.FC = () => {
   }));
 
   const inboxDimForReaderStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(readerProgress.value, [0, 1], [0, 0.18], Extrapolation.CLAMP),
+    opacity: interpolate(readerProgress.value, [0, 1], [0, 0.14], Extrapolation.CLAMP),
   }));
 
   const readerSlideStyle = useAnimatedStyle(() => ({
@@ -1447,7 +1447,7 @@ export const AppleMailApp: React.FC = () => {
         <LiquidGlassWaveOverlay
           groupId={activeGlassGroup}
           isDark={isDark}
-          palette={globalWave.lastWave.palette}
+          palette={globalWave.lastWave.id > 0 ? globalWave.lastWave.palette : globalWave.auroraPalette}
           waveType={globalWave.lastWave.type}
           triggerId={globalWave.lastWave.id}
           gatherTriggerId={globalWave.lastGather.id}
@@ -1605,7 +1605,7 @@ const styles = StyleSheet.create({
     left: 0,
     top: 64,
     bottom: 64,
-    width: 24,
+    width: 28,
     zIndex: 50,
   },
   readerEdgeSwipeZone: {

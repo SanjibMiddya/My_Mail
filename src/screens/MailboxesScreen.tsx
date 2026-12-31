@@ -153,9 +153,9 @@ export const MailboxesScreen: React.FC<Props> = ({
   });
 
   const compactHeaderStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [36, 66], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(scrollY.value, [18, 44], [0, 1], Extrapolation.CLAMP),
     transform: [
-      { translateY: interpolate(scrollY.value, [36, 66], [5, 0], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [18, 44], [4, 0], Extrapolation.CLAMP) },
     ],
   }));
 
@@ -188,6 +188,7 @@ export const MailboxesScreen: React.FC<Props> = ({
           onScroll={onScroll}
           scrollEventThrottle={16}
           showsVerticalScrollIndicator={false}
+          decelerationRate={0.998}
           overScrollMode="never"
           bounces
           contentContainerStyle={{
@@ -768,7 +769,7 @@ export const MailboxesScreen: React.FC<Props> = ({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   largeTitleBlock: { marginBottom: 14 },
-  largeTitle: { fontSize: 34, fontWeight: '700', letterSpacing: -0.6 },
+  largeTitle: { fontSize: 34, fontWeight: '700', lineHeight: 41, letterSpacing: -0.4, includeFontPadding: false },
   largeSubtitle: { fontSize: 12.5, fontWeight: '500', marginTop: 1 },
   floatingTopBar: {
     position: 'absolute',
@@ -788,7 +789,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  compactTitleText: { fontSize: 16.5, fontWeight: '600', letterSpacing: -0.2, includeFontPadding: false },
+  compactTitleText: { fontSize: 17, fontWeight: '600', lineHeight: 22, letterSpacing: -0.41, includeFontPadding: false },
   compactSubText: { fontSize: 11, fontWeight: '500', includeFontPadding: false },
   topRightGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   doneBluePill: {

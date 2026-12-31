@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 import * as Haptics from 'expo-haptics';
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import {
   isLiquidGlassNativeAvailable,
   LiquidGlassSurface,
@@ -108,9 +108,12 @@ const MessagePeekModalInner: React.FC<Props> = ({
     if (visible && !wasVisibleRef.current) {
       wasVisibleRef.current = true;
       setAnimatingEntry(true);
-      peekScale.value = 0.90;
+      peekScale.value = 0.97;
       peekOpacity.value = 0;
-      peekScale.value = withSpring(1, { damping: 32, stiffness: 360, mass: 0.72 });
+      peekScale.value = withSequence(
+        withSpring(1.02, { damping: 24, stiffness: 350 }),
+        withSpring(1, { damping: 24, stiffness: 350 })
+      );
       peekOpacity.value = withTiming(1, { duration: 160 });
       const t = setTimeout(() => setAnimatingEntry(false), 260);
       return () => clearTimeout(t);

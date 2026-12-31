@@ -1,6 +1,5 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  Pressable,
   StyleSheet,
   View,
   type LayoutChangeEvent,
@@ -9,8 +8,10 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -23,7 +24,9 @@ import {
 import { getPillGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import type { MailThemeTokens } from '../theme/tokens';
 
-const TACTILE_SPRING = { damping: 34, stiffness: 420, mass: 0.6 } as const;
+// Viscous water-drop surface-tension springs (zeta ~ 0.87 -> smooth heavy liquid settle, ZERO cheap wobble!)
+const PRESS_SPRING = { damping: 28, stiffness: 360, mass: 0.74 } as const;
+const RETURN_SPRING = { damping: 26, stiffness: 300, mass: 0.76 } as const;
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
 const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
 
@@ -40,6 +43,7 @@ export interface AppleGlassCapsuleProps {
   contentStyle?: StyleProp<ViewStyle>;
   interactive?: boolean;
   liveTrack?: boolean;
+  allowTouchLive?: boolean;
   posterSurface?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
@@ -61,6 +65,7 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
     contentStyle,
     interactive = true,
     liveTrack = false,
+    allowTouchLive = true,
     posterSurface = false,
     onPress,
     onLongPress,
@@ -69,15 +74,132 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
   }) => {
     const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
     const [dims, setDims] = useState({ w: 0, h: 0 });
+    const [touchLive, setTouchLive] = useState(false);
+    const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     const pressProgress = useSharedValue(0);
+    const pullX = useSharedValue(0);
+    const pullY = useSharedValue(0);
 
     const isDark = theme.mode === 'dark';
     const renderNativeGlass = HAS_NATIVE_GLASS && useNativeBackdrop;
     const isTinted = active || Boolean(tintColor);
     const resolvedTintHex = tintColor ?? (active ? theme.accentBlue : '');
 
+    useEffect(() => {
+      return () => {
+        if (liveTimerRef.current) clearTimeout(liveTimerRef.current);
+      };
+    }, []);
+
+    const beginLiveTrack = useCallback(() => {
+      if (liveTimerRef.current) {
+        clearTimeout(liveTimerRef.current);
+        liveTimerRef.current = null;
+      }
+      setTouchLive(true);
+    }, []);
+
+    const endLiveTrack = useCallback(() => {
+      if (liveTimerRef.current) clearTimeout(liveTimerRef.current);
+      liveTimerRef.current = setTimeout(() => {
+        liveTimerRef.current = null;
+        setTouchLive(false);
+      }, 280);
+    }, []);
+
+    const firePress = useCallback(() => {
+      if (disabled || !onPress) return;
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      onPress();
+    }, [disabled, onPress]);
+
+    const fireLongPress = useCallback(() => {
+      if (disabled || !onLongPress) return;
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      onLongPress();
+    }, [disabled, onLongPress]);
+
+    const hasHandler = Boolean(onPress || onLongPress);
+
+    const gesture = useMemo(() => {
+      const tap = Gesture.Tap()
+        .enabled(!disabled && Boolean(onPress))
+        .maxDistance(16)
+        .onBegin(() => {
+          pressProgress.value = withSpring(1, PRESS_SPRING);
+        })
+        .onEnd((_, success) => {
+          if (success) {
+            runOnJS(firePress)();
+          }
+        })
+        .onFinalize(() => {
+          pressProgress.value = withSpring(0, RETURN_SPRING);
+        });
+
+      const longPress = Gesture.LongPress()
+        .enabled(!disabled && Boolean(onLongPress))
+        .minDuration(420)
+        .maxDistance(14)
+        .onStart(() => {
+          runOnJS(fireLongPress)();
+        });
+
+      if (!interactive) {
+        return onLongPress ? Gesture.Race(tap, longPress) : tap;
+      }
+
+      const pan = Gesture.Pan()
+        .enabled(!disabled && hasHandler)
+        .minDistance(8)
+        .onBegin(() => {
+          pressProgress.value = withSpring(1, PRESS_SPRING);
+          if (allowTouchLive) runOnJS(beginLiveTrack)();
+        })
+        .onUpdate((e) => {
+          // Viscous water-drop resistance (follows finger up to ~7dp smoothly)
+          const resist = (d: number) => {
+            const sign = d < 0 ? -1 : 1;
+            const mag = Math.abs(d);
+            return sign * (7 * (1 - Math.exp(-mag / 76)));
+          };
+          pullX.value = resist(e.translationX);
+          pullY.value = resist(e.translationY);
+        })
+        .onEnd((e) => {
+          const dist = Math.hypot(e.translationX, e.translationY);
+          if (dist < 22 && onPress) {
+            runOnJS(firePress)();
+          }
+        })
+        .onFinalize(() => {
+          pressProgress.value = withSpring(0, RETURN_SPRING);
+          pullX.value = withSpring(0, RETURN_SPRING);
+          pullY.value = withSpring(0, RETURN_SPRING);
+          runOnJS(endLiveTrack)();
+        });
+
+      return onLongPress
+        ? Gesture.Race(longPress, Gesture.Exclusive(tap, pan))
+        : Gesture.Exclusive(tap, pan);
+    }, [
+      allowTouchLive,
+      beginLiveTrack,
+      disabled,
+      endLiveTrack,
+      fireLongPress,
+      firePress,
+      hasHandler,
+      interactive,
+      onLongPress,
+      onPress,
+      pressProgress,
+      pullX,
+      pullY,
+    ]);
+
     // Memoized padding extraction so padding stays strictly INSIDE the glass lens (`contentLayer`)
-    // without allocating flattened objects on every parent re-render!
     const { outerStyle, extractedPadding } = useMemo(() => {
       const flat = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
       const {
@@ -106,46 +228,61 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
       return { outerStyle: restOuter, extractedPadding: padObj };
     }, [style]);
 
-    const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
-  const baseOptics = getPillGlassOptics(isDark, isTinted, resolvedTintHex);
-    const optics = posterSurface && !isTinted
-      ? isDark
-        ? {
-            blurRadius: 2.0,
-            refraction: 1.58,
-            chromatic: 0.068,
-            edgeReflection: 0.085,
-            vibrancy: 1.24,
-            frost: 0.0,
-            tintColor: '#040508',
-            tintAlpha: 0.24,
-          }
-        : {
-            blurRadius: 2.0,
-            refraction: 1.54,
-            chromatic: 0.066,
-            edgeReflection: 0.085,
-            vibrancy: 1.22,
-            frost: 0.0,
-            tintColor: '#FFFFFF',
-            tintAlpha: 0.12,
-          }
-      : baseOptics;
+    const _glassStyleMode = useGlassStyleMode();
+    void _glassStyleMode;
+    const baseOptics = getPillGlassOptics(isDark, isTinted, resolvedTintHex);
+    const optics =
+      posterSurface && !isTinted
+        ? isDark
+          ? {
+              blurRadius: 2.0,
+              refraction: 1.58,
+              chromatic: 0.068,
+              edgeReflection: 0.085,
+              vibrancy: 1.24,
+              frost: 0.0,
+              tintColor: '#040508',
+              tintAlpha: 0.24,
+            }
+          : {
+              blurRadius: 2.0,
+              refraction: 1.54,
+              chromatic: 0.066,
+              edgeReflection: 0.085,
+              vibrancy: 1.22,
+              frost: 0.0,
+              tintColor: '#FFFFFF',
+              tintAlpha: 0.12,
+            }
+        : baseOptics;
     const resolvedBlur = blurRadius !== undefined ? blurRadius : optics.blurRadius;
     const radius =
       dims.w > 0 && dims.h > 0
         ? Math.min(borderRadius, dims.w / 2, dims.h / 2)
         : borderRadius;
 
-    const animStyle = useAnimatedStyle(() => ({
-      transform: [{ scale: interpolate(pressProgress.value, [0, 1], [1, 1.05]) }],
-    }));
+    // Volume-preserving water-drop jelly stretch along pull vector + smooth optical swell
+    const animStyle = useAnimatedStyle(() => {
+      const baseScale = interpolate(pressProgress.value, [0, 1], [1, 1.048]);
+      const ax = Math.min(1, Math.abs(pullX.value) / 7);
+      const ay = Math.min(1, Math.abs(pullY.value) / 7);
+      const stretchX = 1 + ax * 0.044 - ay * 0.024;
+      const stretchY = 1 + ay * 0.044 - ax * 0.024;
+      return {
+        transform: [
+          { translateX: pullX.value },
+          { translateY: pullY.value },
+          { scaleX: baseScale * stretchX },
+          { scaleY: baseScale * stretchY },
+        ],
+      };
+    });
 
     const innerGlowStyle = useAnimatedStyle(() => ({
       opacity: interpolate(
         pressProgress.value,
         [0, 1],
-        [0, isTinted ? 0.22 : isDark ? 0.20 : 0.28]
+        [0, isTinted ? 0.24 : isDark ? 0.22 : 0.32]
       ),
     }));
 
@@ -155,14 +292,6 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
       if (w > 0 && h > 0 && (Math.abs(w - dims.w) > 0.5 || Math.abs(h - dims.h) > 0.5)) {
         setDims({ w, h });
       }
-    };
-
-    const handlePressIn = () => {
-      pressProgress.value = withSpring(1, TACTILE_SPRING);
-    };
-
-    const handlePressOut = () => {
-      pressProgress.value = withSpring(0, TACTILE_SPRING);
     };
 
     const fallbackDomeColors: [string, string, string, string] = isTinted
@@ -209,10 +338,9 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
           ? 'rgba(255, 255, 255, 0.26)'
           : 'rgba(15, 23, 42, 0.14)'
         : isDark
-          ? 'rgba(255, 255, 255, 0.19)'
-          : 'rgba(15, 23, 42, 0.12)';
+          ? 'rgba(255, 255, 255, 0.16)'
+          : 'rgba(255, 255, 255, 0.55)';
 
-    // High-floating iOS 26/27 3D optical elevation shadows (clearly lifts pills off BOTH #000000 and #FFFFFF!)
     const boxShadowValue = posterSurface
       ? '0px 6px 16px -2px rgba(0, 0, 0, 0.28), 0px 2px 5px 0px rgba(0, 0, 0, 0.14)'
       : isTinted
@@ -244,12 +372,13 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
             {
               borderRadius: radius,
               backgroundColor: lensBg,
-              borderWidth: StyleSheet.hairlineWidth,
+              borderCurve: 'continuous',
+              borderWidth: 0.5,
               borderColor: hairlineBorderColor,
             },
           ]}
         >
-          {/* Native AGSL GPU Refraction + Chromatic Dispersion + Clean Frost */}
+          {/* Native AGSL GPU Refraction + Chromatic Dispersion + Live Tracking on Pull */}
           {renderNativeGlass ? (
             <NativeGlassAny
               groupId={groupId}
@@ -261,13 +390,13 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
               edgeReflection={optics.edgeReflection}
               vibrancy={optics.vibrancy}
               frost={optics.frost}
-              surfaceMode={_glassStyleMode === 'blur' ? 1 : 0}
-              causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.09 : 0.11) : 0}
-              rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.16 : 0.20) : 0}
+              surfaceMode={_glassStyleMode === 'blur' ? 1 : 2}
+              causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.10 : 0.12) : 0}
+              rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.18 : 0.22) : 0}
               tintColor={optics.tintColor}
               tintAlpha={optics.tintAlpha}
               interactive={interactive}
-              liveTrack={liveTrack}
+              liveTrack={liveTrack || (allowTouchLive && touchLive)}
               adaptiveContrast={false}
               style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
             />
@@ -333,35 +462,26 @@ export const AppleGlassCapsule: React.FC<AppleGlassCapsuleProps> = React.memo(
             ]}
           />
 
-          {/* Foreground Icon / Label Content (receives ALL extracted padding inside lens!) */}
+          {/* Foreground Icon / Label Content */}
           <View style={[styles.contentLayer, extractedPadding, contentStyle]}>{children}</View>
         </View>
       </View>
     );
 
-    if (!onPress && !onLongPress) {
+    if (!hasHandler) {
       return containerStyle ? <View style={containerStyle}>{elevatedShell}</View> : elevatedShell;
     }
 
     return (
-      <Animated.View style={[containerStyle, animStyle]}>
-        <Pressable
-          disabled={disabled}
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
-          onPress={() => {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            onPress?.();
-          }}
-          onLongPress={() => {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            onLongPress?.();
-          }}
-          style={styles.pressableFill}
+      <GestureDetector gesture={gesture}>
+        <Animated.View
+          accessibilityRole="button"
+          accessibilityState={{ disabled }}
+          style={[containerStyle, animStyle]}
         >
           {elevatedShell}
-        </Pressable>
-      </Animated.View>
+        </Animated.View>
+      </GestureDetector>
     );
   }
 );
@@ -371,6 +491,7 @@ export interface AppleGlassCircleButtonProps {
   groupId?: string;
   useNativeBackdrop?: boolean;
   liveTrack?: boolean;
+  allowTouchLive?: boolean;
   posterSurface?: boolean;
   size?: number;
   active?: boolean;
@@ -387,6 +508,7 @@ export const AppleGlassCircleButton: React.FC<AppleGlassCircleButtonProps> = Rea
     groupId = 'mail_inbox',
     useNativeBackdrop = true,
     liveTrack = false,
+    allowTouchLive = true,
     posterSurface = false,
     size = 42,
     active = false,
@@ -401,6 +523,7 @@ export const AppleGlassCircleButton: React.FC<AppleGlassCircleButtonProps> = Rea
       groupId={groupId}
       useNativeBackdrop={useNativeBackdrop}
       liveTrack={liveTrack}
+      allowTouchLive={allowTouchLive}
       posterSurface={posterSurface}
       borderRadius={size / 2}
       active={active}
@@ -419,7 +542,6 @@ export const AppleGlassCircleButton: React.FC<AppleGlassCircleButtonProps> = Rea
 );
 
 const styles = StyleSheet.create({
-  pressableFill: { width: '100%' },
   elevationOuter: {
     backgroundColor: 'transparent',
     overflow: 'visible',
@@ -439,4 +561,3 @@ const styles = StyleSheet.create({
   contentLayer: { flex: 1 },
   centered: { alignItems: 'center', justifyContent: 'center' },
 });
-

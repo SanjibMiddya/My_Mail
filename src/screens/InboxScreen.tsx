@@ -40,7 +40,7 @@ import {
   type InboxFilterState,
 } from '../components/FiltersSheetModal';
 import { IosGlassPopover } from '../components/IosGlassPopover';
-import { GlassDialog, GlassTabs, toast } from '../components/liquid-glass';
+import { GlassDialog, GlassInput, GlassTabBar, GlassTabs, toast } from '../components/liquid-glass';
 import { LiquidMorphMenu } from '../components/LiquidMorphMenu';
 import { MessagePeekModal } from '../components/MessagePeekModal';
 import { PrioritySummaryCard, type PrioritySummaryRow } from '../components/PrioritySummaryCard';
@@ -603,14 +603,14 @@ export const InboxScreen: React.FC<Props> = ({
   });
 
   const compactHeaderStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [34, 62], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(scrollY.value, [18, 44], [0, 1], Extrapolation.CLAMP),
     transform: [
-      { translateY: interpolate(scrollY.value, [34, 62], [4, 0], Extrapolation.CLAMP) },
+      { translateY: interpolate(scrollY.value, [18, 44], [4, 0], Extrapolation.CLAMP) },
     ],
   }));
 
   const largeTitleStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [0, 40], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(scrollY.value, [0, 44], [1, 0], Extrapolation.CLAMP),
   }));
 
   const orderedVisibleIdsRef = useRef<string[]>([]);
@@ -1200,13 +1200,14 @@ export const InboxScreen: React.FC<Props> = ({
           removeClippedSubviews={Platform.OS === 'android'}
           updateCellsBatchingPeriod={32}
           keyboardShouldPersistTaps="handled"
+          decelerationRate={0.998}
           overScrollMode="never"
           bounces
           ListHeaderComponent={listHeader}
           contentContainerStyle={{
             paddingTop: metrics.listPaddingTop,
             paddingBottom: searchOpen
-              ? keyboardHeight + 96
+              ? keyboardHeight + 148
               : metrics.listPaddingBottom,
           }}
           ListEmptyComponent={
@@ -1442,33 +1443,61 @@ export const InboxScreen: React.FC<Props> = ({
           pointerEvents="box-none"
           style={[styles.floatingSearchBottomWrap, searchBarAnimStyle]}
         >
-          <AppleGlassCapsule
-            theme={theme}
+          <GlassTabBar<'to' | 'from' | 'subject' | 'body'>
+            compact
+            allowDeselect
             groupId="mail_inbox"
-            borderRadius={23}
-            containerStyle={{ flex: 1 }}
-            style={styles.activeSearchPill}
-            contentStyle={styles.activeSearchContent}
-          >
-            <SfMailIcon name="search" size={19.5} color={searchGlassInk} />
-            <TextInput
-              value={searchQuery}
-              onChangeText={(txt) => void runSearch(txt)}
-              placeholder="Search"
-              placeholderTextColor={searchGlassInk}
-              style={[
-                styles.bottomSearchInput,
-                { color: theme.textPrimary, fontFamily: SF_FONT.regular },
-              ]}
-              autoFocus
-              returnKeyType="search"
-            />
-            {searchQuery.length > 0 && (
-              <Pressable onPress={() => void runSearch('')} hitSlop={8}>
-                <SfMailIcon name="close-circle" size={18} color={theme.textTertiary} />
-              </Pressable>
-            )}
-          </AppleGlassCapsule>
+            isDark={isDark}
+            accentColor={theme.accentBlue}
+            value={searchTokens.field ?? null}
+            onValueChange={(field) => void runSearch(searchQuery, { field })}
+            onDeselect={() => void runSearch(searchQuery, { field: null })}
+            items={[
+              {
+                value: 'to',
+                label: 'To',
+                icon: (_active, color) => <SfMailIcon name="paperplane" size={14} color={color} />,
+              },
+              {
+                value: 'from',
+                label: 'From',
+                icon: (_active, color) => <SfMailIcon name="person" size={14} color={color} />,
+              },
+              {
+                value: 'subject',
+                label: 'Subject',
+                icon: (_active, color) => <SfMailIcon name="doc" size={14} color={color} />,
+              },
+              {
+                value: 'body',
+                label: 'Body',
+                icon: (_active, color) => <SfMailIcon name="mail" size={14} color={color} />,
+              },
+            ]}
+          />
+          <GlassInput
+            size="lg"
+            groupId="mail_inbox"
+            isDark={isDark}
+            value={searchQuery}
+            onValueChange={(nextTxt) => void runSearch(nextTxt)}
+            placeholder={
+              searchTokens.field === 'to'
+                ? 'Search To…'
+                : searchTokens.field === 'from'
+                  ? 'Search From…'
+                  : searchTokens.field === 'subject'
+                    ? 'Search Subject…'
+                    : searchTokens.field === 'body'
+                      ? 'Search Body…'
+                      : 'Search'
+            }
+            placeholderTextColor={searchGlassInk}
+            start={<SfMailIcon name="search" size={19} color={searchGlassInk} />}
+            clearable
+            autoFocus
+            returnKeyType="search"
+          />
         </Animated.View>
       ) : editMode ? (
         <Animated.View
@@ -1966,7 +1995,7 @@ const styles = StyleSheet.create({
     left: 112,
     right: 112,
   },
-  compactTitle: { fontSize: 15.5, fontWeight: '600', letterSpacing: -0.2, includeFontPadding: false },
+  compactTitle: { fontSize: 17, fontWeight: '600', lineHeight: 22, letterSpacing: -0.41, includeFontPadding: false },
   compactSub: { fontSize: 10.5, fontWeight: '500', includeFontPadding: false },
   topRightCluster: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   navPillText: { fontSize: 15, fontWeight: '600', includeFontPadding: false },
@@ -1981,8 +2010,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 10,
   },
-  largeTitle: { fontSize: 34, fontWeight: '700', letterSpacing: -0.6 },
-  largeSubtitle: { fontSize: 12.5, fontWeight: '500', marginTop: 1 },
+  largeTitle: { fontSize: 34, fontWeight: '700', lineHeight: 41, letterSpacing: -0.4, includeFontPadding: false },
+  largeSubtitle: { fontSize: 13, fontWeight: '500', letterSpacing: -0.08, marginTop: 1, includeFontPadding: false },
   undoInlineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2071,9 +2100,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 14,
     right: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 8,
   },
   activeSearchPill: { height: 46, paddingHorizontal: 14 },
   activeSearchContent: { flexDirection: 'row', alignItems: 'center', gap: 8 },

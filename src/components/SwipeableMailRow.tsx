@@ -1,11 +1,12 @@
 import { formatMailListDate, useTimeFormat } from '../utils/timeFormat';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   Extrapolation,
   FadeIn,
   FadeOut,
@@ -15,6 +16,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { SenderAvatar } from './SenderAvatar';
 import { APPLE_FLAG_COLORS, SF_FONT, type MailThemeTokens } from '../theme/tokens';
@@ -168,6 +170,8 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
     onTrash,
     onMore,
   }) => {
+    const { width: winWidth } = useWindowDimensions();
+    const fullSwipePx = Math.max(175, Math.round((winWidth || 390) * 0.65));
     const translateX = useSharedValue(0);
     const startX = useSharedValue(0);
     const hapticArmed = useSharedValue(false);
@@ -179,7 +183,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
         clearTimeout(pressHighlightTimerRef.current);
         pressHighlightTimerRef.current = null;
       }
-      rowPressed.value = withSpring(0, { damping: 28, stiffness: 420, mass: 0.7 });
+      rowPressed.value = withTiming(0, { duration: 220, easing: Easing.out(Easing.quad) });
     }, [rowPressed]);
     useEffect(() => () => {
       if (pressHighlightTimerRef.current) clearTimeout(pressHighlightTimerRef.current);
@@ -271,27 +275,29 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             runOnJS(notifyOpened)();
           })
           .onUpdate((e) => {
-            const next = Math.max(-255, Math.min(220, startX.value + e.translationX));
+            const maxRight = Math.max(240, fullSwipePx + 36);
+            const maxLeft = Math.max(270, fullSwipePx + 36);
+            const next = Math.max(-maxLeft, Math.min(maxRight, startX.value + e.translationX));
             translateX.value = next;
 
-            const crossedFull = Math.abs(next) >= FULL_SWIPE_THRESHOLD;
+            const crossedFull = Math.abs(next) >= fullSwipePx;
             if (crossedFull && !hapticArmed.value) {
               hapticArmed.value = true;
-              runOnJS(triggerLightHaptic)();
+              runOnJS(triggerHeavyHaptic)();
             } else if (!crossedFull && hapticArmed.value) {
               hapticArmed.value = false;
             }
           })
           .onEnd((e) => {
             const x = translateX.value;
-            if (x >= FULL_SWIPE_THRESHOLD || (x > 105 && e.velocityX > 760)) {
+            if (x >= fullSwipePx || (x > 105 && e.velocityX > 760)) {
               translateX.value = withSpring(0, SWIPE_SPRING);
               runOnJS(notifyClosed)();
               runOnJS(triggerHeavyHaptic)();
               runOnJS(onToggleSeen)(message);
               return;
             }
-            if (x <= -FULL_SWIPE_THRESHOLD || (x < -125 && e.velocityX < -760)) {
+            if (x <= -fullSwipePx || (x < -125 && e.velocityX < -760)) {
               translateX.value = withSpring(0, SWIPE_SPRING);
               runOnJS(notifyClosed)();
               runOnJS(triggerHeavyHaptic)();
@@ -314,14 +320,11 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
     );
 
     const rowStyle = useAnimatedStyle(() => ({
-      transform: [
-        { translateX: translateX.value },
-        { scale: interpolate(rowPressed.value, [0, 1], [1, 0.985]) },
-      ],
+      transform: [{ translateX: translateX.value }],
     }));
 
     const rowPressHighlightStyle = useAnimatedStyle(() => ({
-      opacity: interpolate(rowPressed.value, [0, 1], [0, theme.mode === 'dark' ? 0.12 : 0.06]),
+      opacity: rowPressed.value,
     }));
 
     const leftSwipeScaleStyle = useAnimatedStyle(() => ({
@@ -389,7 +392,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             }}
             style={styles.circleActionCol}
           >
-            <View style={[styles.swipeCircle, { backgroundColor: '#8E8E93' }]}>
+            <View style={[styles.swipeCircle, { backgroundColor: theme.swipeMore }]}>
               <SfMailIcon name="ellipsis-horizontal" size={21} color="#FFFFFF" />
             </View>
             <Text style={[styles.circleCaption, { color: theme.textSecondary, fontFamily: SF_FONT.semibold }]}>
@@ -462,13 +465,13 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
             ]}
           >
             <Pressable
+              android_ripple={undefined}
               onPressIn={() => {
-                if (pressHighlightTimerRef.current) clearTimeout(pressHighlightTimerRef.current);
-                // 85ms delay so vertical scroll & pull-to-refresh NEVER trigger false row highlight!
-                pressHighlightTimerRef.current = setTimeout(() => {
+                if (pressHighlightTimerRef.current) {
+                  clearTimeout(pressHighlightTimerRef.current);
                   pressHighlightTimerRef.current = null;
-                  rowPressed.value = withSpring(1, { damping: 28, stiffness: 420, mass: 0.7 });
-                }, 115);
+                }
+                rowPressed.value = 1;
               }}
               onPressOut={clearPressHighlight}
               onPress={() => {
@@ -494,7 +497,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                 pointerEvents="none"
                 style={[
                   styles.pressPillBg,
-                  { backgroundColor: theme.mode === 'dark' ? '#FFFFFF' : '#000000' },
+                  { backgroundColor: theme.cardPressed },
                   rowPressHighlightStyle,
                 ]}
               />
@@ -513,7 +516,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                   </View>
                 </Animated.View>
               ) : (
-                <View style={[styles.unreadCol, { paddingTop: showContactPhotos ? 27.5 : 18 }]}>
+                <View style={[styles.unreadCol, { paddingTop: 17 }]}>
                   {isVip && !message.isSeen ? (
                     <SfMailIcon name="star" size={11} color="#FFCC00" />
                   ) : !message.isSeen ? (
@@ -542,8 +545,8 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                       styles.senderText,
                       {
                         color: theme.textPrimary,
-                        fontFamily: message.isSeen ? SF_FONT.semibold : SF_FONT.bold,
-                        fontWeight: message.isSeen ? '600' : '700',
+                        fontFamily: SF_FONT.semibold,
+                        fontWeight: '600',
                       },
                     ]}
                   >
@@ -560,7 +563,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                     {message.snoozedUntil && message.snoozedUntil > Date.now() ? (
                       <SfMailIcon name="time" size={12} color={theme.archivePurple} />
                     ) : null}
-                    <Text style={[styles.dateText, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}>
+                    <Text style={[styles.dateText, { color: theme.textTertiary, fontFamily: SF_FONT.regular }]}>
                       {formatMailListDate(message.receivedAt, timeFormat)}
                     </Text>
                     {message.threadCount > 1 && (
@@ -580,7 +583,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                         </Text>
                       </View>
                     )}
-                    <SfMailIcon name="chevron-forward" size={15} color={theme.textTertiary} />
+                    <SfMailIcon name="chevron-forward" size={13} color={theme.textQuaternary} />
                   </View>
                 </View>
 
@@ -615,8 +618,8 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                       {
                         flex: 1,
                         color: theme.textPrimary,
-                        fontFamily: message.isSeen ? SF_FONT.regular : SF_FONT.semibold,
-                        fontWeight: message.isSeen ? '400' : '600',
+                        fontFamily: SF_FONT.regular,
+                        fontWeight: '400',
                       },
                     ]}
                   >
@@ -627,7 +630,7 @@ export const SwipeableMailRow: React.FC<Props> = React.memo(
                 {previewLines > 0 && displaySnippet.length > 0 && (
                   <Text
                     numberOfLines={previewLines}
-                    style={[styles.snippetText, { color: theme.textSecondary, fontFamily: SF_FONT.regular }]}
+                    style={[styles.snippetText, { color: theme.textTertiary, fontFamily: SF_FONT.regular }]}
                   >
                     {displaySnippet}
                   </Text>
@@ -791,19 +794,19 @@ const styles = StyleSheet.create({
   rowSurface: { width: '100%' },
   pressPillBg: {
     position: 'absolute',
-    top: 3,
-    bottom: 3,
-    left: 6,
-    right: 6,
-    borderRadius: 14,
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    borderRadius: 0,
   },
   rowInner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    paddingLeft: 4,
+    paddingLeft: 16,
   },
-  unreadCol: { width: 18, alignItems: 'center', paddingTop: 18 },
-  unreadDot: { width: 9, height: 9, borderRadius: 4.5 },
+  unreadCol: { width: 16, alignItems: 'center', paddingTop: 17 },
+  unreadDot: { width: 10, height: 10, borderRadius: 5 },
   checkboxCol: {
     width: 34,
     alignItems: 'center',
@@ -842,7 +845,7 @@ const styles = StyleSheet.create({
   contentCol: {
     flex: 1,
     paddingVertical: 11,
-    paddingRight: 14,
+    paddingRight: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   topLine: {
@@ -851,9 +854,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 6,
   },
-  senderText: { flex: 1, fontSize: 16, letterSpacing: -0.25 },
+  senderText: {
+    flex: 1,
+    fontSize: 17,
+    lineHeight: 22,
+    letterSpacing: -0.41,
+    includeFontPadding: false,
+  },
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  dateText: { fontSize: 13.5 },
+  dateText: {
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: -0.24,
+    includeFontPadding: false,
+  },
   threadBadgePill: {
     paddingHorizontal: 5.5,
     paddingVertical: 1,
@@ -867,7 +881,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 1.5,
+    marginTop: 2,
   },
   toCcPill: {
     paddingHorizontal: 5,
@@ -876,8 +890,19 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   toCcPillText: { fontSize: 10, fontWeight: '600', includeFontPadding: false },
-  subjectText: { fontSize: 14.5, letterSpacing: -0.15 },
-  snippetText: { fontSize: 14, lineHeight: 18.5, marginTop: 2 },
+  subjectText: {
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: -0.24,
+    includeFontPadding: false,
+  },
+  snippetText: {
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: -0.24,
+    marginTop: 2,
+    includeFontPadding: false,
+  },
   otpPillRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -176,7 +176,7 @@ half4 main(float2 fragCoord) {
   float shimmer = 0.5 + 0.5 * sin(uTime * 3.1 - (edge.x / edge.y) * 4.0 * PI);
   float breath = 0.82 + 0.18 * sin(uTime * 1.45);
   float outerFade = smoothstep(maxBand, maxBand * 0.58, inset);
-  float rimA = hug * outerFade * uStrength * breath * mix(1.0, 0.72 + 0.28 * shimmer, uPulse);
+  float rimA = clamp(hug * outerFade * uStrength * 1.28 * breath * mix(1.0, 0.74 + 0.26 * shimmer, uPulse), 0.0, 1.0);
 
   float line = 1.0 - smoothstep(uHairW * 0.5, uHairW * 0.5 + 0.85, inset);
   float hairA = line * uHairO * breath * mix(0.55, 1.0, smoothstep(0.1, 1.5, thickness)) * mix(1.0, 0.6 + 0.4 * shimmer, uPulse);
@@ -185,10 +185,12 @@ half4 main(float2 fragCoord) {
 
   float aroundA = (abs(c.x) < 0.001 && abs(c.y) < 0.001) ? 0.0 : atan(c.y / safeSize.y, c.x / safeSize.x);
   float3 rimLab = paletteAt(aroundA / (2.0 * PI) + uTime * (0.14 + 0.20 * uPulse) + inset * 0.002);
-  rimLab.yz *= 1.15;
+  rimLab.yz *= 1.65;
   float3 rgb = oklabToSRGB(rimLab);
+  float auroraLuma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+  rgb = clamp(mix(float3(auroraLuma), rgb, 1.42), 0.0, 1.0);
   if (hairA > 0.001) {
-    float3 hairTone = mix(rgb, mix(float3(1.0), float3(0.06), uLight), uHairWhite * (0.52 + 0.48 * shimmer));
+    float3 hairTone = mix(rgb, mix(float3(1.0), float3(0.06), uLight), uHairWhite * (0.22 + 0.28 * shimmer));
     rgb = (rgb * rimA * (1.0 - hairA) + hairTone * hairA) / max(total, 0.001);
   }
   float noise = dither(fragCoord) * 2.0 / 255.0;

@@ -169,11 +169,14 @@ export type MailboxFilter =
   | { kind: 'smart'; smartId: SmartMailboxId; title: string }
   | { kind: 'folder'; accountId: string; folderFullName: string; title: string };
 
+export type SearchFieldFilter = 'to' | 'from' | 'subject' | 'body';
+
 export interface SearchFilterTokens {
   unreadOnly: boolean;
   flaggedOnly: boolean;
   hasAttachments: boolean;
   scope: 'all' | 'current';
+  field?: SearchFieldFilter | null;
 }
 
 export interface NormalizedFolderInput {

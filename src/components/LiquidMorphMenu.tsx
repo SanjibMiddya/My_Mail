@@ -1,29 +1,45 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   Extrapolation,
   interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import {
+  isLiquidGlassMetaballAvailable,
   isLiquidGlassNativeAvailable,
+  LiquidGlassMetaballView,
   LiquidGlassSurface,
 } from '../../modules/liquid-glass';
 import { getMenuGlassOptics, getPillGlassOptics, useGlassStyleMode } from '../theme/glassPreset';
 import { SF_FONT, type MailThemeTokens } from '../theme/tokens';
 import { SfMailIcon, type SfMailIconName } from './SfMailIcons';
 
-const MORPH_SPRING = { damping: 28, stiffness: 360, mass: 0.72 } as const;
-const PILL_SLIDE_SPRING = { damping: 24, stiffness: 460, mass: 0.5 } as const;
-const PILL_OPACITY_SPRING = { damping: 22, stiffness: 420, mass: 0.55 } as const;
-const TACTILE_SPRING = { damping: 28, stiffness: 450, mass: 0.6 } as const;
+const HAS_METABALL = isLiquidGlassMetaballAvailable();
 const HAS_NATIVE_GLASS = isLiquidGlassNativeAvailable();
 const NativeGlassAny = LiquidGlassSurface as unknown as React.ComponentType<Record<string, unknown>>;
+
+const PILL_SLIDE_SPRING = { damping: 26, stiffness: 440, mass: 0.55 } as const;
+const PILL_OPACITY_SPRING = { damping: 24, stiffness: 400, mass: 0.55 } as const;
+const PRESS_SPRING = { damping: 28, stiffness: 360, mass: 0.74 } as const;
+const RETURN_SPRING = { damping: 26, stiffness: 300, mass: 0.76 } as const;
+const FALLBACK_OPEN_EASE = Easing.bezier(0.18, 0.96, 0.26, 1.0);
+const FALLBACK_CLOSE_EASE = Easing.bezier(0.28, 0.90, 0.34, 1.0);
 
 export interface LiquidMorphMenuItem {
   id: string;
@@ -48,6 +64,7 @@ interface Props {
 
 const ROW_HEIGHT = 40;
 const LIST_PAD_V = 5;
+const BTN_SIZE = 40;
 
 const LiquidMorphMenuInner: React.FC<Props> = ({
   open,
@@ -61,42 +78,102 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
   headerHeight = 0,
   items,
 }) => {
-  const progress = useSharedValue(open ? 1 : 0);
+  const win = useWindowDimensions();
+  const glassStyleMode = useGlassStyleMode();
+  const isDark = theme.mode === 'dark';
+  const useMetaball = HAS_METABALL && glassStyleMode !== 'solid';
+
+  const [rootSize, setRootSize] = useState({ w: win.width, h: win.height });
+  const [mounted, setMounted] = useState(open);
+  const [metaballActive, setMetaballActive] = useState(open);
+  const [measuredHeaderH, setMeasuredHeaderH] = useState(headerHeight);
+
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const firedGuardRef = useRef(false);
+
+  const contentOp = useSharedValue(open ? 1 : 0);
+  const backdropOp = useSharedValue(open ? 1 : 0);
+  const fallbackProg = useSharedValue(open ? 1 : 0);
   const collapsedPress = useSharedValue(0);
+  const pullX = useSharedValue(0);
+  const pullY = useSharedValue(0);
   const activeIndex = useSharedValue(-1);
   const pillY = useSharedValue(0);
 
-  const [renderedOpen, setRenderedOpen] = useState(open);
-  const [isMorphing, setIsMorphing] = useState(false);
-  const [measuredHeaderH, setMeasuredHeaderH] = useState(headerHeight);
-  const firedGuardRef = useRef(false);
-
   const effectiveHeaderH = headerContent ? Math.max(measuredHeaderH, headerHeight) : 0;
-  // Exact mathematical height: measured header + rows + top/bottom list padding + 2px optical safety
   const expandedHeight = effectiveHeaderH + items.length * ROW_HEIGHT + LIST_PAD_V * 2 + 2;
-  const isDark = theme.mode === 'dark';
 
   useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     if (open) {
       firedGuardRef.current = false;
       collapsedPress.value = 0;
-      setRenderedOpen(true);
-      setIsMorphing(true);
+      pullX.value = 0;
+      pullY.value = 0;
       activeIndex.value = -1;
-      progress.value = withSpring(1, MORPH_SPRING);
-      const settle = setTimeout(() => setIsMorphing(false), 460);
-      return () => clearTimeout(settle);
+      setMounted(true);
+      backdropOp.value = withTiming(1, { duration: 200, easing: Easing.out(Easing.cubic) });
+      if (useMetaball) {
+        requestAnimationFrame(() => {
+          setMetaballActive(true);
+          contentOp.value = withDelay(
+            65,
+            withTiming(1, { duration: 210, easing: Easing.out(Easing.cubic) })
+          );
+        });
+      } else {
+        setMetaballActive(true);
+        fallbackProg.value = withTiming(1, { duration: 320, easing: FALLBACK_OPEN_EASE });
+        contentOp.value = withDelay(
+          55,
+          withTiming(1, { duration: 200, easing: Easing.out(Easing.cubic) })
+        );
+      }
+      return undefined;
     }
-    collapsedPress.value = 0;
+
     activeIndex.value = -1;
-    setIsMorphing(true);
-    progress.value = withSpring(0, MORPH_SPRING);
-    const t = setTimeout(() => {
-      setIsMorphing(false);
-      setRenderedOpen(false);
-    }, 260);
-    return () => clearTimeout(t);
-  }, [open, progress, activeIndex, collapsedPress]);
+    setMetaballActive(false);
+    contentOp.value = withTiming(0, { duration: 75, easing: Easing.in(Easing.quad) });
+    backdropOp.value = withTiming(0, { duration: 190, easing: Easing.in(Easing.quad) });
+    if (!useMetaball) {
+      fallbackProg.value = withTiming(0, { duration: 250, easing: FALLBACK_CLOSE_EASE });
+    }
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setMounted(false);
+    }, 265);
+    return undefined;
+  }, [
+    activeIndex,
+    backdropOp,
+    collapsedPress,
+    contentOp,
+    fallbackProg,
+    open,
+    pullX,
+    pullY,
+    useMetaball,
+  ]);
+
+  const handleRootLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    const h = e.nativeEvent.layout.height;
+    if (w > 100 && h > 100) {
+      setRootSize((prev) =>
+        Math.abs(prev.w - w) > 0.5 || Math.abs(prev.h - h) > 0.5 ? { w, h } : prev
+      );
+    }
+  }, []);
 
   const fireTickHaptic = useCallback(() => {
     void Haptics.selectionAsync();
@@ -110,20 +187,25 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
         if (chosen) {
           firedGuardRef.current = true;
           void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          // Snap menu closed IMMEDIATELY so it NEVER ghosts behind an opening/closing Card Sheet!
+          if (closeTimerRef.current) {
+            clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = null;
+          }
           activeIndex.value = -1;
-          progress.value = 0;
-          setIsMorphing(false);
-          setRenderedOpen(false);
+          contentOp.value = 0;
+          backdropOp.value = 0;
+          fallbackProg.value = 0;
+          setMetaballActive(false);
+          setMounted(false);
           onToggle(false);
           chosen.onPress();
         }
       }
     },
-    [items, onToggle, activeIndex, progress]
+    [activeIndex, backdropOp, contentOp, fallbackProg, items, onToggle]
   );
 
-  // Instant reliable TAP gesture (handles normal single taps with 0 missed touches!)
+  // Instant reliable TAP + continuous finger-drag selection inside the morphed droplet menu
   const tapGesture = Gesture.Tap()
     .maxDistance(10)
     .onBegin((e) => {
@@ -143,7 +225,6 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
       }
     });
 
-  // Continuous finger-drag gesture (activates once finger slides >= 6px)
   const dragGesture = Gesture.Pan()
     .minDistance(6)
     .onStart((e) => {
@@ -186,32 +267,95 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
 
   const composedMenuGesture = Gesture.Simultaneous(tapGesture, dragGesture);
 
-  const morphOuterStyle = useAnimatedStyle(() => {
-    const tapScale = open ? 1 : interpolate(collapsedPress.value, [0, 1], [1, 1.07]);
+  const openFromTrigger = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onToggle(true);
+  }, [onToggle]);
+
+  // Water-drop jelly pull on the collapsed `•••` trigger button
+  const triggerGesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .maxDistance(16)
+      .onBegin(() => {
+        collapsedPress.value = withSpring(1, PRESS_SPRING);
+      })
+      .onEnd((_, ok) => {
+        if (ok) runOnJS(openFromTrigger)();
+      })
+      .onFinalize(() => {
+        collapsedPress.value = withSpring(0, RETURN_SPRING);
+      });
+
+    const pan = Gesture.Pan()
+      .minDistance(7)
+      .onBegin(() => {
+        collapsedPress.value = withSpring(1, PRESS_SPRING);
+      })
+      .onUpdate((e) => {
+        const resist = (d: number) => {
+          const s = d < 0 ? -1 : 1;
+          return s * (6 * (1 - Math.exp(-Math.abs(d) / 72)));
+        };
+        pullX.value = resist(e.translationX);
+        pullY.value = resist(e.translationY);
+      })
+      .onEnd((e) => {
+        if (Math.hypot(e.translationX, e.translationY) < 24) {
+          runOnJS(openFromTrigger)();
+        }
+      })
+      .onFinalize(() => {
+        collapsedPress.value = withSpring(0, RETURN_SPRING);
+        pullX.value = withSpring(0, RETURN_SPRING);
+        pullY.value = withSpring(0, RETURN_SPRING);
+      });
+
+    return Gesture.Exclusive(tap, pan);
+  }, [collapsedPress, openFromTrigger, pullX, pullY]);
+
+  // Exact root-space geometry for 0.0px pixel-aligned AGSL `grow_morph` metaball
+  const primaryX = Math.max(12, rootSize.w - rightOffset - BTN_SIZE);
+  const primaryY = topOffset;
+  const secondaryX = Math.max(12, rootSize.w - rightOffset - expandedWidth);
+  const secondaryY = Math.min(
+    topOffset + BTN_SIZE + 8,
+    Math.max(54, rootSize.h - 90 - expandedHeight)
+  );
+
+  const triggerAnimStyle = useAnimatedStyle(() => {
+    const s = interpolate(collapsedPress.value, [0, 1], [1, 1.06]);
+    const ax = Math.min(1, Math.abs(pullX.value) / 6);
+    const ay = Math.min(1, Math.abs(pullY.value) / 6);
     return {
-      width: interpolate(progress.value, [0, 1], [40, expandedWidth], Extrapolation.CLAMP),
-      height: interpolate(progress.value, [0, 1], [40, expandedHeight], Extrapolation.CLAMP),
-      borderRadius: interpolate(progress.value, [0, 1], [20, 24], Extrapolation.CLAMP),
-      transform: [{ scale: tapScale }],
+      transform: [
+        { translateX: pullX.value },
+        { translateY: pullY.value },
+        { scaleX: s * (1 + ax * 0.045 - ay * 0.025) },
+        { scaleY: s * (1 + ay * 0.045 - ax * 0.025) },
+      ],
     };
   });
 
-  const collapsedIconStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.14], [1, 0], Extrapolation.CLAMP),
-    transform: [
-      { scale: interpolate(progress.value, [0, 0.14], [1, 0.65], Extrapolation.CLAMP) },
-    ],
-  }));
-
   const collapsedGlowStyle = useAnimatedStyle(() => ({
-    opacity: open ? 0 : interpolate(collapsedPress.value, [0, 1], [0, isDark ? 0.25 : 0.35]),
+    opacity: interpolate(collapsedPress.value, [0, 1], [0, isDark ? 0.24 : 0.34]),
   }));
 
-  const expandedContentStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0.10, 0.52], [0, 1], Extrapolation.CLAMP),
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: backdropOp.value,
+  }));
+
+  const contentAnimStyle = useAnimatedStyle(() => ({
+    opacity: contentOp.value,
     transform: [
-      { translateY: interpolate(progress.value, [0.10, 0.72], [-6, 0], Extrapolation.CLAMP) },
+      { translateY: interpolate(contentOp.value, [0, 1], [-8, 0], Extrapolation.CLAMP) },
+      { scale: interpolate(contentOp.value, [0, 1], [0.95, 1], Extrapolation.CLAMP) },
     ],
+  }));
+
+  const fallbackShellStyle = useAnimatedStyle(() => ({
+    width: interpolate(fallbackProg.value, [0, 1], [BTN_SIZE, expandedWidth], Extrapolation.CLAMP),
+    height: interpolate(fallbackProg.value, [0, 1], [BTN_SIZE, expandedHeight], Extrapolation.CLAMP),
+    borderRadius: interpolate(fallbackProg.value, [0, 1], [20, 24], Extrapolation.CLAMP),
   }));
 
   const slidingHoverStyle = useAnimatedStyle(() => ({
@@ -220,243 +364,282 @@ const LiquidMorphMenuInner: React.FC<Props> = ({
   }));
 
   const glassInk = theme.textPrimary;
-  const _glassStyleMode = useGlassStyleMode(); void _glassStyleMode;
   const collapsedOptics = getPillGlassOptics(isDark, false, '');
   const expandedOptics = getMenuGlassOptics(isDark);
 
   return (
-    <>
-      {renderedOpen && (
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            onToggle(false);
-          }}
-          style={[styles.dismissBackdrop, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.28)' : 'transparent' }]}
-        />
-      )}
-
+    <View
+      pointerEvents="box-none"
+      onLayout={handleRootLayout}
+      style={styles.fullOverlayRoot}
+    >
+      {/* Collapsed `•••` Liquid Glass Button — transforms directly into the AGSL metaball while open! */}
       <View
-        pointerEvents="box-none"
-        style={[styles.anchorWrap, { top: topOffset, right: rightOffset }]}
+        pointerEvents={mounted ? 'none' : 'box-none'}
+        style={[
+          styles.anchorWrap,
+          { top: topOffset, right: rightOffset, opacity: mounted ? 0 : 1 },
+        ]}
       >
-        {/* Outer 3D Elevated Shadow Shell (NO overflow:hidden!) */}
-        <Animated.View
-          style={[
-            styles.outerShadowShell,
-            {
-              boxShadow: open
-                ? isDark
-                  ? '0px 20px 48px -4px rgba(0, 0, 0, 0.90), 0px 6px 18px -2px rgba(0, 0, 0, 0.70)'
-                  : '0px 18px 42px -4px rgba(15, 23, 42, 0.24), 0px 6px 16px -2px rgba(15, 23, 42, 0.14)'
-                : isDark
+        <GestureDetector gesture={triggerGesture}>
+          <Animated.View
+            style={[
+              styles.collapsedShadow,
+              {
+                boxShadow: isDark
                   ? '0px 10px 26px -3px rgba(0, 0, 0, 0.80), 0px 3px 10px -1px rgba(0, 0, 0, 0.55)'
                   : '0px 10px 24px -3px rgba(15, 23, 42, 0.20), 0px 3px 8px -1px rgba(15, 23, 42, 0.11)',
-            } as any,
-            morphOuterStyle,
-          ]}
-        >
-          {/* Inner Optical Clipped Glass Lens */}
-          <View
-            style={[
-              styles.glassShell,
-              {
-                borderRadius: open ? 24 : 20,
-                borderColor: open
-                  ? isDark
-                    ? 'rgba(255, 255, 255, 0.24)'
-                    : 'rgba(15, 23, 42, 0.14)'
-                  : isDark
-                    ? 'rgba(255, 255, 255, 0.19)'
-                    : 'rgba(15, 23, 42, 0.12)',
-                backgroundColor: HAS_NATIVE_GLASS
-                  ? 'transparent'
-                  : isDark
-                    ? 'rgba(34, 34, 40, 0.96)'
-                    : 'rgba(255, 255, 255, 0.97)',
-              },
+              } as any,
+              triggerAnimStyle,
             ]}
           >
-            {HAS_NATIVE_GLASS && (
-              <NativeGlassAny
-                groupId={groupId}
-                isDark={isDark}
-                cornerRadius={open ? 24 : 20}
-                blurRadius={open ? expandedOptics.blurRadius : collapsedOptics.blurRadius}
-                refraction={open ? expandedOptics.refraction : collapsedOptics.refraction}
-                chromatic={open ? expandedOptics.chromatic : collapsedOptics.chromatic}
-                edgeReflection={open ? expandedOptics.edgeReflection : collapsedOptics.edgeReflection}
-                vibrancy={open ? expandedOptics.vibrancy : collapsedOptics.vibrancy}
-                frost={open ? expandedOptics.frost : collapsedOptics.frost}
-                surfaceMode={_glassStyleMode === 'blur' ? 1 : 0}
-                causticStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.09 : 0.11) : 0}
-                rimMirrorStrength={_glassStyleMode === 'liquid' ? (isDark ? 0.16 : 0.20) : 0}
-                tintColor={open ? expandedOptics.tintColor : collapsedOptics.tintColor}
-                tintAlpha={open ? expandedOptics.tintAlpha : collapsedOptics.tintAlpha}
-                interactive={!open}
-                liveTrack={isMorphing}
-                adaptiveContrast={false}
-                style={StyleSheet.absoluteFill}
-              />
-            )}
-{/* Exact `IosGlassPopover` 0.75px specular rim (ZERO milky gradient wash!) */}
-            {renderedOpen && <View
-              pointerEvents="none"
+            <View
               style={[
-                styles.innerRim,
+                styles.collapsedLens,
                 {
-                  borderRadius: open ? 23.5 : 19.5,
-                  borderTopColor: isDark
-                    ? 'rgba(255, 255, 255, 0.38)'
-                    : 'rgba(255, 255, 255, 0.55)',
-                  borderLeftColor: isDark
-                    ? 'rgba(255, 255, 255, 0.10)'
-                    : 'rgba(255, 255, 255, 0.34)',
-                  borderRightColor: isDark
-                    ? 'rgba(255, 255, 255, 0.06)'
-                    : 'rgba(255, 255, 255, 0.26)',
-                  borderBottomColor: 'transparent',
+                  borderColor: isDark
+                    ? 'rgba(255, 255, 255, 0.19)'
+                    : 'rgba(15, 23, 42, 0.12)',
+                  backgroundColor: HAS_NATIVE_GLASS
+                    ? 'transparent'
+                    : isDark
+                      ? 'rgba(38, 38, 44, 0.92)'
+                      : 'rgba(255, 255, 255, 0.95)',
                 },
               ]}
-            />}
+            >
+              {HAS_NATIVE_GLASS && (
+                <NativeGlassAny
+                  groupId={groupId}
+                  isDark={isDark}
+                  cornerRadius={20}
+                  blurRadius={collapsedOptics.blurRadius}
+                  refraction={collapsedOptics.refraction}
+                  chromatic={collapsedOptics.chromatic}
+                  edgeReflection={collapsedOptics.edgeReflection}
+                  vibrancy={collapsedOptics.vibrancy}
+                  frost={collapsedOptics.frost}
+                  surfaceMode={glassStyleMode === 'blur' ? 1 : 0}
+                  causticStrength={glassStyleMode === 'liquid' ? (isDark ? 0.10 : 0.12) : 0}
+                  rimMirrorStrength={glassStyleMode === 'liquid' ? (isDark ? 0.18 : 0.22) : 0}
+                  tintColor={collapsedOptics.tintColor}
+                  tintAlpha={collapsedOptics.tintAlpha}
+                  interactive
+                  liveTrack={false}
+                  adaptiveContrast={false}
+                  style={StyleSheet.absoluteFill}
+                />
+              )}
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.collapsedGlow, collapsedGlowStyle]}
+              />
+              <SfMailIcon name="ellipsis" size={22} color={glassInk} />
+            </View>
+          </Animated.View>
+        </GestureDetector>
+      </View>
 
-            {/* Tactile Touch Glow on Collapsed `•••` */}
+      {/* Expanded Native 120Hz AGSL Metaball Droplet Morph Overlay */}
+      {mounted && (
+        <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          <Animated.View
+            pointerEvents={open ? 'auto' : 'none'}
+            style={[styles.dismissBackdrop, backdropStyle]}
+          >
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onToggle(false);
+              }}
+              style={[
+                styles.dismissFill,
+                { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(0, 0, 0, 0.04)' },
+              ]}
+            />
+          </Animated.View>
+
+          {useMetaball ? (
+            <LiquidGlassMetaballView
+              groupId={groupId}
+              mode="grow_morph"
+              isDark={isDark}
+              surfaceMode={glassStyleMode === 'blur' ? 1 : 0}
+              primaryX={primaryX}
+              primaryY={primaryY}
+              primaryW={BTN_SIZE}
+              primaryH={BTN_SIZE}
+              primaryRadius={BTN_SIZE / 2}
+              secondaryX={secondaryX}
+              secondaryY={secondaryY}
+              secondaryW={expandedWidth}
+              secondaryH={expandedHeight}
+              secondaryRadius={24}
+              tintColorA={isDark ? '#151924' : '#FFFFFF'}
+              tintAlphaA={isDark ? 0.56 : 0.52}
+              active={metaballActive}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : (
             <Animated.View
               pointerEvents="none"
-              style={[styles.collapsedGlow, collapsedGlowStyle]}
-            />
+              style={[
+                styles.fallbackShell,
+                {
+                  top: topOffset,
+                  right: rightOffset,
+                  borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.12)',
+                  backgroundColor: isDark ? 'rgba(28, 30, 38, 0.96)' : 'rgba(255, 255, 255, 0.97)',
+                },
+                fallbackShellStyle,
+              ]}
+            >
+              {HAS_NATIVE_GLASS && glassStyleMode !== 'solid' && (
+                <NativeGlassAny
+                  groupId={groupId}
+                  isDark={isDark}
+                  cornerRadius={24}
+                  blurRadius={expandedOptics.blurRadius}
+                  refraction={expandedOptics.refraction}
+                  chromatic={expandedOptics.chromatic}
+                  edgeReflection={expandedOptics.edgeReflection}
+                  vibrancy={expandedOptics.vibrancy}
+                  frost={expandedOptics.frost}
+                  tintColor={expandedOptics.tintColor}
+                  tintAlpha={expandedOptics.tintAlpha}
+                  interactive={false}
+                  liveTrack
+                  adaptiveContrast={false}
+                  style={StyleSheet.absoluteFill}
+                />
+              )}
+            </Animated.View>
+          )}
 
-            {/* Collapsed 40x40 `•••` Button Hitbox */}
-            {!open && (
-              <Pressable
-                onPressIn={() => {
-                  collapsedPress.value = withSpring(1, TACTILE_SPRING);
+          {/* Crisp Menu Content Floating Inside Morphed Liquid Droplet */}
+          <Animated.View
+            pointerEvents={open ? 'auto' : 'none'}
+            style={[
+              styles.expandedContentPos,
+              {
+                left: secondaryX,
+                top: useMetaball ? secondaryY : topOffset,
+                width: expandedWidth,
+              },
+              contentAnimStyle,
+            ]}
+          >
+            {headerContent ? (
+              <View
+                onLayout={(ev) => {
+                  const h = Math.ceil(ev.nativeEvent.layout.height);
+                  if (h > 0 && Math.abs(h - measuredHeaderH) > 1) {
+                    setMeasuredHeaderH(h);
+                  }
                 }}
-                onPressOut={() => {
-                  collapsedPress.value = withSpring(0, TACTILE_SPRING);
-                }}
-                onPress={() => {
-                  collapsedPress.value = 0;
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  onToggle(true);
-                }}
-                style={styles.collapsedHit}
               >
-                <Animated.View style={collapsedIconStyle}>
-                  <SfMailIcon name="ellipsis" size={22} color={glassInk} />
-                </Animated.View>
-              </Pressable>
-            )}
+                {headerContent}
+              </View>
+            ) : null}
 
-            {/* Expanded Morphed Liquid Menu Content */}
-            {renderedOpen && (
-              <Animated.View
-                pointerEvents={open ? 'auto' : 'none'}
-                style={[styles.expandedWrap, expandedContentStyle]}
-              >
-                {headerContent ? (
-                  <View
-                    onLayout={(ev) => {
-                      const h = Math.ceil(ev.nativeEvent.layout.height);
-                      if (h > 0 && Math.abs(h - measuredHeaderH) > 1) {
-                        setMeasuredHeaderH(h);
-                      }
-                    }}
-                  >
-                    {headerContent}
-                  </View>
-                ) : null}
+            <GestureDetector gesture={composedMenuGesture}>
+              <View style={styles.itemsListWrap}>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.slidingHoverPill,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(255, 255, 255, 0.16)'
+                        : 'rgba(0, 0, 0, 0.075)',
+                    },
+                    slidingHoverStyle,
+                  ]}
+                />
 
-                <GestureDetector gesture={composedMenuGesture}>
-                  <View style={styles.itemsListWrap}>
-                    <Animated.View
-                      pointerEvents="none"
-                      style={[
-                        styles.slidingHoverPill,
-                        {
-                          backgroundColor: isDark
-                            ? 'rgba(255, 255, 255, 0.16)'
-                            : 'rgba(0, 0, 0, 0.075)',
-                        },
-                        slidingHoverStyle,
-                      ]}
-                    />
-
-                    {items.map((item, idx) => {
-                      const ink = item.destructive ? theme.destructiveRed : theme.textPrimary;
-                      const isLast = idx === items.length - 1;
-                      return (
-                        <View key={item.id}>
-                          <View style={styles.menuRow}>
-                            <SfMailIcon
-                              name={item.icon}
-                              size={19}
-                              color={item.destructive ? theme.destructiveRed : theme.textSecondary}
-                            />
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.menuLabel,
-                                { color: ink, fontFamily: SF_FONT.medium },
-                              ]}
-                            >
-                              {item.label}
-                            </Text>
-                          </View>
-                          {!isLast && (
-                            <View
-                              style={[
-                                styles.sep,
-                                { backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.10)' },
-                              ]}
-                            />
-                          )}
-                        </View>
-                      );
-                    })}
-                  </View>
-                </GestureDetector>
-              </Animated.View>
-            )}
-          </View>
-        </Animated.View>
-      </View>
-    </>
+                {items.map((item, idx) => {
+                  const ink = item.destructive ? theme.destructiveRed : theme.textPrimary;
+                  const isLast = idx === items.length - 1;
+                  return (
+                    <View key={item.id}>
+                      <View style={styles.menuRow}>
+                        <SfMailIcon
+                          name={item.icon}
+                          size={19}
+                          color={item.destructive ? theme.destructiveRed : theme.textSecondary}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.menuLabel,
+                            { color: ink, fontFamily: SF_FONT.medium },
+                          ]}
+                        >
+                          {item.label}
+                        </Text>
+                      </View>
+                      {!isLast && (
+                        <View
+                          style={[
+                            styles.sep,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(255,255,255,0.12)'
+                                : 'rgba(0,0,0,0.10)',
+                            },
+                          ]}
+                        />
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            </GestureDetector>
+          </Animated.View>
+        </View>
+      )}
+    </View>
   );
 };
 
 export const LiquidMorphMenu = React.memo(LiquidMorphMenuInner);
 
 const styles = StyleSheet.create({
+  fullOverlayRoot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 95,
+  },
   dismissBackdrop: {
     position: 'absolute',
     top: 0,
     right: 0,
     bottom: 0,
     left: 0,
-    zIndex: 85,
-    backgroundColor: 'rgba(0, 0, 0, 0.22)',
+  },
+  dismissFill: {
+    flex: 1,
   },
   anchorWrap: {
     position: 'absolute',
-    zIndex: 95,
     alignItems: 'flex-end',
   },
-  outerShadowShell: {
+  collapsedShadow: {
+    width: BTN_SIZE,
+    height: BTN_SIZE,
+    borderRadius: BTN_SIZE / 2,
     backgroundColor: 'transparent',
   },
-  glassShell: {
+  collapsedLens: {
     flex: 1,
+    borderRadius: BTN_SIZE / 2,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-  },
-  innerRim: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    borderWidth: 0.75,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   collapsedGlow: {
     position: 'absolute',
@@ -466,14 +649,15 @@ const styles = StyleSheet.create({
     left: 0,
     backgroundColor: '#FFFFFF',
   },
-  collapsedHit: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
+  fallbackShell: {
+    position: 'absolute',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
-  expandedWrap: {
-    flex: 1,
+  expandedContentPos: {
+    position: 'absolute',
+    borderRadius: 24,
+    overflow: 'hidden',
   },
   itemsListWrap: {
     position: 'relative',
@@ -507,6 +691,3 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
 });
-
-
-

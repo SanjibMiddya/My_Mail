@@ -1232,14 +1232,17 @@ export async function searchMessagesAdvanced(
   const whereParts: string[] = [];
   const params: (string | number)[] = [];
 
-  // Parse inline Apple Mail prefixes like From:john Subject:invoice
+  // Parse inline Apple Mail prefixes like To:alex From:john Subject:invoice
+  let toTerm = '';
   let fromTerm = '';
   let subjectTerm = '';
   const freeTerms: string[] = [];
 
   for (const part of trimmed.split(/\s+/).filter(Boolean)) {
     const lower = part.toLowerCase();
-    if (lower.startsWith('from:') && part.length > 5) {
+    if (lower.startsWith('to:') && part.length > 3) {
+      toTerm = part.slice(3);
+    } else if (lower.startsWith('from:') && part.length > 5) {
       fromTerm = part.slice(5);
     } else if (lower.startsWith('subject:') && part.length > 8) {
       subjectTerm = part.slice(8);
@@ -1251,6 +1254,11 @@ export async function searchMessagesAdvanced(
   if (tokens.unreadOnly) whereParts.push('m.is_seen = 0');
   if (tokens.flaggedOnly) whereParts.push('m.is_flagged = 1');
   if (tokens.hasAttachments) whereParts.push('m.has_attachments = 1');
+  if (toTerm) {
+    const tLike = `%${toTerm.toLowerCase()}%`;
+    whereParts.push('(LOWER(m.to_json) LIKE ? OR LOWER(m.cc_json) LIKE ?)');
+    params.push(tLike, tLike);
+  }
   if (fromTerm) {
     whereParts.push('(LOWER(m.from_name) LIKE ? OR LOWER(m.from_email) LIKE ?)');
     params.push(`%${fromTerm.toLowerCase()}%`, `%${fromTerm.toLowerCase()}%`);
@@ -1258,6 +1266,28 @@ export async function searchMessagesAdvanced(
   if (subjectTerm) {
     whereParts.push('LOWER(m.subject) LIKE ?');
     params.push(`%${subjectTerm.toLowerCase()}%`);
+  }
+
+  // Targeted GlassTabBar field filter (`To`, `From`, `Subject`, `Body`)
+  const fieldFilter = tokens.field ?? null;
+  if (fieldFilter && freeTerms.length > 0) {
+    for (const term of freeTerms) {
+      const like = `%${term.toLowerCase()}%`;
+      if (fieldFilter === 'to') {
+        whereParts.push('(LOWER(m.to_json) LIKE ? OR LOWER(m.cc_json) LIKE ?)');
+        params.push(like, like);
+      } else if (fieldFilter === 'from') {
+        whereParts.push('(LOWER(m.from_name) LIKE ? OR LOWER(m.from_email) LIKE ?)');
+        params.push(like, like);
+      } else if (fieldFilter === 'subject') {
+        whereParts.push('LOWER(m.subject) LIKE ?');
+        params.push(like);
+      } else if (fieldFilter === 'body') {
+        whereParts.push('(LOWER(m.text_plain) LIKE ? OR LOWER(m.snippet) LIKE ?)');
+        params.push(like, like);
+      }
+    }
+    freeTerms.length = 0;
   }
   if (tokens.scope === 'current' && currentFilter?.kind === 'folder') {
     whereParts.push('m.account_id = ? AND m.folder_name = ?');

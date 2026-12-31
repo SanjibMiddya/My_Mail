@@ -35,8 +35,11 @@ export interface GlassTabBarItem<T extends string = string> {
 
 export interface GlassTabBarProps<T extends string = string> {
   items: readonly GlassTabBarItem<T>[];
-  value: T;
+  value: T | null;
   onValueChange: (value: T) => void;
+  allowDeselect?: boolean;
+  onDeselect?: () => void;
+  compact?: boolean;
   surface?: GlassSurface | 'clear';
   accentColor?: string;
   groupId?: string;
@@ -44,14 +47,15 @@ export interface GlassTabBarProps<T extends string = string> {
   style?: StyleProp<ViewStyle>;
 }
 
-const BAR_HEIGHT = 64;
-const BAR_PAD = 5;
 const CRISP_SPRING = { damping: 28, stiffness: 360, mass: 0.76 } as const;
 
 export function GlassTabBar<T extends string = string>({
   items,
   value,
   onValueChange,
+  allowDeselect = false,
+  onDeselect,
+  compact = false,
   surface,
   accentColor,
   groupId = 'mail_settings',
@@ -61,33 +65,42 @@ export function GlassTabBar<T extends string = string>({
   const around = useGlassSurface(surface === 'clear' ? undefined : surface, DEFAULT_SURFACE);
   const resolvedSurface: GlassSurface | 'clear' = surface === 'clear' ? 'clear' : around;
 
+  const barHeight = compact ? 48 : 64;
+  const barPad = compact ? 4 : 5;
+
   const [barW, setBarW] = useState(0);
   const hasSnappedRef = useRef(false);
-  const selectedIndex = Math.max(
-    0,
-    items.findIndex((i) => i.value === value)
-  );
+  const selectedIndex = value === null ? -1 : items.findIndex((i) => i.value === value);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 
   const count = Math.max(1, items.length);
-  const innerW = Math.max(40, (barW > 0 ? barW : 320) - BAR_PAD * 2);
+  const innerW = Math.max(40, (barW > 0 ? barW : 320) - barPad * 2);
   const slotW = innerW / count;
-  const lensH = BAR_HEIGHT - BAR_PAD * 2;
+  const lensH = barHeight - barPad * 2;
 
-  const lensX = useSharedValue<number>(BAR_PAD + selectedIndex * slotW);
+  const safeIdx = selectedIndex >= 0 ? selectedIndex : 0;
+  const lensX = useSharedValue<number>(barPad + safeIdx * slotW);
+  const lensOp = useSharedValue<number>(selectedIndex >= 0 ? 1 : 0);
   const liftedSV = useSharedValue<number>(0);
 
-  // Sync lens strictly to selectedIndex (snap immediately on first measured layout!)
+  // Sync lens strictly to selectedIndex (smoothly fade out if deselected)
   useEffect(() => {
     if (barW <= 0) return;
-    const targetX = BAR_PAD + selectedIndex * slotW;
+    if (selectedIndex < 0) {
+      if (dragIdx === null) {
+        lensOp.value = withSpring(0, CRISP_SPRING);
+      }
+      return;
+    }
+    const targetX = barPad + selectedIndex * slotW;
+    lensOp.value = withSpring(1, CRISP_SPRING);
     if (!hasSnappedRef.current) {
       hasSnappedRef.current = true;
       lensX.value = targetX;
     } else if (dragIdx === null) {
       lensX.value = withSpring(targetX, CRISP_SPRING);
     }
-  }, [barW, dragIdx, lensX, selectedIndex, slotW]);
+  }, [barPad, barW, dragIdx, lensOp, lensX, selectedIndex, slotW]);
 
   const commitIndex = useCallback(
     (idx: number) => {
@@ -95,16 +108,28 @@ export function GlassTabBar<T extends string = string>({
       const clamped = Math.max(0, Math.min(items.length - 1, idx));
       const target = items[clamped];
       if (!target || target.disabled) {
-        lensX.value = withSpring(BAR_PAD + selectedIndex * slotW, CRISP_SPRING);
+        if (selectedIndex >= 0) {
+          lensX.value = withSpring(barPad + selectedIndex * slotW, CRISP_SPRING);
+        } else {
+          lensOp.value = withSpring(0, CRISP_SPRING);
+        }
         return;
       }
-      lensX.value = withSpring(BAR_PAD + clamped * slotW, CRISP_SPRING);
+      if (target.value === value && allowDeselect) {
+        void Haptics.selectionAsync();
+        lensOp.value = withSpring(0, CRISP_SPRING);
+        onDeselect?.();
+        return;
+      }
+      hasSnappedRef.current = true;
+      lensOp.value = withSpring(1, CRISP_SPRING);
+      lensX.value = withSpring(barPad + clamped * slotW, CRISP_SPRING);
       if (target.value !== value) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         onValueChange(target.value);
       }
     },
-    [items, lensX, onValueChange, selectedIndex, slotW, value]
+    [allowDeselect, barPad, items, lensOp, lensX, onDeselect, onValueChange, selectedIndex, slotW, value]
   );
 
   const updateDragIdx = useCallback(
@@ -123,15 +148,19 @@ export function GlassTabBar<T extends string = string>({
 
   const cancelDrag = useCallback(() => {
     setDragIdx(null);
-    lensX.value = withSpring(BAR_PAD + selectedIndex * slotW, CRISP_SPRING);
-  }, [lensX, selectedIndex, slotW]);
+    if (selectedIndex >= 0) {
+      lensX.value = withSpring(barPad + selectedIndex * slotW, CRISP_SPRING);
+    } else {
+      lensOp.value = withSpring(0, CRISP_SPRING);
+    }
+  }, [barPad, lensOp, lensX, selectedIndex, slotW]);
 
   const gesture = useMemo(() => {
     const tap = Gesture.Tap()
       .maxDistance(14)
       .onEnd((e, ok) => {
         if (!ok) return;
-        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - barPad) / Math.max(slotW, 1))));
         runOnJS(commitIndex)(idx);
       });
 
@@ -139,20 +168,21 @@ export function GlassTabBar<T extends string = string>({
       .minDistance(5)
       .onBegin((e) => {
         liftedSV.value = withSpring(1, CRISP_SPRING);
-        const clampedX = Math.max(BAR_PAD, Math.min(BAR_PAD + (count - 1) * slotW, e.x - slotW * 0.5));
+        lensOp.value = withSpring(1, CRISP_SPRING);
+        const clampedX = Math.max(barPad, Math.min(barPad + (count - 1) * slotW, e.x - slotW * 0.5));
         lensX.value = withSpring(clampedX, CRISP_SPRING);
-        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - barPad) / Math.max(slotW, 1))));
         runOnJS(updateDragIdx)(idx);
       })
       .onUpdate((e) => {
-        const clampedX = Math.max(BAR_PAD, Math.min(BAR_PAD + (count - 1) * slotW, e.x - slotW * 0.5));
+        const clampedX = Math.max(barPad, Math.min(barPad + (count - 1) * slotW, e.x - slotW * 0.5));
         lensX.value = clampedX;
-        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - barPad) / Math.max(slotW, 1))));
         runOnJS(updateDragIdx)(idx);
       })
       .onEnd((e) => {
         liftedSV.value = withSpring(0, CRISP_SPRING);
-        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - BAR_PAD) / Math.max(slotW, 1))));
+        const idx = Math.max(0, Math.min(count - 1, Math.floor((e.x - barPad) / Math.max(slotW, 1))));
         runOnJS(commitIndex)(idx);
       })
       .onFinalize((_, ok) => {
@@ -161,25 +191,29 @@ export function GlassTabBar<T extends string = string>({
       });
 
     return Gesture.Exclusive(tap, pan);
-  }, [cancelDrag, commitIndex, count, lensX, liftedSV, slotW, updateDragIdx]);
+  }, [barPad, cancelDrag, commitIndex, count, lensOp, lensX, liftedSV, slotW, updateDragIdx]);
 
-  const onLayout = useCallback((e: LayoutChangeEvent) => {
-    const w = e.nativeEvent.layout.width;
-    if (w > 60 && Math.abs(w - barW) > 0.5) setBarW(w);
-  }, [barW]);
+  const onLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const w = e.nativeEvent.layout.width;
+      if (w > 60 && Math.abs(w - barW) > 0.5) setBarW(w);
+    },
+    [barW]
+  );
 
   const lensAnimStyle = useAnimatedStyle(() => {
     const s = 1 + liftedSV.value * 0.04;
     return {
       width: slotW,
       height: lensH,
+      opacity: lensOp.value,
       transform: [{ translateX: lensX.value }, { scale: s }],
     };
   });
 
   const activeVisualIdx = dragIdx !== null ? dragIdx : selectedIndex;
   const accent = accentColor ?? (isDark ? '#38BDF8' : '#007AFF');
-  const muted = isDark ? 'rgba(226,232,240,0.66)' : 'rgba(17,24,39,0.56)';
+  const muted = isDark ? 'rgba(226,232,240,0.68)' : 'rgba(17,24,39,0.58)';
 
   return (
     <GestureDetector gesture={gesture}>
@@ -189,8 +223,15 @@ export function GlassTabBar<T extends string = string>({
         style={[
           styles.bar,
           {
+            height: barHeight,
+            borderRadius: barHeight / 2,
+            padding: barPad,
             borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.09)',
-            backgroundColor: HAS_NATIVE_GLASS ? 'transparent' : isDark ? 'rgba(22,24,30,0.88)' : 'rgba(255,255,255,0.90)',
+            backgroundColor: HAS_NATIVE_GLASS
+              ? 'transparent'
+              : isDark
+                ? 'rgba(22,24,30,0.88)'
+                : 'rgba(255,255,255,0.90)',
           },
           style,
         ]}
@@ -199,7 +240,7 @@ export function GlassTabBar<T extends string = string>({
           <AdaptiveNativeGlass
             groupId={groupId}
             isDark={isDark}
-            cornerRadius={BAR_HEIGHT / 2}
+            cornerRadius={barHeight / 2}
             surfaceMode={surfaceModeToNativeInt(resolvedSurface)}
             style={StyleSheet.absoluteFill}
           />
@@ -211,10 +252,10 @@ export function GlassTabBar<T extends string = string>({
             style={[
               styles.lens,
               {
-                top: BAR_PAD,
+                top: barPad,
                 left: 0,
                 borderRadius: lensH / 2,
-                backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.86)',
+                backgroundColor: isDark ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.88)',
                 borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.95)',
               },
               lensAnimStyle,
@@ -239,9 +280,22 @@ export function GlassTabBar<T extends string = string>({
             const active = idx === activeVisualIdx;
             const col = active ? accent : muted;
             return (
-              <View key={item.value} style={[styles.item, item.disabled && { opacity: 0.4 }]}>
+              <View
+                key={item.value}
+                style={[
+                  styles.item,
+                  compact && styles.itemCompact,
+                  item.disabled && { opacity: 0.4 },
+                ]}
+              >
                 {item.icon(active, col)}
-                <Text style={[styles.lbl, { color: col, fontWeight: active ? '700' : '600' }]} numberOfLines={1}>
+                <Text
+                  style={[
+                    compact ? styles.lblCompact : styles.lbl,
+                    { color: col, fontWeight: active ? '700' : '600' },
+                  ]}
+                  numberOfLines={1}
+                >
                   {item.label}
                 </Text>
               </View>
@@ -256,9 +310,6 @@ export function GlassTabBar<T extends string = string>({
 const styles = StyleSheet.create({
   bar: {
     width: '100%',
-    height: BAR_HEIGHT,
-    borderRadius: BAR_HEIGHT / 2,
-    padding: BAR_PAD,
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth * 1.4,
     position: 'relative',
@@ -280,9 +331,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 3,
   },
+  itemCompact: {
+    flexDirection: 'row',
+    gap: 5,
+    paddingHorizontal: 4,
+  },
   lbl: {
     fontSize: 11,
     letterSpacing: -0.1,
+  },
+  lblCompact: {
+    fontSize: 12.5,
+    letterSpacing: -0.15,
   },
 });
 
